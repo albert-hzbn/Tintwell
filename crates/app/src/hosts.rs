@@ -15,6 +15,8 @@ use serde_json::{Value, json};
 
 use crate::ssh::is_valid_host;
 
+/// Lists the hosts in the file that came from the ssh configuration.
+const IMPORTED: &str = "importedFromSshConfig";
 const FILE_VARIABLE: &str = "TEXTEDITOR_SSH_FILE";
 const HOST_VARIABLE: &str = "TEXTEDITOR_SSH_HOST";
 
@@ -97,6 +99,43 @@ impl Host {
             return Err(invalid(format!("{}: {word:?} is not valid", host.name)));
         }
         Ok(host)
+    }
+
+    fn to_json(&self) -> Value {
+        let mut entry = json!({ "name": self.name, "host": self.address });
+        for (key, value) in [
+            ("user", self.user.clone().map(Value::from)),
+            ("port", self.port.map(Value::from)),
+            ("identityFile", self.identity_file.clone().map(Value::from)),
+            ("proxyJump", self.proxy_jump.clone().map(Value::from)),
+            ("folder", self.folder.clone().map(Value::from)),
+        ] {
+            if let Some(value) = value {
+                entry[key] = value;
+            }
+        }
+        entry
+    }
+
+    /// Replaces names of saved hosts that are jumped through by how to reach them, as ssh does not know them.
+    /// It cannot be told a key or another jump for those, so then the name stays.
+    pub fn resolve_jumps(&mut self, saved: &[Host]) {
+        let Some(jumps) = &self.proxy_jump else { return };
+        let resolve = |jump: &str| {
+            let host = saved.iter().find(|h| h.name == jump);
+            match host.filter(|h| h.identity_file.is_none() && h.proxy_jump.is_none()) {
+                Some(host) => {
+                    let user = host.user.as_ref().map(|user| format!("{user}@")).unwrap_or_default();
+                    let port = host.port.map(|port| format!(":{port}")).unwrap_or_default();
+                    match host.address.contains(':') {
+                        true => format!("{user}[{}]{port}", host.address),
+                        false => format!("{user}{}{port}", host.address),
+                    }
+                }
+                None => jump.to_owned(),
+            }
+        };
+        self.proxy_jump = Some(jumps.split(',').map(resolve).collect::<Vec<_>>().join(","));
     }
 
     /// What ssh calls it.
@@ -193,28 +232,27 @@ pub fn create(file: &Path) -> io::Result<()> {
     if file.exists() {
         return Ok(());
     }
-    let example = json!({
-        "name": "Example",
-        "host": "example.com",
-        "user": "me",
-        "port": 22,
-        "identityFile": "~/.ssh/id_ed25519",
-        "proxyJump": "",
-        "folder": "~",
-        "password": ""
-    });
-    write(file, &json!({ "hosts": [example] }))
+    write(file, &json!({ "hosts": [example("Example")] }))
 }
 
 /// Changes the list in the file and keeps everything else that is in it.
-fn change(file: &Path, change: impl FnOnce(&mut Vec<Value>) -> io::Result<()>) -> io::Result<()> {
+fn change(
+    file: &Path,
+    change: impl FnOnce(&mut Vec<Value>, &mut Vec<String>) -> io::Result<()>,
+) -> io::Result<()> {
     let mut all = match fs::read(file) {
         Ok(text) => serde_json::from_slice(&text)?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => json!({ "hosts": [] }),
         Err(error) => return Err(error),
     };
+    let mut imported = names(&all);
     let hosts = all.get_mut("hosts").and_then(Value::as_array_mut);
-    change(hosts.ok_or_else(|| invalid("it needs a list named \"hosts\"".into()))?)?;
+    change(hosts.ok_or_else(|| invalid("it needs a list named \"hosts\"".into()))?, &mut imported)?;
+    imported.sort();
+    imported.dedup();
+    if !imported.is_empty() {
+        all[IMPORTED] = imported.into();
+    }
     write(file, &all)
 }
 
@@ -224,59 +262,82 @@ fn is_named(entry: &Value, name: &str) -> bool {
 
 /// Adds a host that the user typed.
 pub fn add(file: &Path, typed: &str) -> io::Result<()> {
-    save(file, None, &Host::parse(typed), "")
+    change(file, |hosts, _| {
+        hosts.push(Host::parse(typed).to_json());
+        Ok(())
+    })
 }
 
-/// Saves a host, in the place of the one with the name `old` if there is one.
-pub fn save(file: &Path, old: Option<&str>, host: &Host, password: &str) -> io::Result<()> {
-    change(file, |hosts| {
-        let index = old.and_then(|old| hosts.iter().position(|entry| is_named(entry, old)));
-        let is_taken = |(i, entry)| Some(i) != index && is_named(entry, &host.name);
-        if hosts.iter().enumerate().any(is_taken) {
-            return Err(invalid(format!("another host has the name {:?}", host.name)));
-        }
-        let mut entry = index.map_or_else(|| json!({}), |index| hosts[index].clone());
-        entry["name"] = host.name.as_str().into();
-        entry["host"] = host.address.as_str().into();
-        let password = Some(password.to_owned()).filter(|p| !p.is_empty());
-        for (key, value) in [
-            ("user", host.user.clone().map(Value::from)),
-            ("port", host.port.map(Value::from)),
-            ("identityFile", host.identity_file.clone().map(Value::from)),
-            ("proxyJump", host.proxy_jump.clone().map(Value::from)),
-            ("folder", host.folder.clone().map(Value::from)),
-            ("password", password.map(Value::from)),
-        ] {
-            match (value, entry.as_object_mut()) {
-                (Some(value), _) => entry[key] = value,
-                (None, Some(entry)) => drop(entry.shift_remove(key)),
-                _ => {}
+/// Adds a host with all that can be said about one, for the user to fill in. Returns its name.
+pub fn add_example(file: &Path) -> io::Result<String> {
+    let mut name = "New host".to_owned();
+    change(file, |hosts, _| {
+        let numbered = (2..).map(|number| format!("New host {number}"));
+        let mut names = std::iter::once(name.clone()).chain(numbered);
+        name = names.find(|name| !hosts.iter().any(|entry| is_named(entry, name))).expect("it never ends");
+        hosts.push(example(&name));
+        Ok(())
+    })?;
+    Ok(name)
+}
+
+fn example(name: &str) -> Value {
+    json!({
+        "name": name,
+        "host": "example.com",
+        "user": "me",
+        "port": 22,
+        "identityFile": "~/.ssh/id_ed25519",
+        "proxyJump": "",
+        "folder": "~",
+        "password": ""
+    })
+}
+
+/// Copies hosts from the ssh configuration, so that all of them are in one file. Each is copied only once:
+/// those that were changed or deleted here since then stay that way.
+pub fn import(file: &Path, known: &[Host]) -> io::Result<()> {
+    if known.is_empty() || all_imported(file, known)? {
+        return Ok(());
+    }
+    change(file, |hosts, imported| {
+        for host in known.iter().filter(|host| !imported.contains(&host.name)) {
+            let entry = host.to_json();
+            if !hosts.iter().any(|entry| is_named(entry, &host.name)) && Host::from_json(&entry).is_ok() {
+                hosts.push(entry);
             }
         }
-        // The same checks as for what was typed into the file.
-        Host::from_json(&entry)?;
-        match index {
-            Some(index) => hosts[index] = entry,
-            None => hosts.push(entry),
-        }
+        imported.extend(known.iter().map(|host| host.name.clone()));
         Ok(())
     })
 }
 
-/// Forgets a host with everything that was saved about it.
-pub fn remove(file: &Path, name: &str) -> io::Result<()> {
-    change(file, |hosts| {
-        let index = hosts.iter().position(|entry| is_named(entry, name));
-        hosts.remove(index.ok_or_else(|| invalid(format!("there is no host named {name:?}")))?);
-        Ok(())
-    })
+fn all_imported(file: &Path, known: &[Host]) -> io::Result<bool> {
+    let all: Value = match fs::read(file) {
+        Ok(text) => serde_json::from_slice(&text)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    let imported = names(&all);
+    Ok(known.iter().all(|host| imported.contains(&host.name)))
 }
 
-/// The password that was saved for a host, to change it. Empty if there is none.
-pub fn password(file: &Path, name: &str) -> String {
-    let entries = entries(file).unwrap_or_default();
-    let entry = entries.iter().find(|entry| is_named(entry, name));
-    entry.and_then(|entry| entry["password"].as_str()).unwrap_or_default().to_owned()
+/// The hosts that were copied from the ssh configuration at some time.
+fn names(all: &Value) -> Vec<String> {
+    let names = all.get(IMPORTED).and_then(Value::as_array).into_iter().flatten();
+    names.filter_map(Value::as_str).map(str::to_owned).collect()
+}
+
+/// The line in the text of the file where a host is, counting from 0.
+pub fn line_of(text: &str, name: &str) -> Option<usize> {
+    let wanted = Value::from(name).to_string();
+    let has = |key: &str| {
+        text.lines().position(|line| {
+            let after = line.split_once(key).map(|(_, rest)| rest.trim_start_matches([' ', ':']));
+            after.is_some_and(|value| value.starts_with(&wanted))
+        })
+    };
+    has("\"name\"").or_else(|| has("\"host\""))
 }
 
 /// Where a password comes from: the file, and the program that `ssh` starts to read it.
@@ -394,32 +455,50 @@ mod tests {
     }
 
     #[test]
-    fn hosts_are_changed_and_removed() {
-        let file = file(
-            "change",
-            r#"{ "note": "mine", "hosts": [
-                { "name": "A", "host": "a", "extra": 1, "port": 22, "password": "x" }, { "host": "b" }
-            ] }"#,
-        );
-        assert_eq!(password(&file, "A"), "x");
-        let mut host = Host { user: Some("me".into()), ..read(&file).unwrap().remove(0) };
-        (host.name, host.port) = ("New".into(), None);
-        save(&file, Some("A"), &host, "").unwrap();
-        let hosts = read(&file).unwrap();
-        assert_eq!(hosts, [Host { has_password: false, ..host.clone() }, Host::typed("b")]);
+    fn hosts_are_copied_once() {
+        let file = file("import", r#"{ "note": "mine", "hosts": [{ "name": "a", "host": "mine" }] }"#);
+        let known = |name: &str| Host { address: format!("{name}.com"), port: Some(22), ..Host::typed(name) };
+        import(&file, &[known("a"), known("b"), Host { user: Some("-o".into()), ..known("bad") }]).unwrap();
+        assert_eq!(read(&file).unwrap(), [Host { address: "mine".into(), ..Host::typed("a") }, known("b")]);
+        // One that was deleted here does not come back, and a new one comes.
         let text = fs::read_to_string(&file).unwrap();
-        assert!(text.contains("\"extra\": 1") && text.contains("mine"), "{text}");
-        assert!(!text.contains("password") && !text.contains("port"), "{text}");
-        // Nothing is written if something is wrong.
-        for (old, name, address) in [(Some("New"), "b", "a"), (None, "New", "c"), (None, "c", "-oa")] {
-            let bad = Host { name: name.into(), address: address.into(), ..Host::default() };
-            assert!(save(&file, old, &bad, "").is_err(), "{bad:?}");
-        }
-        assert!(remove(&file, "A").is_err());
-        assert_eq!(fs::read_to_string(&file).unwrap(), text);
-        remove(&file, "New").unwrap();
-        assert_eq!(read(&file).unwrap(), [Host::typed("b")]);
+        fs::write(&file, text.replace("\"b\",\n      \"host", "\"renamed\",\n      \"host")).unwrap();
+        import(&file, &[known("a"), known("b"), known("c")]).unwrap();
+        let names: Vec<_> = read(&file).unwrap().into_iter().map(|h| h.name).collect();
+        assert_eq!(names, ["a", "renamed", "c"]);
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("mine"), "{text}");
+        let line = line_of(&text, "renamed").unwrap();
+        assert!(text.lines().nth(line).unwrap().contains("renamed"), "{text}");
+        assert!(line_of(&text, "x").is_none());
+        fs::write(&file, "{").unwrap();
+        assert!(import(&file, &[known("d")]).is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "{", "a file with a mistake stays as it is");
         fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn examples_have_names_of_their_own() {
+        let file = file("examples", r#"{ "hosts": [] }"#);
+        assert_eq!(add_example(&file).unwrap(), "New host");
+        assert_eq!(add_example(&file).unwrap(), "New host 2");
+        assert_eq!(read(&file).unwrap().len(), 2);
+        fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn jumps_through_saved_hosts() {
+        let gate = Host {
+            address: "1.2.3.4".into(),
+            user: Some("me".into()),
+            port: Some(2200),
+            ..Host::typed("gate")
+        };
+        let six = Host { address: "::1".into(), ..Host::typed("six") };
+        let key = Host { identity_file: Some("k".into()), ..Host::typed("key") };
+        let mut host = Host { proxy_jump: Some("gate,six,key,x@other".into()), ..Host::typed("a") };
+        host.resolve_jumps(&[gate, six, key]);
+        assert_eq!(host.proxy_jump.as_deref(), Some("me@1.2.3.4:2200,[::1],key,x@other"));
     }
 
     #[test]

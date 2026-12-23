@@ -28,7 +28,7 @@ Last checked 2026-12-23, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
 - **SSH:** files, folders, file lists and terminals on another computer, with the system's `ssh`. Whatever a
   login asks for (password, one-time code, captcha text, new host) appears in the terminal. Tried with a
   real OpenSSH server using keys, a new host, a slow jump host and an interrupted network; the other questions only with an imitation of `ssh`.
-- **Saved SSH hosts:** a form to add, change and delete them, also those in `~/.ssh/config`, and a JSON file with name, address, user, port, key, jump host, folder and, if wanted, a
+- **Saved SSH hosts:** one JSON file, which also gets those in `~/.ssh/config`, with name, address, user, port, key, jump host, folder and, if wanted, a
   password. Passwords were tried with the real `ssh` against a test server, with both kinds of password login,
   a wrong password, and a jump host, which did not get the password.
 - **Extensions:** the editor's own. They are added and removed in a list, run as separate native programs only

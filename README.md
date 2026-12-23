@@ -89,12 +89,15 @@ uses the system's `ssh` with its keys, agent and jump hosts. If logging in needs
 the terminal and the editor never sees it. From then on files, new texts and terminals belong to the host,
 until Remote > Disconnect.
 
-Remote > Add SSH Host (`Ctrl+Alt+A`) and Edit SSH Hosts (`Ctrl+Alt+H`) show a form for a host, as does "Edit" or `Ctrl+E` in
-the list for connecting. That works for hosts in `~/.ssh/config` too, where VS Code keeps them: that file stays as it
-is, and the editor uses what was saved in the form instead. After connecting to a new host, the editor offers to save it.
+All connections are in one file, `ssh.json` in the editor's data folder. Remote > Edit SSH Hosts (`Ctrl+Alt+H`) opens it, and
+"Edit" or `Ctrl+E` in the list for connecting opens it at that host. Remote > Add SSH Host (`Ctrl+Alt+A`) adds an example to
+fill in, and after connecting to a new host the editor offers to save it there.
 
-All of this is in `ssh.json` in the editor's data folder, which Remote > Edit SSH Hosts as JSON opens. Only `host` is
-required:
+Hosts in `~/.ssh/config`, where VS Code keeps them, are copied into the file, each of them once. From then on only the
+copy counts here, and it can be changed or deleted; `~/.ssh/config` stays as it is, and later changes to a host there are
+not copied. If a host uses options that the file does not have, its name stays the address, so that `ssh` still finds them.
+
+Only `host` is required:
 
 ```json
 {
