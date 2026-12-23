@@ -183,31 +183,27 @@ unless they run on this computer. An edit by a model is marked and waits for Kee
 even after you typed elsewhere. Claude Opus 5.6 needs an organization with 30-day data retention. If a
 Claude model's safety checks decline a request, the API may let another Claude model answer it.
 
-## Layout
+## Changing it
+
+[AGENTS.md](AGENTS.md) is the way in, for people and for language models. It has the rules, and leads to
+[how it works](docs/architecture.md), [recipes](docs/recipes.md) for common changes, [writing extensions](docs/extensions.md),
+[tests](docs/testing.md), and [a list of all files](docs/modules.md).
 
 | Folder | Contents |
 |---|---|
-| `crates/text` | Text storage: rope, authored edit log, undo by step, overlays, anchors |
-| `crates/editor` | Cursors, movement and editing commands, independent of the screen |
+| `crates/app` | The window with menus, tabs, terminal, SSH and AI panel, built on GPUI |
+| `crates/text`, `crates/editor` | Text with an edit log and undo by step; cursors and commands, independent of the screen |
+| `crates/syntax` | Colors for programming languages |
 | `crates/ai` | Language models, local and hosted |
 | `crates/extension` | Adding, removing and running extensions, and what is needed to write one |
-| `crates/space` | Draws things in space without a graphics card, for extensions |
-| `crates/atomforge` | Reads atomic structures, translated from AtomForge |
-| `crates/app` | The window with menus, terminal, SSH and AI panel, built on GPUI |
-| `extensions/pdf-reader` | The PDF reader, an extension of its own |
-| `extensions/image-viewer` | The image viewer, another one |
-| `extensions/video-player` | The video player, the third |
-| `extensions/structure-viewer` | The viewer for atomic structures |
-| `extensions/vasp-input` | The forms for INCAR and KPOINTS |
-| `extensions/mesh-viewer` | The viewer for VTK files |
-| `extensions/notebook` | Jupyter notebooks, with the Python program that runs their cells |
-| `tools/extensions` | Builds the editor and its extensions, and puts them side by side |
-| `tools/themes` | Generates `crates/app/src/themes.rs` from VS Code's themes |
-
-## Test
+| `crates/space`, `crates/atomforge` | For extensions: draws things in space; reads atomic structures, translated from AtomForge |
+| `crates/testing` | Drives the real window in tests |
+| `extensions` | The seven extensions, each a program of its own |
+| `tools` | Checking, building and installing, starting an extension, themes, and the comparison with VS Code |
 
 ```sh
-cargo test --workspace
+tools/check.sh                    # format, lints and all tests
+tools/extensions/new.sh table-viewer "Table Viewer" "Shows tables" csv    # starts an extension that works
 cargo run --release -p text --example bench
 
 # Against the installed VS Code, with a temporary profile. Opens and closes windows for about ten minutes.

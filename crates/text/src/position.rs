@@ -1,3 +1,5 @@
+//! Places as lines and columns, in letters and in UTF-16 units.
+
 use crate::Snapshot;
 
 /// Zero-based line and UTF-16 column, as used by LSP and (one-based) by VS Code.

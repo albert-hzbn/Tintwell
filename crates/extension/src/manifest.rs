@@ -1,3 +1,5 @@
+//! `extension.json`: what an extension is called, and which files it is for.
+
 use std::{fs, io, path::Path};
 
 use serde::{Deserialize, Serialize};

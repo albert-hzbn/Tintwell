@@ -1,3 +1,5 @@
+//! The kinds of text that get a color each, and which grammar scopes belong to them.
+
 use std::{cell::RefCell, collections::HashMap};
 
 use syntect::parsing::{Scope, ScopeStack};

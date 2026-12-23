@@ -1,3 +1,5 @@
+//! The side of an extension: opens files when the editor asks, each on a thread of its own.
+
 use std::{
     cell::Cell,
     collections::HashMap,

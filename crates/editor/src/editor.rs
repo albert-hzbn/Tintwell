@@ -1,3 +1,5 @@
+//! Cursors with their selections, typing, deleting and undoing.
+
 use std::ops::Range;
 
 use text::{

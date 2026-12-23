@@ -1,3 +1,5 @@
+//! Turns a picture of a video into the colors and size that the editor wants.
+
 use fast_image_resize::{
     FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer,
     images::{Image, ImageRef},

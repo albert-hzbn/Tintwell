@@ -1,155 +1,116 @@
-# Build Plan: a fast, AI-native editor in Rust
+# Plan: a fast, AI-native editor in Rust
 
-> **Changed on 23 December 2026:** the editor no longer runs VS Code extensions. Their host needs Node, which was
-> slow to start and doubled the memory. The editor has its own extensions instead, described in section 6. Where
-> other sections still mention VS Code extensions, `exthost`, Open VSX, webviews for extensions or waves of
-> services, they are out of date and section 6 counts. Looking and feeling like VS Code stays a goal.
+Written 22 December 2026 and revised on 23 December 2026. [STATUS.md](STATUS.md) says what works and what was measured;
+this file says where it goes and why. Facts marked **[checked]** were verified when the plan was written, against
+source code or the pages in section 15. Performance numbers are targets unless they say otherwise.
 
-Written 22 December 2026. Facts marked **[checked]** were verified that day against source code or primary pages listed in section 15. Performance numbers are targets, not measurements.
+**What changed since the first version:** the editor was going to run VS Code extensions. A prototype did, but their host
+needs Node, was slow to start and doubled the memory, so it was removed. The editor has its own extensions instead.
+Looking and feeling like VS Code stays a goal. It is now called Tintwell.
 
 ## 1. Summary
 
-Build a native Rust editor for Windows, macOS and Linux that runs existing VS Code extensions and is designed around working with LLMs.
+A native editor for Linux, macOS and Windows that starts at once, stays out of the way, shows the files that scientists
+and engineers work with, also on other computers, and is designed around working with language models.
 
 Four decisions shape everything else:
 
-1. *(Dropped, see above.)* **Reuse VS Code's own extension host; do not reimplement the `vscode` API.** The host is MIT-licensed TypeScript that runs on Node and talks to the UI over an RPC protocol. We write the other end of that protocol in Rust. Extensions then run against Microsoft's real API code.
-2. **Everything on the typing path is Rust, with no JavaScript in it.** Text, rendering, input, search, files, terminal and git status are native. Node starts only when an extension needs it, and it can never block a keystroke.
-3. **Use GPUI for the interface.** It became a standalone Apache-2.0 project in December 2026 and targets all three platforms. **[checked]**
-4. **Treat AI agents as first-class editors of the text.** Every edit records its author, agents work in isolated overlays, and changes arrive with evidence that they work. This has to be in the core from the start, because it is hard to retrofit.
+1. **Everything is native.** Text, drawing, input, files, terminal and SSH are Rust. There is no JavaScript runtime.
+2. **Features that not everybody needs are extensions:** separate native programs that run only while a file needs them.
+3. **GPUI draws the window.** It is Apache-2.0, and made for all three systems. **[checked]**
+4. **Models are authors of the text like people.** Every edit records who made it, models work in overlays, and one step
+   can be undone while later ones stay. This is in the core because it is hard to add later.
 
-**The main bet:** writing code is no longer the slow part; checking it is. In Sonar's 2026 survey, 96% of developers did not fully trust AI code, but only 48% always verified it before committing. Sonar sells verification tools, so treat this as indicative. The editor that makes AI changes quick to trust or reject has a real advantage.
-
-### What the original goals can and cannot mean
-
-| Goal | Achievable version |
-|---|---|
-| "Supports VS Code extensions" | Most extensions from Open VSX or a `.vsix` file run unmodified. Microsoft's proprietary extensions are excluded by licence, not by technology (section 6.6). |
-| "All features of VS Code" | Parity by tier (section 8). VS Code ships continuously, so the target is a pinned version that we advance on a schedule. |
-| "Way faster" | Startup, typing, scrolling, search, large files and memory. An extension's own JavaScript runs at about the same speed as in VS Code; we stop it from slowing down the editor. |
-| "Lightweight" | Small with no extensions running. Loading Node and heavy language servers costs memory in any editor. |
+**The main bet:** writing code is no longer the slow part; checking it is. In Sonar's 2026 survey, 96% of developers did not
+fully trust AI code, but only 48% always verified it before committing. Sonar sells verification tools, so treat this as
+indicative. An editor that makes AI changes quick to trust or reject has a real advantage.
 
 ## 2. Principles
 
-1. The UI thread never waits on disk, network, an extension, a language server or a model.
-2. A performance regression fails the build, like a broken test.
-3. Load on demand: no Node, webview engine or model until something needs it.
-4. Any child process can crash without losing text or closing the window.
-5. AI is optional, provider-neutral and inspectable. The editor works fully offline with AI off.
-6. Users can bring VS Code settings, keybindings, themes and snippets unchanged.
+1. The user interface never waits for a disk, a network, an extension or a model.
+2. Load on demand: what is not used costs nothing.
+3. Any other program can crash without losing text or closing the window.
+4. AI is optional, works with any provider, and can be looked into. The editor works fully offline without it.
+5. Names of settings, shortcuts and themes are those of VS Code where it has the same.
+6. The code is easy to change, for people and for language models: short files with one topic, one test kit, and
+   guides that a test keeps honest. [AGENTS.md](AGENTS.md) has the rules.
 
 ## 3. Performance targets
 
-Measure VS Code, Zed and Sublime Text on the same machines first, then adjust these. Published comparisons conflict too much to rely on.
-
-| Metric | Target | How it is measured |
+| Metric | Target | Now, on one Linux laptop |
 |---|---|---|
-| Cold start to editable window | < 200 ms | Process start to first frame accepting input |
-| Keypress to frame submitted | p50 < 4 ms, p99 < 8 ms | In-app trace, plus occasional camera or photodiode checks |
-| Scrolling | 120 fps, no dropped frames on a 120 Hz display | Frame-time histogram on a 50k-line file |
-| Idle memory, one folder, no extensions | < 150 MB | Resident memory across all our processes |
-| Open a 1 GB log file | < 1 s to first view | Memory-mapped with lazy line indexing |
-| Search in a Linux-kernel-sized tree | First results < 100 ms | Warm file cache |
-| Typing p99 while an extension spins at 100% CPU | Unchanged within 1 ms | Hostile-extension test |
-| Typing p99 with 4 agents running | Unchanged within 1 ms | Agent load test |
+| Start until text is visible | < 200 ms | 166 ms with 100 lines, 135 ms with 50,000, before colors were added |
+| Work per typed letter | p50 < 4 ms, p99 < 8 ms | 0.4 ms and 1.3 ms without a display. Until the screen shows it: not measured |
+| Scrolling | 120 pictures a second | Not measured |
+| Memory, one text, no extensions | < 150 MB | 108 MB |
+| Open a 1 GB log file | < 1 s to first view | Not measured. 100 MB take 337 ms |
+| Open a small file on a host | One round trip | 74 ms with a round trip of 50 ms |
+| Search in a tree as large as Linux | First results < 100 ms | There is no search yet |
+| Typing while an extension is busy | Unchanged within 1 ms | Not measured |
 
-Reference hardware: one mid-range laptop per OS, plus one low-end machine with 8 GB of RAM.
+Still missing: a check that fails when the editor gets slower. Shared CI computers are too noisy for that, so it needs a
+machine of its own.
 
 ## 4. Architecture
 
-```
-┌──────────────────────── Main process (Rust) ────────────────────────┐
-│ UI (GPUI): editor, panels, palette, diff, terminal, agent views     │
-│ Core: buffers, edit log, commands, settings, keymap, workspace      │
-│ Services: files, search, git, LSP, DAP, tasks, terminal, AI         │
-│ ExtHost bridge: Rust implementation of VS Code's MainThread side    │
-└───┬──────────────┬──────────────┬──────────────┬──────────────┬─────┘
-    │ socket RPC   │ stdio        │ stdio/ACP    │ shared tex   │ WASM
-┌───┴────────┐ ┌───┴────────┐ ┌───┴────────┐ ┌───┴────────┐ ┌───┴────────┐
-│ VS Code    │ │ Language   │ │ AI agents  │ │ Webview    │ │ Native     │
-│ ext host   │ │ servers,   │ │ in OS      │ │ helper     │ │ extensions │
-│ (Node)     │ │ debuggers  │ │ sandbox    │ │            │ │ (sandbox)  │
-└────────────┘ └────────────┘ └────────────┘ └────────────┘ └────────────┘
-```
+[docs/architecture.md](docs/architecture.md) describes what is there, and [docs/modules.md](docs/modules.md) lists every file.
+The choices behind it:
 
-**Threads:** the UI thread handles input, layout and painting only. A thread pool parses, searches and diffs. An async runtime handles I/O. Background work reads immutable buffer snapshots, so it never locks a buffer the user is typing in.
+| Area | Choice | Reason |
+|---|---|---|
+| Window | `gpui` 0.3, one exact version | Native on all three systems, good text, input methods |
+| Text | `ropey` with an edit log of our own | Mature, permissive, counts UTF-16 |
+| Colors | `syntect` with TextMate grammars | Many languages, and themes of VS Code fit |
+| Terminal | `alacritty_terminal` | Proven, Apache-2.0 |
+| SSH | The system's `ssh` | The user's configuration, keys and jump hosts just work |
+| Extensions | Native programs, JSON and bytes over pipes | Any language, no cost while unused, a crash harms nothing |
+| Things in space | A renderer of our own on the processor | Works without a graphics card, and on every system the same |
 
-### Technology choices
+Planned: ripgrep's libraries for search, `gix` for reading and the `git` command for writing in Git, a client for
+language servers, `tree-sitter` for structure, and the Agent Client Protocol for agents.
 
-| Area | Choice | Reason | Fallback |
-|---|---|---|---|
-| UI | `gpui` 0.3, pinned | Native on all three OSes, editor-grade text, AccessKit hooks, input-method interface | Own `wgpu` renderer behind our UI layer |
-| Text storage | `ropey` behind our own trait | Mature, permissive, has UTF-16 indexing | Custom B-tree rope |
-| Highlighting | TextMate grammars first, tree-sitter second | Extensions and themes ship TextMate grammars, so they are required for compatibility | None |
-| Structural features | `tree-sitter` | Folding, selection, code maps, structural diff | LSP |
-| Terminal | `alacritty_terminal` | Proven parser and grid, Apache-2.0 | None |
-| Search | ripgrep's libraries, in-process | Avoids spawning a process | `rg` binary |
-| Git | `gix` for reads, `git` CLI for writes | Fast status; writes respect the user's hooks and credentials | CLI only |
-| Webviews | System webview through `wry` on macOS/Windows; CEF off-screen on Linux | `wry` child webviews on Linux are documented as X11-only (from search results, confirm in the spike) | CEF everywhere |
-| Native extensions | WebAssembly components on `wasmtime` | Sandboxed and fast to start | None |
-| Agents | Agent Client Protocol (ACP), plus MCP for tools | Existing agents plug in without custom adapters | Direct API adapter |
-| Local state | SQLite | Sessions, history, provenance index | None |
+**Risks of GPUI [checked]:** it is before 1.0, breaks its API, and Zed decides what goes in. So it is used only in
+`crates/app` and `crates/testing`, and upgraded on purpose.
 
-**GPUI risks to plan for [checked]:** it is pre-1.0, breaking changes are expected, it has no minimum-Rust-version guarantee, some dependencies need manual patches, and Zed keeps merge rights. Pin a revision, keep all GPUI calls in our UI crates, and upgrade on purpose.
-
-**Licence warning [checked]:** GPUI is Apache-2.0, but Zed's `editor` crate is GPL-3.0-or-later. Copying from it would make this project GPL. We write our own editor widget.
-
-### Repository layout
-
-```
-crates/
-  text/          rope, anchors, edit log, selections, undo
-  syntax/        TextMate engine, tree-sitter, themes
-  editor/        cursors, folding, wrapping, inlays, decorations
-  ui/            GPUI components; the only layer that touches GPUI
-  workbench/     windows, tabs, panels, palette, quick open
-  config/        settings.json, keybindings.json, when-clauses, profiles
-  project/       files, watching, search, workspace trust
-  lang/          LSP client and provider merging
-  debug/ terminal/ git/ tasks/ testing/
-  exthost/       process control, RPC codec, MainThread services
-  exthost-gen/   generates Rust types from the pinned VS Code source
-  webview/       wry and CEF backends
-  registry/      Open VSX client, .vsix install, signature checks
-  wasm-ext/      native extension runtime
-  ai/            providers, context, overlays, evidence, policy
-  remote/        headless server and transport
-  app/  cli/
-vendor/vscode/   pinned upstream commit plus a small patch set
-bench/  compat/  packaging/
-```
+**Licenses [checked]:** GPUI is Apache-2.0, but Zed's `editor` crate is GPL-3.0-or-later. Copying from it would make this
+project GPL, so the editor widget is our own.
 
 ## 5. Editor core
 
-- **Text:** rope with cheap snapshots. Store UTF-8; index by byte, line and UTF-16, because both the `vscode` API and LSP default to UTF-16 positions.
-- **Edit log:** every change is an operation with an ID, a parent version and an **author** (user, extension, formatter, or agent plus step). Undo, provenance, overlays and later collaboration all build on it.
-- **Anchors:** positions that survive edits. Used for diagnostics, comments, review marks and agent targets.
-- **Editing:** multi-cursor, column select, snippets with tab stops, auto-indent, bracket matching, linked editing, find and replace with regex.
-- **Display pipeline:** folding → inlays → wrapping → decorations → visible lines. Each stage updates incrementally and only lays out what is visible.
-- **Text quality:** ligatures, colour emoji, right-to-left text, fractional scaling, and input methods for Chinese, Japanese and Korean. Test each on every OS.
-- **Large files:** above a size threshold, switch off wrapping, minimap and full parsing, and tell the user.
-- **Safety:** atomic saves, unsaved-text journal, conflict prompts when the file changes on disk, encoding and line-ending preservation.
-- **Accessibility:** screen reader support through AccessKit from the first editor milestone.
+Done: rope and snapshots, edit log with authors, anchors, overlays, several cursors, find and replace with regular
+expressions, atomic saving, questions about conflicts, line endings and byte order marks, input methods, large files.
+
+To do, about in this order:
+
+1. Word wrap.
+2. Folding, sticky lines and a minimap, each only for what is on screen.
+3. Snippets, and changing pairs together.
+4. Keeping unsaved text over a crash, and opening what was open before.
+5. Other encodings than UTF-8.
+6. Screen readers.
 
 ## 6. Extensions
 
 An extension is a folder with a manifest and a native program. Goals, in order: no cost while unused, no harm
-when one fails, and simple to add, remove and write.
+when one fails, and simple to add, remove and write. [docs/extensions.md](docs/extensions.md) says how to write one, and
+`tools/extensions/new.sh` starts one.
 
-- **Process:** started when something needs it, shared by everything that uses it, ended with the last use. No
-  JavaScript runtime. The UI thread never waits for it.
-- **Protocol:** small versioned messages over standard input and output, so any language works. Everything that
-  an extension sends is checked.
-- **Done:** adding, removing and updating; showing files as pages, pictures or videos; the PDF reader; the image viewer;
-  the video player.
-- **Next, by demand:** more kinds of files (tables), commands, formatters, and problems and completions from
-  language servers.
+- **Done:** adding, removing and updating; showing files as pages, pictures, videos, things in space, forms and notebooks;
+  previews beside texts; files on SSH hosts. Seven come with the editor: PDF Reader, Image Viewer, Video Player, Structure
+  Viewer, VASP Input, Mesh Viewer and Jupyter Notebook.
+- **Next, by demand:** tables, commands, formatters, themes and grammars, and problems and completions from language servers.
+- **For simulations:** volume drawing and streamlines in the Mesh Viewer; charge densities, bands and densities of states;
+  input for Quantum ESPRESSO with the same forms as for VASP; following a calculation that runs on a host.
 - **Before others publish extensions:** say what an extension may do and confine it to that, sign it, and
   provide a list to find it in. WebAssembly is an option for those that need no native code.
 
 ## 7. AI-native features: what makes it better than existing editors
 
 Chat panels, tab completion, multi-file agents, MCP, bring-your-own agents and parallel worktrees already exist in Cursor, Zed or VS Code. They are the entry ticket, not the advantage. "How new" below is a judgement from public material, so recheck it before making marketing claims.
+
+**Where this stands:** a chat panel, edits in the text with Keep and Undo, local and hosted models, and keys of one's own
+work. The core that everything below builds on is there and tested: an edit log with authors, undo of single steps, and
+overlays. None of A to Q has been started.
 
 ### 7.1 Entry ticket
 
@@ -233,163 +194,115 @@ user ← review view ← evidence runner ← overlay ← tool calls (LSP, tests,
 - **Evaluation:** maintain a set of real tasks. Track accept rate, edits undone soon after acceptance, review time, cost and wrong-evidence rate. A prompt or model change ships only if these hold.
 - **Isolation:** AI work runs at low priority and can be cancelled immediately.
 
-## 8. Feature parity with VS Code
+## 8. Compared with VS Code
 
-| Tier | Features |
-|---|---|
-| **1. Daily use** | Explorer, tabs, splits, command palette, quick open, search and replace, settings, keybindings, themes, icons, snippets, terminal, git changes and diff, LSP, extension manager, session restore, auto-update |
-| **2. Full development** | Debugging, tasks, test explorer, problems, outline, breadcrumbs, minimap, sticky scroll, merge editor, blame, multi-root workspaces, profiles, workspace trust, local history, webviews, custom editors |
-| **3. Extended** | Remote SSH, WSL, containers, notebooks, port forwarding, settings sync, localisation, multiple windows, command-line parity (`--wait`, `--diff`, `--goto`) |
-| **4. Decide later** | Live collaboration, browser version, public tunnels, speech |
+| Tier | There | Missing |
+|---|---|---|
+| **1. Daily use** | File tree, tabs, splits, command palette, going to files, themes, settings, terminal, extensions, find and replace in a file | Search across files, Git changes and diff, language servers, changing files in the tree, own shortcuts, snippets, session restore, updates |
+| **2. Full development** | Previews | Debugging, tasks, tests, problems, outline, minimap, sticky lines, merge editor, several folders, trust |
+| **3. Extended** | SSH, notebooks | WSL, containers, port forwarding, settings sync, other languages for menus |
+| **4. Decide later** | | Live collaboration, browser version, speech |
 
-Keep a parity checklist generated from VS Code's command and settings lists. Mark each entry as native, provided by an extension, planned, or rejected with a reason.
+Advantages that do not need AI: starting and memory, files of simulations and structures without other programs, also from
+hosts, and nothing to install on a host.
 
-**Settings:** read VS Code's `settings.json`, `keybindings.json`, snippets and themes directly. Unsupported keys show a note instead of being ignored silently.
+## 9. Systems
 
-### Other non-AI advantages
-
-- Per-extension performance and permission controls
-- Structural search and replace based on syntax trees
-- Fast handling of very large files
-- Remote development with local typing speed, using a small Rust server
-- Persistent terminals and sessions across restarts
-- Built-in, exportable performance trace for bug reports
-
-## 9. Platforms
-
-| | Windows | macOS | Linux |
+| | Linux | macOS | Windows |
 |---|---|---|---|
-| Architectures | x64, ARM64 | Apple Silicon, Intel | x64, ARM64 |
-| Packages | Installer, winget, portable zip | Signed and notarised DMG, Homebrew | deb, rpm, tarball, AppImage, Flatpak |
-| Watch for | ConPTY behaviour, long paths, antivirus delay, WSL | Notarising the bundled Node, Option-key input | Wayland and X11, input methods, GPU drivers, file-watch limits |
+| State | Developed and used here | Built and partly tested by CI, used by nobody | Only the text core is tested. The window does not build |
+| Packages | Built from source; deb, Flatpak and AppImage later | Signed and notarised image, Homebrew | Installer, winget |
+| Watch for | Wayland and X11, input methods, drivers | Option key, notarising | ConPTY, long paths, antivirus delay |
 
-Flatpak's sandbox conflicts with toolchains and terminals, so treat it as secondary. Provide a software-rendering fallback for virtual machines and broken drivers. Test all three systems from the first commit.
+Flatpak's sandbox gets in the way of compilers and terminals, so it comes second.
 
 ## 10. Security
 
-- Untrusted workspaces open in restricted mode: no tasks, extensions limited, no agent execution.
-- VS Code extensions have full user access, as they do in VS Code. Say so plainly, verify signatures where the registry provides them, and support allowlists and version pinning.
-- Webviews get a strict origin, a content policy and no direct access to the core.
-- Secrets live in the OS keychain.
-- Updates are signed and can be rolled back. Dependencies are audited in CI, and each release has a software bill of materials.
-- Telemetry is off unless the user opts in, with the data viewable first.
-- Commission an external review before 1.0, focusing on agents, webviews and updates.
+Done: extensions get no keys from the environment; everything they send is checked; passwords for hosts go only to `ssh` and
+only for that host's question; `ssh.json` is readable for the user only and is not sent to models; services with a key need
+`https`; notebooks run nothing by themselves.
+
+To do:
+
+- Keep passwords in the keychain of the system instead of a file.
+- Confine extensions and agents to what they need.
+- Folders that are not trusted: no tasks, no agents, and extensions only after a question.
+- Signed releases that can be rolled back, a check of dependencies in CI, and a list of what each release contains.
+- No telemetry unless somebody switches it on and sees what is sent.
+- A review by others before 1.0.
 
 ## 11. Testing
 
-- **Core:** property tests comparing the rope and undo against a simple string model; fuzz the RPC codec, TextMate engine and file loading.
-- **Editor:** golden-image tests per OS, plus scripted input tests.
-- **Performance:** run section 3 on dedicated machines, since shared CI runners are too noisy. Fail on a statistically significant regression.
-- **Extensions:** run VS Code's own API tests (`vscode-api-tests`, in the repository) against our bridge. Then install the 100 most-used Open VSX extensions, activate each and run a scripted scenario. Publish the results.
-- **Failure:** kill the host, language server, agent and webview at random. No text may be lost.
-- **AI:** replay recorded model responses in CI, run live evaluations on a schedule, and keep a suite of prompt-injection attacks.
+[docs/testing.md](docs/testing.md) says how. All tests run on Linux with `tools/check.sh`, most of them in the real window
+without a display.
+
+To do: compare pictures with those from before on each system, measure speed on a machine of its own, end extensions and
+connections at random moments and check that no text is lost, and replay answers of models, also hostile ones.
 
 ## 12. Roadmap
 
-Phases are ordered by risk. Sizes are relative (S, M, L, XL). Calendar dates are left out because they depend on team size, which is not decided yet. Phases 3 and 4 can overlap.
+In order. There are no dates, because they depend on who works on it.
 
-### Phase 0: prove the risky parts (M)
-
-Throwaway prototypes, each with a pass condition:
-
-| Spike | Pass condition | If it fails |
+| Phase | Contents | State |
 |---|---|---|
-| Extension host with Rust over a socket | A sample extension registers a command and shows a message; then ESLint reports a diagnostic | Reconsider the project's scope: this is the foundation |
-| GPUI editor surface | 50k-line file meets latency and scroll targets on all three OSes, and Japanese input works | Own `wgpu` renderer |
-| Webview inside a GPUI window | An interactive page resizes and takes focus correctly on Windows, macOS, X11 and Wayland | CEF everywhere, or separate windows |
-| Agent overlay | An agent edits an overlay with live diagnostics; accept and undo-by-step work | Fall back to worktrees |
-| Baseline benchmarks | Repeatable numbers for VS Code, Zed and Sublime Text | Fix the method first |
+| **0. Risky parts** | GPUI, overlays, comparing with VS Code, extension host | Done on Linux. The extension host was dropped |
+| **1. A solid text editor** | Editing, colors, themes, tabs, splits, palette, settings, terminal | Mostly done. Missing: word wrap, search across files, own shortcuts, session restore, packages |
+| **2. Files of science, near and far** | Extensions, SSH, PDF, images, videos, structures, VASP, VTK, notebooks | Done in a first version |
+| **3. A developer's editor** | Git, language servers, problems, outline, tasks, changing files in the tree | Not started |
+| **4. AI core** | Agents, evidence (A), grouped review (B), the editor's knowledge as tools (E), context inspector (H), sandbox (I), secret filter (J) | Chat and edits with Keep and Undo |
+| **5. Public beta** | macOS and Windows used by people, signed packages, updates, documentation for users | Not started |
+| **6. Lead on AI** | Undo by intent, several candidates, codemods, budgets, provenance, debugging, tours, living specs | Undo by step exists in the core |
 
-**Exit:** a written go or no-go decision for each.
-
-### Phase 1: a solid text editor (L)
-
-Text core with authored edit log, editor widget, TextMate highlighting, themes, files, tabs, splits, palette, quick open, search, settings, keybindings, session restore, basic accessibility, CI and packages on three OSes.
-**Exit:** the team edits this project in it daily, performance targets hold, and no text is lost under crash testing.
-
-### Phase 2: a developer's editor (L)
-
-LSP, terminal, git changes and diff, tasks, problems, outline, snippets, native JSON and Markdown basics.
-**Exit:** Rust, TypeScript and Python projects are comfortable without the extension host.
-
-### Phase 3: VS Code extensions (dropped, see section 6)
-
-Binding generator, waves 1 to 4, bundled extensions, Open VSX client, extension manager, profiler, webviews.
-**Exit:** at least 70 of the top 100 Open VSX extensions pass their scenario, and the hostile-extension latency test passes.
-
-### Phase 4: AI core (L)
-
-Provider layer, ACP and MCP, inline completion and editing, agent panel, overlays, evidence cards (A), grouped review (B), semantic tools (E), context inspector (H), sandbox (I), secret filter (J).
-**Exit:** in a small user study, people review agent changes faster than in their current editor and miss no more planted bugs.
-
-### Public beta
-
-Signed builds, auto-update, crash reports by opt-in, migration from VS Code, documentation and a public compatibility list.
-
-### Phase 5: full development parity (XL)
-
-Debugging, testing, waves 5 and 6, notebooks, merge editor, profiles, remote SSH, WSL and containers.
-**Exit:** at least 90 of the top 100 extensions pass; tiers 1 and 2 are complete.
-
-### Phase 6: lead on AI (L)
-
-Undo by intent, competing candidates, codemods, budgets and routing, provenance, runtime debugging, tours, living specs.
-**Exit:** each feature shows a measured benefit or is removed.
-
-### 1.0
-
-Security review done, stable WebAssembly extension API, accessibility audit, documented support policy.
+- **Phase 1 is done when** this project is edited in it daily, the targets of section 3 hold, and no text is lost in tests
+  with crashes.
+- **Phase 3 is done when** Rust and Python projects are comfortable in it.
+- **Phase 4 is done when** people review changes by agents faster than in the editor they use now, in a small study, and miss
+  no more planted bugs.
+- **1.0** needs the security review, a stable protocol for extensions, a check with screen readers, and a promise about
+  support.
 
 ## 13. Risks
 
 | Risk | Likelihood | Impact | Response |
 |---|---|---|---|
-| VS Code's internal protocol changes often | Certain | High | Pinned commit, generated bindings, scheduled updates |
-| Scope grows without end | High | High | Tiers, exit conditions, public "not planned" list |
-| Webviews behave differently per OS | High | High | Early spike, CEF fallback |
-| GPUI breaks or changes direction | Medium | High | Pin, isolate in UI crates, be ready to fork (licence allows it) |
-| Popular extensions need Microsoft-only parts | High | Medium | Open replacements, honest compatibility list |
-| Extensions use proposed APIs | Medium | Medium | Support by demand, using recorded missing calls |
-| Competitors ship the same AI features | High | Medium | Focus on evidence and review quality; use open formats |
-| Agent causes damage or leaks data | Medium | Critical | Sandbox, overlays, secret filter, approvals |
-| Memory exceeds the "lightweight" promise | Medium | Medium | Lazy processes, visible per-process cost |
+| Scope grows without end | High | High | Phases with an end, extensions for special needs, known gaps written down |
+| Missing Git, search and language servers keep people away | High | High | Phase 3 before more kinds of files |
+| GPUI breaks or changes direction | Medium | High | One exact version, used in one crate, and the license allows a fork |
+| Extensions harm their users | Medium | High | Confine and sign them before others can publish some |
+| An agent does damage or leaks data | Medium | Critical | Sandbox, overlays, secret filter, questions |
+| VASP suggestions are taken for checked results | Medium | High | Say that they are a start, name their sources, show warnings |
+| Patents on HEVC, H.264 and AAC | Medium | Medium | Check before distributing those two extensions |
+| Only Linux is really used | Certain | Medium | People with macOS and Windows before the beta |
+| Others ship the same AI features | High | Medium | Evidence and review first, open formats |
 
 ## 14. Next steps
 
-1. Decide the open questions below.
-2. Set up the Cargo workspace with CI on three OSes.
-3. Run the extension-host spike first. It decides whether the main promise is possible.
-4. Run the GPUI and webview spikes next.
-5. Record baseline benchmarks.
-
-The current development machine has about 8 GB of RAM, mostly in use when checked. A project this size compiles heavily: use a fast linker, small crates and limited parallel jobs, and expect to need CI or a larger machine for release and CEF builds.
+1. Search across files, and word wrap.
+2. Git: what changed, beside the lines and in the tree, and a diff.
+3. A client for language servers, which brings problems, completions and going to definitions.
+4. Creating, renaming and deleting files in the tree.
+5. Building the window on Windows, and somebody who uses it on macOS.
+6. A first package for Linux.
 
 ### Open questions
 
 | Question | Suggested default |
 |---|---|
-| Who builds it: one person, a team, or a community? | If solo, stop at Phase 3 waves 1 and 2 plus AI features A, B and E, then reassess |
-| Licence? | Apache-2.0 for the editor |
-| Business model? | Free editor; optional paid hosting or team features later |
-| Name? | Choose after a trademark check; avoid "VS Code" in the name |
-
-### An alternative worth considering
-
-Contributing to or forking Zed would skip most of Phases 1 and 2. The costs are GPL obligations and an architecture not designed for VS Code extensions. If the AI review features matter more than extension compatibility, this is the faster way to test them.
+| Who is it for first: scientists with simulations on clusters, or developers? | Scientists: this is where it already does what others do not |
+| Who builds it? | One person with language models, which is why section 2 has rule 6 |
+| Business model? | A free editor |
+| Is the name free? | Check trademarks for Tintwell before the beta |
 
 ## 15. Sources
 
 Read directly:
 
-- VS Code source, MIT: [`extHost.protocol.ts`](https://github.com/microsoft/vscode/blob/main/src/vs/workbench/api/common/extHost.protocol.ts), [`extensionHostProcess.ts`](https://github.com/microsoft/vscode/blob/main/src/vs/workbench/api/node/extensionHostProcess.ts), [`rpcProtocol.ts`](https://github.com/microsoft/vscode/blob/main/src/vs/workbench/services/extensions/common/rpcProtocol.ts), [`vscode.d.ts`](https://github.com/microsoft/vscode/blob/main/src/vscode-dts/vscode.d.ts)
 - [GPUI moves to its own repository](https://zed.dev/blog/gpui-own-repository) and [GPUI 0.3.0 documentation](https://docs.rs/gpui/0.3.0/)
-- [Marketplace terms of use](https://www-1.nuget.org/policies/Terms)
-- [Open VSX](https://github.com/eclipse/openvsx) and its [public API](https://open-vsx.org)
-- [VSCodium extension notes](https://github.com/VSCodium/vscodium/blob/master/docs/extensions.md)
+- VS Code's source, MIT, for themes, names of settings and shortcuts: [github.com/microsoft/vscode](https://github.com/microsoft/vscode)
+- [AtomForge](https://github.com/albert-hzbn/AtomForge), MIT, for reading structures
 
 Seen through search summaries only; confirm before relying on them:
 
-- [wry documentation](https://docs.rs/crate/wry/0.56.0/source/README.md) and [CEF bindings for Rust](https://github.com/tauri-apps/cef-rs)
 - [Agent Client Protocol clients](https://agentclientprotocol.com/overview/clients)
 - [Zed DeltaDB](https://zed.dev/blog/introducing-deltadb)
 - [Sonar survey: trust gap](https://www.sonarsource.com/blog/ai-coding-trust-gap/), [verification figures](https://community.sonarsource.com/t/results-from-the-2026-state-of-code-developer-survey-are-here/172502) and [The Register's coverage](https://www.theregister.com/2026/01/09/devs_ai_code/)

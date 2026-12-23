@@ -1,3 +1,5 @@
+//! The folders with extensions: those on offer, and those that were added.
+
 use std::{
     fs, io,
     path::{Path, PathBuf},

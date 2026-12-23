@@ -1,3 +1,5 @@
+//! Changing notebooks without a Python.
+
 use extension::notebook::{Act, Block, Cell, Kind, Notebook, Shown, State, Work};
 use serde_json::{Value, json};
 

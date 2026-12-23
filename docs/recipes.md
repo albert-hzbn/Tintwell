@@ -1,0 +1,66 @@
+# Recipes
+
+Each says which files to change, in order. The compiler finds most of what is forgotten, and tests the rest.
+
+## A command
+
+Look at `ToggleHiddenFiles` as an example.
+
+1. `crates/app/src/commands.rs`: add its name to `actions!`, and a line to the menu where it belongs:
+   `"Hidden Files", "secondary-k h" => ToggleHiddenFiles;`. `secondary` is Ctrl, and Cmd on macOS. Every command has a
+   shortcut that nothing else uses. Those that start with `secondary-k` go into an `OUTSIDE_TERMINAL` group, because
+   programs in the terminal need Ctrl+K.
+2. `crates/app/src/workspace/actions.rs`: connect it to a function in `actions`. If it cannot always be used, say when in
+   `is_enabled`. If it is a switch, say whether it is on in `is_checked`.
+3. Write the function in the file of `crates/app/src/workspace/` for its topic.
+4. Test it with its shortcut in `crates/app/tests/window/`.
+
+`every_menu_entry_works_and_so_does_its_shortcut` checks that no shortcuts collide and that each one arrives. Commands on
+the text itself, such as "Upper Case", are functions of `Editor` in `crates/editor/src/lines.rs`.
+
+## A setting
+
+Look at `hidden_files` as an example.
+
+1. `crates/app/src/settings.rs`: a field in `Settings`, its default, its name in the file (that of VS Code if it has the same
+   setting), and reading and writing it.
+2. `crates/app/src/workspace/options.rs`: what happens when it changes, in `apply_settings`.
+3. `crates/app/src/preferences.rs`: a `Row`, how it looks in `describe`, and what a click does in `confirm`.
+4. Test it in `crates/app/tests/window/looks.rs`, and mention it in README.md under Settings.
+
+## A kind of file
+
+- **For an extension that exists:** add the ending to `opens`, `previews` or `edits` in its `extension.json`, then the reader:
+  - structures: `by_ending`, `by_content` or `by_name` in `extensions/structure-viewer/src/read.rs`, and a reader in
+    `extensions/structure-viewer/src/programs/`. Add a short example to `extensions/structure-viewer/src/samples.rs`.
+  - images: `extensions/image-viewer/src/decode.rs`, and a file in `extensions/image-viewer/tests/fixtures`.
+  - simulations: `extensions/mesh-viewer/src/files.rs` decides who reads it. Everything becomes a `Mesh`.
+- **Something new:** write an extension, see [extensions.md](extensions.md).
+- **Colors for a language:** the grammars come from the crate `two-face`. Names of files that it does not know, and
+  comments, are in `crates/app/src/file.rs`.
+
+## A VASP setting
+
+Look at `NELM` as an example. All in `extensions/vasp-input/src/`.
+
+1. `settings.rs`: its group in the INCAR and the words behind it, in `about`. If it is part of a suggestion, set it in `tags_for`.
+2. `fields/groups.rs`: a control with its usual range, in the function for its group: `make.number`, `make.choice` or
+   `make.switch`.
+3. `fields/changes.rs`: what a new value does to the files, and which values are refused.
+4. `fields/explanations.rs`: a title, one or two paragraphs in plain words, and a picture. Pictures are in `draw/`.
+5. `fields/problems.rs`: a warning, if some values do not fit the structure.
+6. A test in `main.rs`, where `Desk` stands in for the editor.
+
+Take facts from the VASP manual, and name what is only common advice as such.
+
+## Something on SSH hosts
+
+1. Write the script for a POSIX shell, not for Bash, with arguments as `$1` and never pasted into it.
+2. In `crates/app/src/ssh/files.rs`, use `Connection::ask` if it only reads and is quick, since it may run twice. Everything
+   else uses `Connection::run`.
+3. Call it with `cx.background_spawn` from `crates/app/src/workspace/remote.rs`.
+4. Test it in `crates/app/src/ssh/tests.rs`, where a stand-in runs the scripts on this computer.
+
+## A theme or a grammar
+
+Themes are made from VS Code's, see "Updating the themes" in README.md. Do not edit `crates/app/src/themes.rs`.

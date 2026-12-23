@@ -1,3 +1,5 @@
+//! Undo, overlays, anchors and who wrote what, compared with a simple text.
+
 use text::*;
 
 fn agent(step: u64) -> Author {

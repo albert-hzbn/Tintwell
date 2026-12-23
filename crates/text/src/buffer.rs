@@ -1,3 +1,5 @@
+//! A text with its log of edits, each by an author.
+
 mod anchors;
 mod overlay;
 mod undo;

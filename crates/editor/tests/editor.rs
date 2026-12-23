@@ -1,3 +1,5 @@
+//! Typing, moving and commands on lines, written with marks in the text for the cursors.
+
 use editor::*;
 use text::{Author, Buffer, Edit};
 

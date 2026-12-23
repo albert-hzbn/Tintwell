@@ -1,3 +1,5 @@
+//! The editor's side: starts the program of an extension, asks it, and ends it.
+
 use std::{
     collections::HashMap,
     io::{self, BufReader, BufWriter},

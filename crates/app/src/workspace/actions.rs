@@ -1,7 +1,6 @@
 //! What each command does, and when it can be used.
 
-use gpui::Focusable;
-use gpui::{Action, App, Context, Window, prelude::*};
+use gpui::{Action, App, Context, Focusable, Window, prelude::*};
 
 use super::{Place, Workspace, notices::NoticeAction, options::ZOOM_STEP};
 use crate::{

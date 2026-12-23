@@ -1,9 +1,8 @@
 //! Lists to choose from: files, commands, lines and languages.
 
-use gpui::Focusable;
 use std::path::PathBuf;
 
-use gpui::{Action, Context, Entity, Window, prelude::*};
+use gpui::{Action, Context, Entity, Focusable, Window, prelude::*};
 
 use super::{OpenPicker, Picking, Workspace};
 use crate::{

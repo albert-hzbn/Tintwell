@@ -1,0 +1,260 @@
+# Modules
+
+Every source file, with the first sentence of its comment. Made by `UPDATE=1 cargo test -p testing --test structure`; do not edit.
+
+## crates/ai
+
+- `src/claude.rs`: Claude, through the Anthropic API.
+- `src/compatible.rs`: Services that speak the protocol of OpenAI, on this computer or hosted.
+- `src/lib.rs`: Language models, on this computer or hosted, behind one small interface.
+- `tests/providers.rs`: Talks to small servers on this computer that answer as the real ones do.
+
+## crates/app
+
+- `src/commands.rs`: Every command that has a menu entry, with its shortcut.
+- `src/editor_view/element.rs`: Drawing the text, its lines, colors and cursors.
+- `src/editor_view/marks.rs`: Problems and matches that are marked in the text.
+- `src/editor_view/mouse.rs`: Clicking, dragging and scrolling.
+- `src/editor_view/typing.rs`: What the system's input methods need, also for composing characters.
+- `src/editor_view.rs`: Draws an `Editor` and turns input into commands.
+- `src/file.rs`: Reading and saving files without losing anything.
+- `src/form/drawing.rs`: How fields, pictures and explanations look.
+- `src/form/numbers.rs`: Values and their places on sliders.
+- `src/form.rs`: Shows the form of an extension: its fields on the left, and what the chosen one does on the right.
+- `src/hosts.rs`: SSH hosts that the user has saved, in a JSON file that is meant to be edited by hand.
+- `src/icons.rs`: Small drawings in one color, and which one a file gets.
+- `src/kernel.rs`: Runs the program behind a notebook, here or on a host, and passes on what it says.
+- `src/lib.rs`: The window: everything that can be seen, and what connects it to files, hosts and programs.
+- `src/main.rs`: Starts the editor with the files or the folder of the command line.
+- `src/menu.rs`: Draws the menu bar and right-click menus, and runs what is chosen from them.
+- `src/notebook/cells.rs`: Taking over what the extension says about the cells.
+- `src/notebook/commands.rs`: What the keys and buttons do: going between cells, running, adding and changing them.
+- `src/notebook/drawing.rs`: How cells, what they printed, and the bar above them look.
+- `src/notebook.rs`: Shows a notebook: cells with code or words, and what the code has printed and drawn.
+- `src/picker.rs`: A field with a list below it, for choosing a command, file, language or line.
+- `src/preferences.rs`: The settings dialog.
+- `src/problem.rs`: What is wrong with a text, and how serious messages are.
+- `src/settings.rs`: Choices that are remembered, in a JSON file that may also be edited by hand.
+- `src/ssh/config.rs`: What `~/.ssh/config` says about hosts.
+- `src/ssh/files.rs`: Files and folders on a host: listing, reading and saving.
+- `src/ssh/paths.rs`: Paths on hosts, which always have slashes.
+- `src/ssh/session.rs`: A shell on the host that stays and answers one question after the other.
+- `src/ssh/tests.rs`: Files and logins on a stand-in for a host, which runs the commands on this computer.
+- `src/ssh.rs`: Files on other computers, through the `ssh` program.
+- `src/terminal/colors.rs`: The colors of the terminal, from the theme.
+- `src/terminal/element.rs`: Drawing the grid of letters.
+- `src/terminal/keys.rs`: What programs in the terminal get for each key.
+- `src/terminal/typing.rs`: What the system's input methods need.
+- `src/terminal.rs`: A terminal running the user's shell.
+- `src/theme.rs`: Fonts, and the colors of the chosen theme.
+- `src/themes.rs`: The color themes of VS Code.
+- `src/tree.rs`: The files of the opened folder, beside the text.
+- `src/unsaved.rs`: The question about unsaved changes, asked once for all files that are about to be closed.
+- `src/viewer/forms.rs`: Forms and notebooks, which an extension describes and the editor draws.
+- `src/viewer/mouse.rs`: What the mouse does.
+- `src/viewer/pages.rs`: Pages under each other: scrolling, zooming, and which parts are drawn how sharply.
+- `src/viewer/playing.rs`: Moving pictures and videos.
+- `src/viewer/solid.rs`: Things in space: turning, choosing, steps, and the legend.
+- `src/viewer/text.rs`: The text on pages: finding, selecting and copying it.
+- `src/viewer.rs`: Shows a file that is not text, page by page, with an extension that can draw it.
+- `src/workspace/actions.rs`: What each command does, and when it can be used.
+- `src/workspace/assistant/chat.rs`: Asking questions, and what goes along with them.
+- `src/workspace/assistant/edit.rs`: Edits by a model, which wait for Keep or Undo.
+- `src/workspace/assistant/models.rs`: Which models there are, and which one is chosen.
+- `src/workspace/assistant/panel.rs`: The panel beside the text.
+- `src/workspace/assistant.rs`: Questions to a language model beside the text, and edits by it inside the text.
+- `src/workspace/closing.rs`: Closing tabs and the window, without losing what was not saved.
+- `src/workspace/data.rs`: Where the editor keeps its own files.
+- `src/workspace/extensions.rs`: The list of extensions, adding and removing them, and the tabs that they show files in.
+- `src/workspace/find.rs`: Find and replace in the active tab.
+- `src/workspace/folder.rs`: Opening a folder, on this computer or on the host, and the file tree that shows it.
+- `src/workspace/form_files.rs`: Keeps the form of an extension and the tabs with the texts of its files together.
+- `src/workspace/frame.rs`: The title bar buttons and edges of the window, on systems that leave them to the program, such as GNOME on Wayland.
+- `src/workspace/lists.rs`: Lists to choose from: files, commands, lines and languages.
+- `src/workspace/notices.rs`: Messages at the lower right, with a button for what can be done.
+- `src/workspace/opening.rs`: Opening files of this computer, and remembering them.
+- `src/workspace/options.rs`: The settings: using, changing and remembering them, and the dialog.
+- `src/workspace/panels.rs`: The terminals below the text.
+- `src/workspace/remote.rs`: Working on another computer: its files in tabs, its folders in the lists, its shell in the terminal.
+- `src/workspace/saving.rs`: Saving texts here and on hosts, and going back to what was saved.
+- `src/workspace/split.rs`: Several files at once: how the space for them is divided, and dragging tabs and files into it.
+- `src/workspace/start.rs`: What an empty new file shows until something is typed.
+- `src/workspace/status_bar.rs`: The bar at the bottom.
+- `src/workspace/tabs.rs`: Tabs: adding, showing, moving, and what is in each of them.
+- `src/workspace.rs`: The window: open files in tabs, and their status.
+- `tests/dialogs.rs`: Everything that asks something: file dialogs and questions about unsaved changes.
+- `tests/window/assistant.rs`: Asking a model and editing with it, with a stand-in for its server.
+- `tests/window/commands.rs`: Menus, shortcuts and lists.
+- `tests/window/editing.rs`: Typing, selecting, the mouse and files on disk.
+- `tests/window/finding.rs`: Finding and replacing.
+- `tests/window/folders.rs`: The file tree.
+- `tests/window/hosts.rs`: Files, terminals and saved logins on other computers, with a stand-in for `ssh`.
+- `tests/window/looks.rs`: Colors, themes, zoom and the settings dialog.
+- `tests/window/main.rs`: Drives the real window without a display.
+- `tests/window/speed.rs`: How long frames take.
+- `tests/window/tabs.rs`: Tabs, split views, and the questions before closing.
+- `tests/window/terminal.rs`: Shells in the terminal panel.
+
+## crates/atomforge
+
+- `src/cell.rs`: Cell matrices, fractional coordinates and minimum images (the C++ math/StructureMath.h, in double precision).
+- `src/cif/symmetry.rs`: Symmetry: operations, space groups, and the atoms that follow from them.
+- `src/cif/syntax.rs`: The words, items and loops of a CIF file.
+- `src/cif.rs`: CIF 1.1 / CIF 2 / magnetic CIF (the C++ readCif): data blocks, items and loops; the first block with atom sites, its cell, its symmetry operations (listed, or from the Hall symbol, H-M name or number via spglib's table) and the symmetry images of each site.
+- `src/element_tables.rs`: Generated by tools/gen_elements.py from tests/golden/elements.json (the C++ util/ElementData and util/ElementColourSchemes tables).
+- `src/elements.rs`: Element symbols, names, covalent radii, masses and colours (the C++ util/ElementData and util/ElementColourSchemes).
+- `src/format.rs`: Reading numbers as C does.
+- `src/lammps.rs`: LAMMPS data files (read_data; the C++ readLammpsData): box with tilts, Masses (with element labels after '#'), Atom Type Labels, Atoms in the atomic, charge, molecular or full style, Velocities.
+- `src/lib.rs`: Readers for structure files from AtomForge (<https://github.com/albert-hzbn/AtomForge>, commit 3bf62cb), without what only AtomForge needs.
+- `src/molecular.rs`: Molecular formats the C++ read and wrote through Open Babel, now native: PDB (with the CRYST1 cell), MDL MOL/SDF (V2000 and V3000; the first record), Tripos MOL2 and Gaussian input (GJF, Cartesian with Tv lattice vectors).
+- `src/occupancy.rs`: Wrapping atoms into the cell and resolving partially occupied sites (the C++ wrapAtomsIntoPrimaryCell and resolvePartialOccupancy).
+- `src/poscar.rs`: VASP POSCAR/CONTCAR (the C++ readPoscar): scale (negative = volume, three = per axis), lattice, VASP 5 element line or VASP 4 title species, counts, selective dynamics and Direct or Cartesian coordinates.
+- `src/simulation/castep.rs`: CASTEP `.cell` files.
+- `src/simulation/espresso.rs`: Input of Quantum ESPRESSO, with all its ways to give a lattice.
+- `src/simulation.rs`: Inputs of simulation codes (the C++ io/SimulationFormats): Quantum ESPRESSO pw.x (pwi), CASTEP .cell, DFTB+ .gen, XCrySDen .xsf (read and write) and a CP2K &SUBSYS section (written).
+- `src/spacegroups.rs`: spglib's space-group database (530 Hall settings) as exported by tools/golden/spglib_table.cpp: names, setting choices and symmetry operations in spglib's order, for reading CIF files that give a space group without listing its operations.
+- `src/structure.rs`: The atomic structure (the C++ model/Structure.h): atoms with per-atom metadata, an optional unit cell with periodicity, and optional per-atom arrays from builders and analyses.
+- `src/text.rs`: Reading text as the C++ readers do: std::getline lines, istream words, and the strtod / std::stod / std::stoll conversions with their prefix rules.
+- `src/trajectory.rs`: Trajectories (the C++ io/Trajectory): LAMMPS dump frames (element or type columns, Cartesian or scaled positions, orthogonal or triclinic boxes, atoms sorted by id).
+- `src/xyz.rs`: XYZ and extended XYZ (the first frame): count, comment with Lattice, Properties and pbc keys, one line per atom (the C++ readXyz).
+
+## crates/editor
+
+- `src/display.rs`: How a line looks compared with its text, such as tabs that take the space of several letters.
+- `src/editor.rs`: Cursors with their selections, typing, deleting and undoing.
+- `src/lib.rs`: Editing behaviour: cursors, movement and commands.
+- `src/lines.rs`: Commands on whole lines, comments, letter case and brackets.
+- `src/motion.rs`: Where cursors go: letters, words, lines and pages.
+- `src/search.rs`: Finding text, also with regular expressions.
+- `tests/editor.rs`: Typing, moving and commands on lines, written with marks in the text for the cursors.
+
+## crates/extension
+
+- `src/form.rs`: Forms, with which an extension helps to write text files.
+- `src/lib.rs`: Extensions add features to the editor.
+- `src/manifest.rs`: `extension.json`: what an extension is called, and which files it is for.
+- `src/message.rs`: Messages in both directions are a frame: the length of a JSON text and that of the bytes after it, as little-endian 32-bit numbers, then both.
+- `src/notebook.rs`: Notebooks: texts and code with what the code has printed and drawn.
+- `src/process.rs`: The editor's side: starts the program of an extension, asks it, and ends it.
+- `src/serve.rs`: The side of an extension: opens files when the editor asks, each on a thread of its own.
+- `src/store.rs`: The folders with extensions: those on offer, and those that were added.
+
+## crates/space
+
+- `src/draw.rs`: Every shape is worked out for each sample of the picture that it covers, and the nearest one wins.
+- `src/lib.rs`: Draws things in space for extensions: balls and sticks, and surfaces with colors for numbers.
+- `src/palette.rs`: Colors for numbers.
+
+## crates/syntax
+
+- `src/kind.rs`: The kinds of text that get a color each, and which grammar scopes belong to them.
+- `src/lib.rs`: Colors for the text of programming languages.
+- `src/tests.rs`: Colors stay right while a text is changed.
+
+## crates/testing
+
+- `src/extensions.rs`: Tests of extensions, with their real programs.
+- `src/input.rs`: Keys and the mouse.
+- `src/lib.rs`: Drives the editor's real window without a display: real key bindings, fonts and rendering, and for extensions the real program.
+- `src/looking.rs`: What the window shows.
+- `src/model.rs`: A stand-in for the server of a language model, and what the assistant shows.
+- `tests/structure.rs`: Keeps the project easy to find one's way in: small files that say what they are for, one place for versions, and documents that name what is there.
+
+## crates/text
+
+- `examples/bench.rs`: Measures buffer latency: `cargo run --release -p text --example bench`
+- `src/buffer/anchors.rs`: Places that survive edits, and who wrote what.
+- `src/buffer/overlay.rs`: Copies that somebody else edits, and taking their changes over.
+- `src/buffer/undo.rs`: Undo and redo, also of single steps while later ones stay.
+- `src/buffer.rs`: A text with its log of edits, each by an author.
+- `src/fragments.rs`: Which edit each piece of the text came from, also of what was deleted.
+- `src/lib.rs`: Text storage with an authored edit log.
+- `src/position.rs`: Places as lines and columns, in letters and in UTF-16 units.
+- `tests/buffer.rs`: Undo, overlays, anchors and who wrote what, compared with a simple text.
+
+## extensions/image-viewer
+
+- `src/decode.rs`: Reads images of all kinds.
+- `src/draw.rs`: Draws an image in the size that the editor wants.
+- `src/main.rs`: Shows images in the editor.
+- `tests/viewer.rs`: Talks to the program in the way the editor does.
+- `tests/window.rs`: Drives the editor's real window with the real extension.
+
+## extensions/mesh-viewer
+
+- `src/cells.rs`: The shapes that cells have: their sides, and the tetrahedra that they can be cut into.
+- `src/data.rs`: Numbers as VTK writes them: as text, as bytes, in base64, and compressed.
+- `src/files.rs`: Which files belong to the one that was opened: its parts, and the other steps of the simulation.
+- `src/legacy.rs`: Files that end in `.vtk`: lines with keywords, and numbers as text or bytes after them.
+- `src/main.rs`: Shows what simulations write for VTK: finite elements, phase fields, flows and particles.
+- `src/mesh.rs`: What a file of a simulation has: points, cells between them, and numbers on both.
+- `src/scene.rs`: Puts together what is drawn: the surface or a cut, its colors, and how the points are moved.
+- `src/skin.rs`: What can be seen of a mesh: its outside, its edges, and cuts through it.
+- `src/tests.rs`: Reads files that VTK wrote, and compares them with what VTK itself says about them.
+- `src/xml.rs`: The newer files, in XML, with numbers inside of it or behind it.
+- `tests/window.rs`: Drives the editor's real window with the real extension.
+
+## extensions/notebook
+
+- `src/book.rs`: The file of a notebook, version 4 of the format.
+- `src/desk.rs`: A notebook that is open: does what the user wants, and talks to the program that runs its code.
+- `src/main.rs`: Shows Jupyter notebooks, lets the user change them, and runs their Python code.
+- `src/tests.rs`: Changing notebooks without a Python.
+- `src/words.rs`: Takes Markdown apart into blocks that the editor can draw, and formulas into letters that look like them.
+- `tests/window.rs`: Drives the editor's real window with the real extension and a real Python.
+
+## extensions/pdf-reader
+
+- `src/main.rs`: Shows PDF files in the editor.
+- `src/text.rs`: The text of a page.
+- `tests/common/mod.rs`: Makes PDF files for the tests.
+- `tests/reader.rs`: Talks to the program in the way the editor does.
+- `tests/window.rs`: Drives the editor's real window with the real extension, from adding it to removing it.
+
+## extensions/structure-viewer
+
+- `src/main.rs`: Shows crystals and molecules in space: what programs for quantum chemistry and molecular dynamics read and write, and what databases give.
+- `src/model.rs`: Makes a picture in space of a structure.
+- `src/programs/molecules.rs`: Programs for molecules: Gaussian, ORCA, NWChem, Q-Chem, GAMESS, Turbomole, Molden and cube files.
+- `src/programs/solids.rs`: Programs for solids: Quantum ESPRESSO, FHI-aims, CP2K, SIESTA, ABINIT and GROMACS.
+- `src/programs/vasp.rs`: VASP: POSCAR heads, XDATCAR, OUTCAR and vasprun.xml.
+- `src/programs.rs`: What programs for quantum chemistry and molecular dynamics write and read, besides the formats that AtomForge knows.
+- `src/read.rs`: Finds out what kind of file it is, by its name and then by what is in it.
+- `src/rows.rs`: Reading lines with numbers and atoms, which most formats have in one form or another.
+- `src/samples.rs`: Short files of each kind, as the programs write them.
+- `src/zmatrix.rs`: Molecules given as distances and angles between their atoms.
+- `tests/window.rs`: Drives the editor's real window with the real extension.
+
+## extensions/vasp-input
+
+- `src/crystal.rs`: What the structure in the POSCAR says about the calculation, and its reciprocal lattice.
+- `src/draw/electrons.rs`: Pictures for how the electrons are worked out.
+- `src/draw/levels.rs`: Pictures for how levels are filled, and for the physics.
+- `src/draw/motion.rs`: Pictures for how atoms move.
+- `src/draw/results.rs`: Pictures for the tasks, and for what is written.
+- `src/draw/zone.rs`: The Brillouin zone with its points.
+- `src/draw.rs`: Pictures of what the settings do.
+- `src/fields/changes.rs`: What a change in the form does to the files.
+- `src/fields/controls.rs`: Building one control of the form.
+- `src/fields/effort.rs`: How exact, slow and large a calculation gets, compared with the suggested one.
+- `src/fields/explanations.rs`: What each setting means, in words and with its picture.
+- `src/fields/groups.rs`: Which controls there are, in groups, and their usual ranges.
+- `src/fields/problems.rs`: What is wrong or risky, for one setting and for all together.
+- `src/fields.rs`: The form: its fields, what happens when one changes, and what each one does in plain words.
+- `src/incar.rs`: The text of an INCAR.
+- `src/kpoints.rs`: The text of a KPOINTS file.
+- `src/main.rs`: Writes the input files of VASP, INCAR and KPOINTS, with pictures of what each setting does.
+- `src/settings.rs`: What can be set, what is there now, and what is suggested.
+- `tests/window.rs`: Drives the editor's real window with the real extension.
+
+## extensions/video-player
+
+- `src/container.rs`: Finds the tracks of a video file, and their packets.
+- `src/draw.rs`: Turns a picture of a video into the colors and size that the editor wants.
+- `src/main.rs`: Plays videos in the editor.
+- `src/player.rs`: Plays a video: one thread makes pictures, another one sound, and the sound sets the time.
+- `src/sound.rs`: Decodes the sound of a video.
+- `src/source.rs`: Turns the packets of a video into pictures.
+- `src/speaker.rs`: Where sound goes.
+- `tests/player.rs`: Talks to the program in the way the editor does.
+- `tests/window.rs`: Drives the editor's real window with the real extension.

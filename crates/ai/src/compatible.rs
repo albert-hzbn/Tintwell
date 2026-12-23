@@ -1,3 +1,5 @@
+//! Services that speak the protocol of OpenAI, on this computer or hosted.
+
 use futures::StreamExt;
 use reqwest::{Client, RequestBuilder, Response};
 use serde_json::{Value, json};

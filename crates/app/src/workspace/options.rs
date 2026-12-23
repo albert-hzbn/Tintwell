@@ -1,9 +1,8 @@
 //! The settings: using, changing and remembering them, and the dialog.
 
-use gpui::Focusable;
 use std::path::PathBuf;
 
-use gpui::{Context, Entity, Window, prelude::*};
+use gpui::{Context, Entity, Focusable, Window, prelude::*};
 
 use super::{Picking, Workspace, notices::NoticeAction};
 use crate::{

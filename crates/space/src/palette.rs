@@ -1,3 +1,5 @@
+//! Colors for numbers.
+
 use crate::Color;
 
 /// Colors for numbers from 0 to 1.

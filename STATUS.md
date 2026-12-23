@@ -61,7 +61,7 @@ Last checked 2026-12-23, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
 
 ## Other systems
 
-GitHub's CI builds the editor on macOS and runs the tests of the text core, AI, SSH, dialogs
+GitHub's CI builds the editor on macOS and runs the tests of the text core, AI, SSH, dialogs, extensions
 and shortcuts there. The other window tests run only on Linux, and nobody has used the editor on macOS.
 On Windows only the text core and editing commands are built and tested; the window does not build there yet.
 
@@ -92,15 +92,25 @@ What to keep in mind:
   time until the screen shows a letter was not measured for this editor. VS Code finished its frame a
   median of 9.8 ms after the key, which includes waiting for the screen.
 
-## Phase 0 of the plan
+## Where the plan stands
 
-| Spike | State |
+| Phase of [PLAN.md](PLAN.md) | State |
 |---|---|
-| Extension host | Passed on Linux, then removed: it needed Node and doubled the memory |
-| GPUI editor surface | Passed on Linux in automated tests. Not tried on Windows, macOS or X11, or with a real input method |
-| Agent overlay | Text part done and tested. Live diagnostics inside an overlay are not |
-| Webview | Not started |
-| Baseline benchmarks | Done for starting, memory and large files, as above |
+| 0. Risky parts | Done on Linux. The host for VS Code's extensions passed and was then removed: it needed Node and doubled the memory |
+| 1. A solid text editor | Mostly done. Missing: word wrap, search across files, own shortcuts, session restore, packages |
+| 2. Files of science, near and far | Done in a first version: seven extensions, and SSH |
+| 3. A developer's editor | Not started: Git, language servers, tasks |
+| 4. AI core | Chat, and edits with Keep and Undo. Overlays and undo by step are in the core. No agents yet |
+| 5. Public beta | Not started |
+
+## The code
+
+- Eight crates, a test kit and seven extensions. No file has more than 700 lines, apart from the generated themes, and each says
+  what it is for. A test checks that, and that the documents name only files that exist.
+- 249 tests ran on Linux with `tools/check.sh`, most of them in the real window without a display. Eight more need a
+  server, a model or files, and are run by hand.
+- On 23 December 2026 the large files were split by topic, and the two test kits became one. What the editor does was not
+  meant to change, and all tests from before still pass.
 
 ## Known gaps
 

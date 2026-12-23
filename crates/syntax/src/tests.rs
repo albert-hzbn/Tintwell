@@ -1,3 +1,5 @@
+//! Colors stay right while a text is changed.
+
 use super::*;
 use text::{Author, Buffer, Edit};
 

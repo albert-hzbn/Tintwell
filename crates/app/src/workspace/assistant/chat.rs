@@ -1,11 +1,10 @@
 //! Asking questions, and what goes along with them.
 
-use gpui::Focusable;
 use std::ops::Range;
 
 use ai::{AnswerEvent, Message, Request, Role};
 use editor::Selection;
-use gpui::{App, Context, Window, px};
+use gpui::{App, Context, Focusable, Window, px};
 
 use super::{Send, Turn, next_events};
 use crate::{

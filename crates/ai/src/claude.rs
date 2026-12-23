@@ -1,3 +1,5 @@
+//! Claude, through the Anthropic API.
+
 use anthropic::{
     CallError, Client, ClientBuilder,
     types::{

@@ -1,3 +1,5 @@
+//! How a line looks compared with its text, such as tabs that take the space of several letters.
+
 use std::ops::Range;
 
 /// Longer lines are cut on screen, since shaping them would stall every frame. Editing them works.

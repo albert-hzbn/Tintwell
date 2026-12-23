@@ -1,11 +1,12 @@
 //! Taking over what the extension says about the cells.
 
-use base64::Engine;
-use gpui::Focusable;
 use std::sync::Arc;
 
+use base64::Engine;
 use extension::notebook::{Act, Block, Cell, Notebook, Output, Picture, Shown};
-use gpui::{App, Context, Entity, Image, ImageFormat, ListOffset, Subscription, Window, prelude::*, px};
+use gpui::{
+    App, Context, Entity, Focusable, Image, ImageFormat, ListOffset, Subscription, Window, prelude::*, px,
+};
 
 use super::{NotebookEvent, NotebookView, drawing::language_of};
 use crate::{

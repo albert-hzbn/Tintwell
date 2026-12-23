@@ -1,11 +1,10 @@
 //! The panel beside the text.
 
-use gpui::prelude::*;
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, ClipboardItem, Context, CursorStyle, FontWeight, IntoElement, MouseButton, SharedString, div,
-    px,
+    prelude::*, px,
 };
 
 use super::{LeaveAssistant, Send, Turn};

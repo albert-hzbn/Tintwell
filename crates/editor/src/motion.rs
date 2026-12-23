@@ -1,3 +1,5 @@
+//! Where cursors go: letters, words, lines and pages.
+
 use std::ops::Range;
 
 use text::Snapshot;

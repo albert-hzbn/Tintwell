@@ -1,3 +1,5 @@
+//! Finding text, also with regular expressions.
+
 use std::ops::Range;
 
 use regex::{Regex, RegexBuilder};

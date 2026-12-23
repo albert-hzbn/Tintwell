@@ -1,10 +1,9 @@
 //! Closing tabs and the window, without losing what was not saved.
 
-use gpui::Focusable;
 use std::path::{Path, PathBuf};
 
 use futures::channel::oneshot;
-use gpui::{Context, Entity, Task, Window, prelude::*};
+use gpui::{Context, Entity, Focusable, Task, Window, prelude::*};
 
 use super::{Place, TabId, Workspace, short_folder};
 use crate::{

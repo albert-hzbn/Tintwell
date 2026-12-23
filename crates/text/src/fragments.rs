@@ -1,3 +1,5 @@
+//! Which edit each piece of the text came from, also of what was deleted.
+
 use crate::buffer::OpId;
 
 /// Splitting a chunk above this size keeps local edits cheap without needing a tree.

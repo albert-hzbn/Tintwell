@@ -1,3 +1,5 @@
+//! Reads images of all kinds.
+
 use std::{
     io::Cursor,
     sync::Arc,

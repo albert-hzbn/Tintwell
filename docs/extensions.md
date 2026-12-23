@@ -1,0 +1,76 @@
+# Extensions
+
+An extension is a program with an `extension.json`. It runs only while a file needs it, and talks to the editor over
+standard input and output. It says what to show, and the editor shows it: so all of them zoom, scroll and find in the
+same way.
+
+## Start one
+
+```sh
+tools/extensions/new.sh table-viewer "Table Viewer" "Shows tables" csv
+tools/check.sh table-viewer
+tools/extensions/build.sh dev && target/debug/tintwell    # then View > Extensions
+```
+
+This makes a folder in `extensions/` that works and has a test. Change its `src/main.rs`.
+
+| File | What it is |
+|---|---|
+| `extension.json` | What it is called, and which files it is for |
+| `src/main.rs` | Answers the editor. Reading and drawing go into files of their own |
+| `tests/window.rs` | Drives the real editor with the real extension, see [testing.md](testing.md) |
+| `tests/fixtures/` | Small files that other programs made |
+| `LICENSES.md` | Made by `tools/extensions/licenses.py ID` when dependencies change |
+
+## `extension.json`
+
+| Name | Meaning |
+|---|---|
+| `id`, `program` | The name of the folder: lowercase letters, digits and dashes |
+| `name`, `description` | What people read |
+| `version` | The same as in `Cargo.toml`. If it differs from the one that was added, the editor offers an update |
+| `protocol` | 1 |
+| `opens` | Endings of files that it shows, such as `pdf` |
+| `previews` | Endings of texts that stay texts and get "Open Preview", such as `svg` |
+| `preview_names` | The same for names, such as `poscar` |
+| `preview_label` | Another text for that button |
+| `edits` | Endings of texts that it shows in its own way while they are changed, such as `ipynb` |
+| `creates` | Files for File > New from Extension, each with `name` and `file` |
+
+`crates/extension/src/manifest.rs` reads it.
+
+## The program
+
+`main` calls `serve(view)`. `view` runs once for each file, on a thread of its own. It reads `session.path` and calls
+one of these, with a function that answers the questions that follow:
+
+| Call | Shows | Is asked for | Example |
+|---|---|---|---|
+| `show` | Pages | `Draw`, `Text` | `extensions/pdf-reader/src/main.rs` |
+| `show_picture` | One picture, or frames that move | `Draw` | `extensions/image-viewer/src/main.rs` |
+| `show_video` | A video | `Watch`, `Play`, `Seek`, `Volume` | `extensions/video-player/src/main.rs` |
+| `show_solid` | A thing in space that can be turned | `Look` | `extensions/structure-viewer/src/main.rs` |
+| `show_form` | Fields that write text files | `Fill` | `extensions/vasp-input/src/main.rs` |
+| `show_notebook` | Cells that are changed and run | `Work` | `extensions/notebook/src/main.rs` |
+
+Or it says why not: `refuse(reason)`, `needs_password()`, or `needs(name)` for a file beside this one, which the editor then
+copies from the host. `session.beside` has the names there.
+
+`crates/extension/src/message.rs` describes all questions and answers, `crates/extension/src/form.rs` forms and their drawings, and
+`crates/extension/src/notebook.rs` notebooks.
+
+## Rules
+
+- Pixels are blue, green, red and opacity, one byte each, row by row. The colors are not multiplied by the opacity.
+- Only answers go to standard output. `println!` would break the connection.
+- Files may be damaged or huge. Refuse them with a reason that helps. A panic loses only that file, but says nothing useful.
+- Answer quickly. While something moves, `Look` has `rough`, which asks for speed instead of beauty.
+- Use all cores for drawing, but keep little in memory.
+- Things in space: make a `Scene` and let `space::draw` do the rest.
+
+## Changing the protocol
+
+Editor and extensions of one build fit together, but people may have added older ones. So new fields get
+`#[serde(default)]`, and old ones stay. `PROTOCOL` in `crates/extension/src/manifest.rs` goes up only if old extensions
+cannot work any more. For a new kind of thing to show, change `Ask` and `Answer` in `crates/extension/src/message.rs`, add
+a `show_…` in `crates/extension/src/serve.rs`, and draw it in a file of `crates/app/src/viewer/`.

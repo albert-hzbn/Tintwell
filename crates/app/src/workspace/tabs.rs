@@ -1,13 +1,14 @@
 //! Tabs: adding, showing, moving, and what is in each of them.
 
-use gpui::Focusable;
 use std::{
     ops::Range,
     path::{Path, PathBuf},
 };
 
 use editor::Editor;
-use gpui::{AnyElement, App, Context, Entity, IntoElement, MouseButton, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Context, Entity, Focusable, IntoElement, MouseButton, Window, div, prelude::*, px,
+};
 use text::Buffer;
 
 use super::{PREVIEW, Place, Tab, TabId, Workspace, name, split};

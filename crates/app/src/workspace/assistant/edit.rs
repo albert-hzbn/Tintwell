@@ -1,10 +1,9 @@
 //! Edits by a model, which wait for Keep or Undo.
 
-use gpui::prelude::*;
 use std::sync::Arc;
 
 use ai::{AnswerEvent, Message, Request, Role};
-use gpui::{AppContext, Context, IntoElement, Window, div};
+use gpui::{AppContext, Context, IntoElement, Window, div, prelude::*};
 use text::{Anchor, Author, Edit, StepId};
 
 use super::{

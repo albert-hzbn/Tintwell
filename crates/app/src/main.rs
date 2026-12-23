@@ -1,3 +1,5 @@
+//! Starts the editor with the files or the folder of the command line.
+
 use std::{
     path::{Path, PathBuf},
     process::ExitCode,

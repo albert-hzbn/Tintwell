@@ -1,8 +1,7 @@
 //! What the keys and buttons do: going between cells, running, adding and changing them.
 
 use extension::notebook::{Act, Kind};
-use gpui::Focusable;
-use gpui::{Context, Window, prelude::*};
+use gpui::{Context, Focusable, Window, prelude::*};
 
 use super::{AcceptPython, CancelPython, Leave, NotebookEvent, NotebookView, RunNext};
 use crate::editor_view::EditorView;

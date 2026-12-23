@@ -1,3 +1,5 @@
+//! Draws an image in the size that the editor wants.
+
 use fast_image_resize::{
     FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer,
     images::{Image, ImageRef},
