@@ -83,9 +83,11 @@ pub fn bind_keys(cx: &mut App) {
         "up" => Up, "down" => Down, "pageup" => PageUp, "pagedown" => PageDown,
         "shift-up" => SelectUp, "shift-down" => SelectDown,
         "shift-pageup" => SelectPageUp, "shift-pagedown" => SelectPageDown,
-        "escape" => SingleCursor, "enter" => NewLine, "shift-enter" => NewLine,
+        "enter" => NewLine,
         "tab" => Indent, "shift-tab" => Outdent,
     }
+    // And these to the notebook around a cell.
+    bind! { "Editor && !single && !cell"; "escape" => SingleCursor, "shift-enter" => NewLine }
     if cfg!(target_os = "macos") {
         bind! { "Editor";
             "alt-left" => WordLeft, "alt-right" => WordRight,
@@ -114,6 +116,8 @@ pub enum EditorEvent {
     Changed(Vec<Change>, Snapshot),
     /// A right click at a place in the window.
     MenuWanted(Point<Pixels>),
+    /// The cursor of a cell should be seen. It is between these heights in the window.
+    Reveal(Range<Pixels>),
 }
 
 struct Mark {
@@ -146,6 +150,8 @@ pub struct EditorView {
     single_line: bool,
     /// Shows dots instead of the text.
     masked: bool,
+    /// For the cells of a notebook: as high as its text, so that others scroll it.
+    pub is_cell: bool,
     /// Commands may look at the text and select in it, but not change it.
     pub read_only: bool,
     placeholder: SharedString,
@@ -155,6 +161,7 @@ pub struct EditorView {
     grabbed: Option<Pixels>,
     drawn: Option<Drawn>,
     colors: Highlighter,
+    language: &'static str,
     /// Colors are being worked out in the background.
     coloring: bool,
 }
@@ -209,6 +216,7 @@ impl EditorView {
             matches: vec![],
             single_line: false,
             masked: false,
+            is_cell: false,
             read_only: false,
             placeholder: SharedString::default(),
             line_numbers: true,
@@ -216,6 +224,7 @@ impl EditorView {
             grabbed: None,
             drawn: None,
             colors,
+            language: "plaintext",
             coloring: false,
         }
     }
@@ -255,7 +264,12 @@ impl EditorView {
         cx.notify();
     }
 
+    pub fn language(&self) -> &'static str {
+        self.language
+    }
+
     pub fn set_language(&mut self, language: &'static str, cx: &mut Context<Self>) {
+        self.language = language;
         self.colors = Highlighter::new(language, self.editor.snapshot());
         cx.notify();
     }
@@ -290,8 +304,13 @@ impl EditorView {
         if self.single_line { theme::window_font_size() + 1. } else { theme::font_size() }
     }
 
-    fn line_height(&self) -> Pixels {
+    pub fn line_height(&self) -> Pixels {
         px((self.font_size() * 22. / 15. * self.zoom).round())
+    }
+
+    /// The height of all lines.
+    pub fn whole_height(&self) -> Pixels {
+        self.line_height() * self.editor.buffer().snapshot().rope().len_lines() as f32
     }
 
     pub fn text(&self) -> String {
@@ -583,7 +602,7 @@ impl EditorView {
         let bounds = self.drawn.as_ref()?.bounds;
         let last = self.editor.buffer().snapshot().rope().len_lines().saturating_sub(1) as f32;
         let rows = bounds.size.height / self.line_height();
-        if self.single_line || last + 1. <= rows {
+        if self.single_line || self.is_cell || last + 1. <= rows {
             return None;
         }
         let height = (bounds.size.height * (rows / (last + rows))).max(px(28.));
@@ -603,7 +622,9 @@ impl EditorView {
 
     fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let delta = event.delta.pixel_delta(self.line_height());
-        self.top -= (delta.y / self.line_height()) as f64;
+        if !self.is_cell {
+            self.top -= (delta.y / self.line_height()) as f64;
+        }
         self.left -= delta.x;
         cx.notify();
     }
@@ -656,12 +677,17 @@ fn moving(command: impl Fn(&mut Editor)) -> impl Fn(&mut Editor) -> Vec<Change> 
 impl Render for EditorView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let root = div()
-            .key_context(if self.single_line { "Editor single" } else { "Editor" })
+            .key_context(match (self.single_line, self.is_cell) {
+                (true, _) => "Editor single",
+                (_, true) => "Editor cell",
+                _ => "Editor",
+            })
             .track_focus(&self.focus)
             .size_full()
             .overflow_hidden()
             .cursor(CursorStyle::IBeam)
-            .bg(theme::background())
+            // What a cell has printed is on the same ground as words.
+            .when(!(self.is_cell && self.read_only), |root| root.bg(theme::background()))
             .text_color(theme::text())
             .font(theme::code_font())
             .text_size(px(self.font_size()))
@@ -867,7 +893,13 @@ impl Element for EditorElement {
         cx: &mut App,
     ) -> Frame {
         self.0.update(cx, |view, cx| {
+            let had_reveal = view.reveal;
             let frame = view.lay_out(bounds, window);
+            if view.is_cell && had_reveal {
+                let line = view.editor.position().line as f32;
+                let top = bounds.top() + view.line_height() * line;
+                cx.emit(EditorEvent::Reveal(top..top + view.line_height()));
+            }
             view.colors.show(frame.first..frame.first + frame.lines.len());
             view.color(cx);
             frame
@@ -889,7 +921,7 @@ impl Element for EditorElement {
         let focused = focus.is_focused(window);
         let view = self.0.read(cx);
         let line_height = view.line_height();
-        let single_line = view.single_line;
+        let (single_line, is_cell) = (view.single_line, view.is_cell);
         let selections = view.editor.selections().to_vec();
         let end = frame.lines.last().map_or(0, |l| l.start + l.display.text.len());
         let begin = frame.lines.first().map_or(0, |l| l.start);
@@ -911,6 +943,7 @@ impl Element for EditorElement {
             if let [only] = selections.as_slice()
                 && only.is_empty()
                 && !single_line
+                && (!is_cell || focused)
                 && shows(line, only.head, next)
             {
                 window.paint_quad(fill(across(y(i)), theme::current_line()));
@@ -980,7 +1013,9 @@ impl EditorView {
         let rows = (bounds.size.height / line_height) as f64;
         let cursor = self.editor.newest().head;
         let cursor_line = rope.byte_to_line(cursor);
-        if self.reveal {
+        if self.is_cell {
+            self.top = 0.;
+        } else if self.reveal {
             let line = cursor_line as f64;
             self.top = self.top.min(line).max(line + 1. - rows.max(1.));
         }
@@ -1002,8 +1037,15 @@ impl EditorView {
         };
 
         self.resolve_marks();
-        let first = self.top as usize;
-        let last = (first + rows.ceil() as usize + 1).min(count);
+        let mut first = self.top as usize;
+        let mut last = (first + rows.ceil() as usize + 1).min(count);
+        if self.is_cell {
+            // Only what can be seen of it.
+            let seen = window.content_mask().bounds.intersect(&bounds);
+            first = ((seen.top() - bounds.top()) / line_height).max(0.) as usize;
+            last = ((seen.bottom() - bounds.top()) / line_height).max(0.).ceil() as usize;
+            (first, last) = (first.min(count), last.clamp(first.min(count), count));
+        }
         let mut lines = vec![];
         let mut numbers = vec![];
         for index in first..last {

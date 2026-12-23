@@ -125,15 +125,20 @@ fn spawn(command: &mut Command) -> io::Result<Child> {
 /// Answers come from another program, so nothing in them is taken for granted.
 fn checked(answer: Answer, bytes: Vec<u8>) -> Answer {
     let valid = match &answer {
-        Answer::Opened { pages, picture, .. } => {
+        Answer::Opened { pages, picture, solid, .. } => {
             let fine = |size: f32| size.is_finite() && size > 0.;
-            (!picture || pages.len() == 1) && pages.iter().all(|p| fine(p.width) && fine(p.height))
+            let solid = solid.as_ref().is_none_or(|solid| {
+                solid.first < solid.steps && solid.choices.iter().all(|c| c.first < c.options.len())
+            });
+            solid && (!picture || pages.len() == 1) && pages.iter().all(|p| fine(p.width) && fine(p.height))
         }
-        Answer::Drawn { width, height, .. } => {
+        Answer::Drawn { width, height, .. } | Answer::Seen { width, height, .. } => {
             *width > 0 && *height > 0 && *width as usize * *height as usize * 4 == bytes.len()
         }
         Answer::Shown { width, height, .. } => *width as usize * *height as usize * 4 == bytes.len(),
         Answer::Text(text) => text.is_valid(),
+        Answer::Form(form) => form.is_valid(),
+        Answer::Notebook(notebook) => notebook.is_valid(),
         _ => true,
     };
     match answer {
@@ -142,6 +147,7 @@ fn checked(answer: Answer, bytes: Vec<u8>) -> Answer {
         Answer::Shown { width, height, at, playing, again, .. } => {
             Answer::Shown { width, height, at, playing, again, pixels: bytes }
         }
+        Answer::Seen { width, height, seen, .. } => Answer::Seen { width, height, seen, pixels: bytes },
         answer => answer,
     }
 }

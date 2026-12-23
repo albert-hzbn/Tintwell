@@ -1,0 +1,18 @@
+{
+  "id": "structure-viewer",
+  "name": "Structure Viewer",
+  "version": "1.0.0",
+  "description": "Shows crystals and molecules in 3D",
+  "program": "structure-viewer",
+  "protocol": 1,
+  "opens": [],
+  "previews": [
+    "cif", "mcif", "mmcif", "xyz", "extxyz", "vasp", "pdb", "ent", "mol", "mdl", "sdf", "sd", "mol2", "gjf", "com",
+    "gau", "xsf", "axsf", "gen", "cell", "pwi", "pwo", "scf", "data", "lmp", "lammps", "dump", "lammpstrj", "cube",
+    "cub", "molden", "gro", "fdf", "nw", "abi", "in", "inp", "out", "log"
+  ],
+  "preview_names": [
+    "poscar", "contcar", "xdatcar", "outcar", "vasprun", "chgcar", "chg", "locpot", "elfcar", "parchg", "aeccar",
+    "coord"
+  ]
+}

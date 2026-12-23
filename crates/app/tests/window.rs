@@ -1225,12 +1225,14 @@ fn settings_in_a_dialog() {
     std::fs::write(shipped.join(format!("run{}", std::env::consts::EXE_SUFFIX)), "").unwrap();
     let store = extension::Store::new(t.folder.join("added"), t.folder.join("shipped"));
     let (workspace, used) = (t.workspace.clone(), store.clone());
-    t.cx.update(|cx| {
+    let window = t.window;
+    t.cx.update_window(window, |_, window, cx| {
         workspace.update(cx, |w, cx| {
             w.use_settings(settings.clone(), cx);
-            w.use_extensions(used, cx);
+            w.use_extensions(used, window, cx);
         })
-    });
+    })
+    .unwrap();
     let saved = |t: &Test, name: &str| -> serde_json::Value {
         serde_json::from_str::<serde_json::Value>(&t.on_disk("settings.json")).unwrap()[name].take()
     };

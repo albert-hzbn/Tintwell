@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<VTKFile type="ImageData" version="0.1" byte_order="LittleEndian" header_type="UInt32" compressor="vtkZLibDataCompressor">
+  <ImageData WholeExtent="0 4 0 4 0 4" Origin="-1 2 0.5" Spacing="0.5 0.4 0.3" Direction="1 0 0 0 1 0 0 0 1">
+    <Piece Extent="0 4 0 4 0 4"                                                       >
+      <PointData>
+        <DataArray type="Float32" Name="p" format="appended" RangeMin="-1.3877055645"        RangeMax="1.6224848032"         offset="0"                   />
+        <DataArray type="Float32" Name="flow" NumberOfComponents="3" format="appended" RangeMin="2.0099751245"         RangeMax="3.7416572952"         offset="708"                 />
+      </PointData>
+      <CellData>
+        <DataArray type="Int64" Name="material" format="appended" RangeMin="0"                    RangeMax="2"                    offset="868"                 />
+      </CellData>
+    </Piece>
+  </ImageData>
+  <AppendedData encoding="base64">
+   _AQAAAACAAAD0AQAA/wEAAA==eJwB9AEL/m1ejL+Z/jy/ZkQIvsu48T6mmlQ/vO2gvzcdZr9vX5a+j3ufPgh8Kz+lCa6/hSqAvxXPyr7SF1Y+NUQRP1agsb82wYO/2SnZvktiOT7TFgo/xCCrv0eDer+PK7++3l5tPvgVFz8jyXq/4gofv2esg7wc0BY/XY5yP+Hzkb+AKUi/BfA0vvti2z6+b0k/yg+fv1NhYr+p546+VfOmPus3Lz97pqK/tY5pv2xCnb6SmJg+igooP+kmnL+Qj1y/I0SDvtuWsj6uCTU/ewJPv3WI5r4TpR4+xJZCP4Iqjz8ZIXi/2GIcv7WsursmeBk/ZjZ1P3Ysib+smja/ZGndvaWA/j6T/lo/J8OMvw3IPb85agu+4iXwPjLRUz+VQ4a/6Mgwv0vbrr0WEgU/VtBgP+FoFb+Dqma+vYXCPl0wfD9P96s/gIc+v36Sxb4BkWA+vxFTPwBolz9Tv1i/JAL6vmlj7z3s2Tg/FkyKP7TsX790LgS/XPi1PYusMT9mtYY/kO1Sv55e7r7B+A4+r6s+P/g0jT+s+Ju+qR5cPWqvKD90zqE/la3PP+k17r6d5dq9lyH/PiU/jT9GHrs/x1IRvxtSVr7xsco+PCOAP1wCrj8pgBi/oQdzvi1XvD4WGXk/q2uqPwSBC78OCz++d1XWPh0Mgz8+67A/ZxHu0A==AQAAAACAAADcBQAAZgAAAA==eJzt0DENgGAMhNGzgY5/BwSgozpqA8xgADxB2qR8Ehg6NHnD3dCTtEq+3Nc2Kyza4fOzh499qm5atMPMh8cY1U2Ldpj58HvVTYt2mPmwmVU3Ldph5vl7b9Vb9Va91e+3egDwzv4fAQAAAACAAAAAAgAAIAAAAA==eJxjYIAARijNxIAK0Pno6nDpY8TBHzV/cJkPAEJIAEA=
+  </AppendedData>
+</VTKFile>

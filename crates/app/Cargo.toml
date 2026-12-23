@@ -17,6 +17,7 @@ x11 = ["gpui_platform/x11"]
 [dependencies]
 ai = { path = "../ai" }
 alacritty_terminal = "0.26"
+base64 = "0.22"
 editor = { path = "../editor" }
 extension = { path = "../extension" }
 # Before 1.0 any release may break the API, so upgrades are deliberate.

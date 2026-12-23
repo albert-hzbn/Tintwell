@@ -8,6 +8,8 @@ use crate::theme::Fonts;
 
 /// VS Code's names, where it has the same setting.
 pub const THEME: &str = "workbench.colorTheme";
+/// The Python that the user wants for notebooks on each host. That without a name is this computer.
+pub const PYTHONS: &str = "notebook.pythons";
 const FONT: &str = "editor.fontFamily";
 const FONT_SIZE: &str = "editor.fontSize";
 const WINDOW_FONT_SIZE: &str = "window.fontSize";

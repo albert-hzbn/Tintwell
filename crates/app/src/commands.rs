@@ -45,6 +45,7 @@ actions!(
         ToggleFileTree,
         ShowExtensions,
         OpenPreview,
+        NewFromExtension,
         MinimizeWindow,
         MaximizeWindow,
         ToggleLineNumbers,
@@ -158,6 +159,7 @@ pub fn menus() -> Vec<Menu> {
             entries: entries! {
                 OUTSIDE_TERMINAL {
                     "New File", "secondary-n" => NewFile;
+                    "New from Extension…", "secondary-k secondary-n" => NewFromExtension;
                     "New Window", "secondary-shift-n" => NewWindow;
                 }
                 OUTSIDE_TERMINAL {

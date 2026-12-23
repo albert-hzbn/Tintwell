@@ -20,7 +20,7 @@ impl Reader {
     }
 
     fn open(&self, document: u64, path: &Path, password: &str) -> Answer {
-        self.ask(document, Ask::Open { path: path.into(), password: password.into() })
+        self.ask(document, Ask::Open { path: path.into(), password: password.into(), beside: None })
     }
 }
 
@@ -42,7 +42,15 @@ fn pages_are_drawn_and_have_text() {
     let page = Page { width: 400., height: 500. };
     assert_eq!(
         reader.open(1, &path, ""),
-        Answer::Opened { pages: vec![page; 2], picture: false, frames: vec![], video: None }
+        Answer::Opened {
+            pages: vec![page; 2],
+            picture: false,
+            frames: vec![],
+            video: None,
+            solid: None,
+            form: None,
+            notebook: false,
+        }
     );
     std::fs::remove_file(path).unwrap(); // It has been read.
 

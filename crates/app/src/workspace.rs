@@ -1,6 +1,7 @@
 //! The window: open files in tabs, and their status.
 
 use std::{
+    ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
     thread,
@@ -22,6 +23,7 @@ use crate::{
     file::{self, FileError, FileOnDisk, LANGUAGES},
     find::FindBar,
     folder::Sidebar,
+    form_files::NewIn,
     icons,
     menu::OpenMenu,
     panels::Panels,
@@ -38,6 +40,8 @@ use crate::{
 };
 
 const ZOOM_STEP: f32 = 1.1;
+/// Tells the tab of a preview from the one with the text.
+const PREVIEW: &str = " (preview)";
 const RECENT_LIMIT: usize = 50;
 /// Enough for large projects, while a home folder does not take forever.
 const FILE_LIMIT: usize = 50_000;
@@ -97,6 +101,8 @@ struct Tab {
     /// With a viewer, this has the text of its pages and is not shown.
     editor: Entity<EditorView>,
     viewer: Option<Entity<Viewer>>,
+    /// The extension that helps to change the text. The text is that of the file then.
+    helper: Option<String>,
     /// The text that is on disk.
     saved: Snapshot,
     /// Whether a version of the text differs from what was saved.
@@ -147,6 +153,8 @@ pub(crate) enum Picking {
     /// Extensions by id. The item after them adds one from a folder.
     Extension(Vec<String>),
     ExtensionStep(String, Vec<Step>),
+    /// A folder, and the extensions that can start files there: the id, and which of its files.
+    NewFile(NewIn, Vec<(String, usize)>),
     /// What a model should do with the selection.
     Instruction,
     /// Saved hosts. The items after them add one, and open the file that they are in.
@@ -179,6 +187,8 @@ pub struct Workspace {
     recent: Vec<PathBuf>,
     recent_file: Option<PathBuf>,
     settings_file: Option<PathBuf>,
+    /// The Python for notebooks, by host.
+    pub(crate) pythons: serde_json::Map<String, serde_json::Value>,
     settings: Settings,
     /// The settings dialog, and what had the focus before.
     preferences: Option<(Entity<Preferences>, Option<FocusHandle>, Subscription)>,
@@ -240,6 +250,7 @@ impl Workspace {
             recent: vec![],
             recent_file: None,
             settings_file: None,
+            pythons: Default::default(),
             settings: Settings::default(),
             preferences: None,
             folder,
@@ -340,6 +351,11 @@ impl Workspace {
         self.tabs.iter().map(|t| format!("{}{}", t.title, if t.dirty.1 { " •" } else { "" })).collect()
     }
 
+    /// The text of the first tab with this title.
+    pub fn text_titled(&self, title: &str, cx: &App) -> Option<String> {
+        self.tabs.iter().find(|tab| tab.title == title).and_then(|tab| self.text_of(tab.id, cx))
+    }
+
     pub fn picker(&self) -> Option<&Entity<Picker>> {
         self.picker.as_ref().map(|p| &p.view)
     }
@@ -366,18 +382,22 @@ impl Workspace {
             EditorEvent::Changed(..) => {
                 let Some(index) = this.index(id) else { return };
                 this.tabs[index].update_dirty(cx);
+                this.text_changed(id, cx);
                 if index == this.active {
                     this.refresh_matches(cx);
                 }
                 cx.notify();
             }
             EditorEvent::MenuWanted(at) => this.show_context_menu(*at, window, cx),
+            EditorEvent::Reveal(_) => {}
         });
         let title = match &file {
             Place::Local(file) => name(&file.path),
             Place::Remote(file) => name(Path::new(&file.path)),
-            Place::Viewed(Viewed { remote: Some((_, path)), .. }) => name(Path::new(path)),
-            Place::Viewed(viewed) => name(&viewed.path),
+            Place::Viewed(viewed) => {
+                let path = viewed.remote.as_ref().map_or(&*viewed.path, |(_, path)| Path::new(path));
+                format!("{}{}", name(path), if viewed.is_preview { PREVIEW } else { "" })
+            }
             Place::New => {
                 self.untitled += 1;
                 format!("Untitled-{}", self.untitled)
@@ -395,7 +415,11 @@ impl Workspace {
         let viewer = if let Place::Viewed(viewed) = &file {
             editor.update(cx, |e, _| e.read_only = true);
             let (name, path) = (viewed.extension_name.clone(), viewed.path.clone());
+            let beside = viewed.beside.clone();
             let viewer = cx.new(|cx| Viewer::new(name, path, editor.clone(), window, cx));
+            if let Some((names, fetch)) = beside {
+                viewer.update(cx, |viewer, _| viewer.set_beside(names, fetch));
+            }
             changes.push(cx.subscribe_in(&viewer, window, move |this, _, event, window, cx| {
                 this.viewer_event(id, event, window, cx)
             }));
@@ -403,12 +427,72 @@ impl Workspace {
         } else {
             None
         };
-        self.tabs.push(Tab { id, file, title, language, editor, viewer, saved, dirty, _changes: changes });
+        self.tabs.push(Tab {
+            id,
+            file,
+            title,
+            language,
+            editor,
+            viewer,
+            helper: None,
+            saved,
+            dirty,
+            _changes: changes,
+        });
         if let Some(path) = self.tabs[self.tabs.len() - 1].path().map(PathBuf::from) {
             self.note_recent(path);
         }
         self.activate(self.tabs.len() - 1, window, cx);
         self.start_viewer(id, window, cx);
+        self.find_helper(id, true, window, cx);
+    }
+
+    /// The tab of a text, by its file.
+    pub(crate) fn find_text(&self, is_it: impl Fn(&Place) -> bool) -> Option<TabId> {
+        self.tabs.iter().find(|tab| is_it(&tab.file)).map(|tab| tab.id)
+    }
+
+    pub(crate) fn text_of(&self, id: TabId, cx: &App) -> Option<String> {
+        self.index(id).map(|index| self.tabs[index].editor.read(cx).text())
+    }
+
+    /// Changes a part of a text, given in bytes, as if the user had done it.
+    pub(crate) fn replace_in(&mut self, id: TabId, range: Range<usize>, new: &str, cx: &mut Context<Self>) {
+        if let Some(index) = self.index(id) {
+            self.tabs[index].editor.update(cx, |view, cx| view.update(cx, |e| e.replace(range, new)));
+        }
+    }
+
+    pub(crate) fn go_to_start(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if let Some(index) = self.index(id) {
+            let start = vec![editor::Selection::cursor(0)];
+            self.tabs[index].editor.update(cx, |view, cx| {
+                view.update(cx, |e| {
+                    e.select(start);
+                    vec![]
+                })
+            });
+        }
+    }
+
+    /// Opens a file in a tab that is not on screen, unless it is already.
+    pub(crate) fn open_behind(
+        &mut self,
+        file: Place,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> TabId {
+        let (active, mut before) = (self.tab_id(), self.layout.clone());
+        self.show_opened_here(file, text, window, cx);
+        let new = self.tab_id();
+        // An unused empty file goes away when another is opened.
+        before.panes().into_iter().filter(|id| self.index(*id).is_none()).for_each(|id| before.remove(id));
+        if let Some(index) = self.index(active) {
+            self.layout = before;
+            self.active = index;
+        }
+        new
     }
 
     /// The file and view of a tab that an extension shows.
@@ -421,9 +505,78 @@ impl Workspace {
     pub(crate) fn viewed_tabs(&self, extension: Option<&str>) -> Vec<TabId> {
         let of = |tab: &Tab| match &tab.file {
             Place::Viewed(viewed) => extension.is_none_or(|id| viewed.extension == id),
-            _ => false,
+            _ => tab.helper.as_deref().is_some_and(|helper| extension.is_some_and(|id| helper == id)),
         };
         self.tabs.iter().filter(|t| of(t)).map(|t| t.id).collect()
+    }
+
+    /// The extension and view of any tab that has one.
+    pub(crate) fn shown_with(&self, id: TabId) -> Option<(String, Entity<Viewer>)> {
+        let tab = &self.tabs[self.index(id)?];
+        let extension = match &tab.file {
+            Place::Viewed(viewed) => &viewed.extension,
+            _ => tab.helper.as_ref()?,
+        };
+        Some((extension.clone(), tab.viewer.clone()?))
+    }
+
+    /// The path of a text on this computer, or its connection and path there.
+    pub(crate) fn place_of(&self, id: TabId) -> Option<&Place> {
+        self.index(id).map(|index| &self.tabs[index].file)
+    }
+
+    pub(crate) fn text_tabs(&self) -> Vec<TabId> {
+        let is_text = |tab: &&Tab| matches!(tab.file, Place::Local(_) | Place::Remote(_));
+        self.tabs.iter().filter(is_text).map(|tab| tab.id).collect()
+    }
+
+    /// Shows a text with the help of an extension, or as it is.
+    pub(crate) fn set_helper(
+        &mut self,
+        id: TabId,
+        helper: Option<(String, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.index(id) else { return };
+        let tab = &mut self.tabs[index];
+        if let Some(viewer) = tab.viewer.take() {
+            viewer.update(cx, |viewer, cx| viewer.close(cx));
+        }
+        tab.helper = None;
+        if let Some((extension, name)) = helper {
+            let path = match &tab.file {
+                Place::Local(file) => file.path.clone(),
+                // It only counts what it is called.
+                Place::Remote(file) => PathBuf::from(&file.path),
+                Place::New | Place::Viewed(_) => return,
+            };
+            let is_remote = matches!(tab.file, Place::Remote(_));
+            let editor = tab.editor.clone();
+            let viewer = cx.new(|cx| Viewer::new(name, path, editor, window, cx));
+            if is_remote {
+                let fetch = std::sync::Arc::new(|_: &str| Err("it is on a host".to_owned()));
+                viewer.update(cx, |viewer, _| viewer.set_beside(vec![], fetch));
+            }
+            tab._changes.push(cx.subscribe_in(&viewer, window, move |this, _, event, window, cx| {
+                this.viewer_event(id, event, window, cx)
+            }));
+            tab.viewer = Some(viewer);
+            tab.helper = Some(extension);
+            self.start_viewer(id, window, cx);
+        }
+        if self.tab_id() == id {
+            window.focus(&self.editor().focus_handle(cx), cx);
+        }
+        cx.notify();
+    }
+
+    /// Which text commands change: that of the cell that is typed in, or that of the tab. None if no cell is.
+    fn text_to_change(&self, window: &Window, cx: &App) -> Option<Entity<EditorView>> {
+        match self.active_viewer().and_then(|viewer| viewer.read(cx).notebook()) {
+            Some(notebook) => notebook.read(cx).typed_in(window, cx),
+            None => Some(self.editor().clone()),
+        }
     }
 
     pub(crate) fn active_viewer(&self) -> Option<&Entity<Viewer>> {
@@ -624,6 +777,14 @@ impl Workspace {
     }
 
     fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
+        // What a form writes is in the tabs of its files.
+        let tabs = self.texts_of_form(self.tab().id, cx).into_iter();
+        let tabs = tabs.filter(|id| self.index(*id).is_some_and(|i| self.tabs[i].dirty.1));
+        let tabs: Vec<_> = tabs.collect();
+        if !tabs.is_empty() {
+            tabs.into_iter().for_each(|id| self.save_tab(id, window, cx).detach());
+            return;
+        }
         self.save_tab(self.tab().id, window, cx).detach();
     }
 
@@ -648,6 +809,17 @@ impl Workspace {
 
     /// Saves a tab, asking for a place if it has none. The result tells whether it was saved.
     fn save_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
+        let viewer = self.index(id).and_then(|index| self.tabs[index].viewer.clone());
+        if let Some(settled) = viewer.and_then(|viewer| viewer.update(cx, |viewer, cx| viewer.settle(cx))) {
+            // The last letters are still on their way into the text.
+            return cx.spawn_in(window, async move |this, cx| {
+                let _ = settled.await;
+                match this.update_in(cx, |this, window, cx| this.save_tab(id, window, cx)) {
+                    Ok(saved) => saved.await,
+                    Err(_) => false,
+                }
+            });
+        }
         match self.index(id) {
             None => Task::ready(false),
             Some(index) => match self.tabs[index].file {
@@ -1141,7 +1313,7 @@ impl Workspace {
         cx.refresh_windows();
     }
 
-    fn remember(&mut self, changes: Vec<(&str, serde_json::Value)>, cx: &mut Context<Self>) {
+    pub(crate) fn remember(&mut self, changes: Vec<(&str, serde_json::Value)>, cx: &mut Context<Self>) {
         let Some(file) = &self.settings_file else { return };
         if let Err(error) = settings::write(file, changes) {
             let text = format!("The settings will not be remembered: {error}");
@@ -1221,9 +1393,11 @@ impl Workspace {
         self.notify(Severity::Info, text, NoticeAction::None, cx);
     }
 
-    fn toggle_comment(&mut self, block: bool, cx: &mut Context<Self>) {
-        let comments = file::comments(self.tab().language);
-        self.editor().update(cx, |e, cx| {
+    fn toggle_comment(&mut self, block: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = self.text_to_change(window, cx) else { return };
+        let is_file = text == *self.editor();
+        let comments = file::comments(if is_file { self.tab().language } else { text.read(cx).language() });
+        text.update(cx, |e, cx| {
             e.update(cx, |e| {
                 if block { e.toggle_block_comment(comments) } else { e.toggle_line_comment(comments) }
             })
@@ -1277,6 +1451,9 @@ impl Workspace {
             (Picking::File(paths), Some(index)) => self.open_path(&paths[index], window, cx),
             (Picking::Language, Some(index)) => self.set_language(LANGUAGES[index], cx),
             (Picking::Theme(_), Some(index)) => self.choose_theme(theme::all().nth(index), cx),
+            (Picking::NewFile(folder, ids), Some(index)) => {
+                self.picked_new_file(folder, &ids[index], window, cx)
+            }
             (Picking::Extension(ids), Some(index)) => self.picked_extension(ids, index, window, cx),
             (Picking::ExtensionStep(id, steps), Some(index)) => {
                 self.picked_step(id, steps[index], window, cx)
@@ -1348,6 +1525,8 @@ impl Workspace {
                 let id = settings.get(settings::THEME).and_then(|v| v.as_str());
                 self.show_theme(id.and_then(theme::find), cx);
                 self.apply_settings(Settings::from_json(&settings), cx);
+                let pythons = settings.get(settings::PYTHONS).and_then(|all| all.as_object());
+                self.pythons = pythons.cloned().unwrap_or_default();
             }
             Err(error) => {
                 let text = format!("Cannot read {}: {error}", file.display());
@@ -1487,7 +1666,22 @@ impl Workspace {
 
     /// Whether a command would do anything now.
     pub fn is_enabled(&self, action: &dyn Action, cx: &App) -> bool {
-        if let Some(viewer) = self.active_viewer()
+        if action.as_any().is::<Save>() && self.active_viewer().is_some_and(|v| v.read(cx).form().is_some()) {
+            return true;
+        }
+        let is_notebook = self.active_viewer().is_some_and(|v| v.read(cx).notebook().is_some());
+        if is_notebook {
+            let any = action.as_any();
+            let not_here = [Find.name(), FindNext.name(), FindPrevious.name(), GoToLine.name()];
+            if not_here.contains(&action.name()) || any.is::<Replace>() || any.is::<ChangeLanguage>() {
+                return false;
+            }
+            // Which cell it is about is only known when it happens.
+            if any.is::<Undo>() || any.is::<Redo>() || action.name().starts_with("document::") {
+                return true;
+            }
+        }
+        if let Some(viewer) = self.active_viewer().filter(|_| !is_notebook)
             && !works_in_viewer(action, viewer.read(cx).is_shown() && !viewer.read(cx).is_picture())
         {
             return false;
@@ -1629,6 +1823,9 @@ impl Workspace {
                 let place = if viewer.is_shown() { viewer.place() } else { String::new() };
                 (viewed.extension_name.clone(), place)
             }
+            (_, Some(viewer)) if viewer.read(cx).notebook().is_some() => {
+                (self.helper_name().unwrap_or_default(), viewer.read(cx).place())
+            }
             _ => {
                 let place = format!("Ln {}, Col {}", position.line + 1, position.column + 1);
                 (self.tab().language.to_owned(), place)
@@ -1665,6 +1862,10 @@ impl Workspace {
                         }
                     }),
                 )
+            }))
+            .children(self.preview_label().map(|preview| {
+                let label = div().id("preview").cursor_pointer().text_color(theme::accent()).child(preview);
+                label.on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPreview), cx))
             }))
             .child(div().id("extensions").cursor_pointer().child(extensions).on_click(
                 cx.listener(|this, _, window, cx| this.show_extensions(&ShowExtensions, window, cx)),
@@ -1731,7 +1932,11 @@ impl Workspace {
                 .when(i != self.active, |t| {
                     t.border_b_1().text_color(theme::muted()).hover(|t| t.bg(theme::hover()))
                 })
-                .child(icons::icon(icons::FILE, theme::scaled(15.), icons::file_color(Path::new(&tab.title))))
+                .child(icons::icon(
+                    icons::FILE,
+                    theme::scaled(15.),
+                    icons::file_color(Path::new(tab.title.trim_end_matches(PREVIEW))),
+                ))
                 .child(tab.title.clone())
                 .child(div().size(px(7.)).rounded_full().when(tab.dirty.1, |dot| dot.bg(theme::accent())))
                 .child(close)
@@ -1812,12 +2017,18 @@ impl Workspace {
                 let status_bar = !this.settings.status_bar;
                 this.change_settings(Settings { status_bar, ..this.settings.clone() }, cx);
             }))
-            .on_action(cx.listener(|this, _: &ToggleLineComment, _, cx| this.toggle_comment(false, cx)))
-            .on_action(cx.listener(|this, _: &ToggleBlockComment, _, cx| this.toggle_comment(true, cx)));
+            .on_action(
+                cx.listener(|this, _: &ToggleLineComment, window, cx| this.toggle_comment(false, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &ToggleBlockComment, window, cx| this.toggle_comment(true, window, cx)),
+            );
         macro_rules! handle {
             ($action:ident) => {
-                root = root.on_action(cx.listener(|this, _: &$action, _, cx| {
-                    this.editor().update(cx, |e, cx| e.update(cx, <$action as DocumentAction>::COMMAND))
+                root = root.on_action(cx.listener(|this, _: &$action, window, cx| {
+                    if let Some(text) = this.text_to_change(window, cx) {
+                        text.update(cx, |e, cx| e.update(cx, <$action as DocumentAction>::COMMAND));
+                    }
                 }));
             };
         }

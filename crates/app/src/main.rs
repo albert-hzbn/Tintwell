@@ -61,7 +61,7 @@ fn main() -> ExitCode {
                 workspace.remember_recent_in(data_folder().join("recent.json"));
                 workspace.use_ai_settings(data_folder().join("ai.json"));
                 workspace.use_hosts(data_folder().join("ssh.json"), program);
-                workspace.use_extensions(store, cx);
+                workspace.use_extensions(store, window, cx);
                 if let Some(folder) = shown {
                     workspace.open_folder(&folder, window, cx);
                 }

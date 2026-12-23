@@ -12,12 +12,13 @@ use gpui::{AppContext, Context, Task, Window};
 
 use crate::{
     commands::*,
-    extensions::{Copy, Then},
+    extensions::{Copy, Origin, Then},
     hosts::{self, Host, PasswordSource},
     picker::{Picker, PickerItem},
     problem::Severity,
-    ssh::{self, Connection, Opened, RemoteFile, SshError, join},
+    ssh::{self, Connection, Opened, RemoteFile, SshError, folder_of, join},
     tree::Root,
+    viewer::Fetch,
     workspace::{NoticeAction, Picking, Place, TabId, Workspace, name},
 };
 
@@ -383,7 +384,7 @@ impl Workspace {
     pub(crate) fn open_remote(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(connection) = self.remote.connection.clone() else { return };
         if let Some(known) = self.extension_for(Path::new(&path)) {
-            return self.view_remote(known, connection, path, window, cx);
+            return self.view_remote(known, connection, path, false, window, cx);
         }
         let wanted = path.clone();
         let opening = cx.background_spawn(async move { connection.open(&wanted) });
@@ -398,20 +399,25 @@ impl Workspace {
         .detach();
     }
 
+    pub(crate) fn remote_folder(&self) -> &str {
+        if self.remote.folder.is_empty() { "~" } else { &self.remote.folder }
+    }
+
     /// Shows a text on the host as an extension draws it.
     pub(crate) fn preview_remote(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(connection) = self.remote.connection.clone() else { return };
         if let Some(known) = self.preview_for(Path::new(&path), cx) {
-            self.view_remote(known, connection, path, window, cx);
+            self.view_remote(known, connection, path, false, window, cx);
         }
     }
 
     /// Copies a file from the host to show it with an extension.
-    fn view_remote(
+    pub(crate) fn view_remote(
         &mut self,
         known: Known,
         connection: Arc<Connection>,
         path: String,
+        is_new: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -422,13 +428,33 @@ impl Workspace {
         }
         let (host, wanted) = (connection.host.clone(), path.clone());
         let reading = cx.background_spawn(async move {
-            let content = connection.read(&wanted)?;
-            Ok::<_, SshError>(Copy::new(&name(Path::new(&wanted)), &content)?)
+            // Some files need others, such as each step of a simulation.
+            let folder = folder_of(&wanted).to_owned();
+            let beside = connection.list(&folder).map(|(_, names)| names).unwrap_or_default();
+            let title = name(Path::new(&wanted));
+            // One that an extension should start may not exist yet.
+            let content = match connection.read(&wanted) {
+                Err(_) if is_new && !beside.contains(&title) => vec![],
+                content => content?,
+            };
+            let (copy, file) = Copy::new(&title, &content)?;
+            let here = file.parent().unwrap_or(&file).to_owned();
+            let fetch: Fetch = Arc::new(move |name| {
+                let content = connection.read(&join(&folder, name)).map_err(|error| error.to_string())?;
+                let to = here.join(name);
+                std::fs::create_dir_all(to.parent().unwrap_or(&here))
+                    .and_then(|()| std::fs::write(&to, content))
+                    .map_err(|error| error.to_string())
+            });
+            Ok::<_, SshError>((copy, file, (beside, fetch)))
         });
         cx.spawn_in(window, async move |this, cx| {
             let read = reading.await;
             let _ = this.update_in(cx, |this, window, cx| match read {
-                Ok((copy, file)) => this.show_viewed(&known, file, Some((host, path, copy)), window, cx),
+                Ok((copy, file, beside)) => {
+                    let from = Origin { host, path, copy, beside };
+                    this.show_viewed(&known, file, Some(from), window, cx);
+                }
                 Err(error) => this.remote_error(&format!("Cannot open {path}"), &error, cx),
             });
         })

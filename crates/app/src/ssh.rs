@@ -183,6 +183,13 @@ impl Connection {
         words
     }
 
+    /// The command for a program on the host that reads and writes as if it were here.
+    pub fn program(&self, script: &str, args: &[&str]) -> Command {
+        let mut command = self.quiet_command();
+        command.args(["-T", "--", &self.target.destination(), &remote_command(script, args)]);
+        command
+    }
+
     /// Whether the user has logged in, without trying to.
     pub fn is_open(&self) -> bool {
         let mut command = self.command();
@@ -621,6 +628,15 @@ pub fn join(folder: &str, name: &str) -> String {
         name.into()
     } else {
         format!("{}/{name}", folder.trim_end_matches('/'))
+    }
+}
+
+/// The folder that a path on the host leads to.
+pub fn folder_of(path: &str) -> &str {
+    match path.rsplit_once('/') {
+        Some(("", _)) => "/",
+        Some((folder, _)) => folder,
+        None => ".",
     }
 }
 

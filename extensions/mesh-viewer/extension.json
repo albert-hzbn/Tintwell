@@ -1,0 +1,11 @@
+{
+  "id": "mesh-viewer",
+  "name": "Mesh Viewer",
+  "version": "1.0.0",
+  "description": "Shows VTK files of simulations in 3D, such as finite elements and phase fields",
+  "program": "mesh-viewer",
+  "protocol": 1,
+  "opens": [
+    "vtk", "vtu", "vtp", "vti", "vtr", "vts", "pvtu", "pvtp", "pvti", "pvtr", "pvts", "pvd", "vtm", "vtmb"
+  ]
+}

@@ -8,6 +8,11 @@ use std::{
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+use crate::{
+    form::{Fill, Form},
+    notebook::{Notebook, Work},
+};
+
 /// Enough for any picture that the editor asks for.
 const LARGEST: usize = 256 << 20;
 
@@ -33,6 +38,10 @@ pub enum Ask {
     Open {
         path: PathBuf,
         password: String,
+        /// The names of what is in the same folder, folders ending in a slash, if the file is a copy from
+        /// another computer. The extension can then say that it needs one of them too.
+        #[serde(default)]
+        beside: Option<Vec<String>>,
     },
     /// Draw a page with this size in pixels.
     Draw {
@@ -51,6 +60,12 @@ pub enum Ask {
         #[serde(default)]
         again: bool,
     },
+    /// Draw a solid thing as it looks from somewhere.
+    Look(Look),
+    /// Show a form, after a change if there is one.
+    Fill(Fill),
+    /// Do something in a notebook, or only show it.
+    Work(Work),
     /// Let a video go on, or stop it where it is.
     Play {
         on: bool,
@@ -79,6 +94,80 @@ pub struct Video {
     /// In milliseconds.
     pub duration: u32,
     pub has_sound: bool,
+}
+
+/// A thing in space, such as a molecule or the result of a simulation, that the user can turn around.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Solid {
+    /// How many states of it there are, such as the steps of a simulation. At least one.
+    pub steps: usize,
+    /// The one to show first, counting from 0.
+    #[serde(default)]
+    pub first: usize,
+    /// Different ways to show it.
+    #[serde(default)]
+    pub choices: Vec<Choice>,
+}
+
+/// Something that the user can choose about how a thing in space is shown.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Choice {
+    pub name: String,
+    /// At least one.
+    pub options: Vec<String>,
+    /// The option to begin with, counting from 0.
+    #[serde(default)]
+    pub first: usize,
+}
+
+/// How to look at a solid thing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Look {
+    /// Counts from 0.
+    pub step: usize,
+    /// The size of the picture in pixels. What is empty in it should be transparent.
+    pub width: u32,
+    pub height: u32,
+    /// How far it was turned, as a quaternion: x, y, z and w. x points right, y up and z at the user.
+    pub turn: [f32; 4],
+    /// 1 shows all of it.
+    pub zoom: f32,
+    /// How far it was moved to the right and down, in parts of the shorter side.
+    pub shift: [f32; 2],
+    /// Whether it is moving, so that it matters more to be fast than to be beautiful.
+    pub rough: bool,
+    /// The option of each choice.
+    pub chosen: Vec<usize>,
+    /// Where the slider is, from 0 to 1.
+    pub slider: f32,
+}
+
+/// What the user sees of a solid thing, besides the picture.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Seen {
+    /// What it is, in a few words.
+    pub about: String,
+    /// What else is good to know, or nothing.
+    #[serde(default)]
+    pub note: String,
+    /// What its colors mean: names with red, green and blue.
+    #[serde(default)]
+    pub legend: Vec<(String, [u8; 3])>,
+    /// The same for numbers.
+    #[serde(default)]
+    pub scale: Option<Scale>,
+    /// What the slider does and where it is, or none if it would do nothing.
+    #[serde(default)]
+    pub slider: Option<String>,
+}
+
+/// Colors for numbers, evenly from the lowest to the highest.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Scale {
+    pub name: String,
+    pub low: f32,
+    pub high: f32,
+    pub colors: Vec<[u8; 3]>,
 }
 
 /// The text of a page in reading order, for finding and copying it.
@@ -124,9 +213,24 @@ pub enum Answer {
         /// For a video. The editor then asks to watch it instead of asking for pages.
         #[serde(default)]
         video: Option<Video>,
+        /// For a thing in space. The editor then asks to look at it instead of asking for pages.
+        #[serde(default)]
+        solid: Option<Solid>,
+        /// For a form: the names of the files that it writes, which are in the same folder. The editor then
+        /// asks to fill it.
+        #[serde(default)]
+        form: Option<Vec<String>>,
+        /// For a notebook. The editor then brings its text.
+        #[serde(default)]
+        notebook: bool,
     },
     /// The file needs a password, or another one.
     NeedsPassword,
+    /// Another file is needed first. The name is a path from the folder of the file, with slashes. The
+    /// editor then asks the same again. Only for copies from another computer.
+    Needs {
+        name: String,
+    },
     /// The pixels follow, from the top left, as blue, green, red and opacity.
     Drawn {
         width: u32,
@@ -135,6 +239,16 @@ pub enum Answer {
         pixels: Vec<u8>,
     },
     Text(Text),
+    Form(Box<Form>),
+    Notebook(Box<Notebook>),
+    /// How a thing in space looks. The pixels follow as for `Drawn`.
+    Seen {
+        width: u32,
+        height: u32,
+        seen: Seen,
+        #[serde(skip)]
+        pixels: Vec<u8>,
+    },
     /// What a video shows. The pixels follow as for `Drawn`. There are none, and no size, if the picture is
     /// the same as in the answer before.
     Shown {
@@ -156,6 +270,19 @@ pub enum Answer {
 }
 
 impl Answer {
+    /// That a file has these pages, and nothing special.
+    pub fn opened(pages: Vec<Page>, picture: bool) -> Answer {
+        Answer::Opened {
+            pages,
+            picture,
+            frames: vec![],
+            video: None,
+            solid: None,
+            form: None,
+            notebook: false,
+        }
+    }
+
     pub fn failed(reason: impl ToString) -> Answer {
         Answer::Failed { reason: reason.to_string() }
     }

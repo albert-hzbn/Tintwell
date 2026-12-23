@@ -22,11 +22,44 @@ pub struct Manifest {
     /// Endings of texts that it can show too, when the user asks for a preview, such as `svg`.
     #[serde(default)]
     pub previews: Vec<String>,
+    /// The same for names that programs give their files, such as `poscar`, which then may have more
+    /// around them: `POSCAR-001` or `Si_POSCAR.old`. In lowercase letters.
+    #[serde(default)]
+    pub preview_names: Vec<String>,
+    /// What the button for the preview says, if it is more than that.
+    #[serde(default)]
+    pub preview_label: String,
+    /// Endings of texts that it shows in another way while they are changed, such as `ipynb`.
+    #[serde(default)]
+    pub edits: Vec<String>,
+    /// New files that it helps to write.
+    #[serde(default)]
+    pub creates: Vec<Creates>,
+}
+
+/// A file that an extension can start, which need not exist before.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Creates {
+    /// What people call it.
+    pub name: String,
+    /// The name that it gets in the folder of the user.
+    pub file: String,
 }
 
 fn has_ending(file: &Path, endings: &[String]) -> bool {
     let ending = file.extension().map(|e| e.to_string_lossy().to_lowercase());
     ending.is_some_and(|ending| endings.contains(&ending))
+}
+
+/// Whether the name has one of these in it, with no other letters right before or after.
+fn has_name(file: &Path, names: &[String]) -> bool {
+    let name = file.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    names.iter().filter(|wanted| !wanted.is_empty()).any(|wanted| {
+        name.match_indices(wanted.as_str()).any(|(at, _)| {
+            let ends = !name[..at].ends_with(char::is_alphabetic);
+            ends && !name[at + wanted.len()..].starts_with(char::is_alphabetic)
+        })
+    })
 }
 
 fn invalid(text: impl Into<String>) -> io::Error {
@@ -62,6 +95,9 @@ impl Manifest {
                 "it was made for another version of the editor (protocol {version})"
             )));
         }
+        if manifest.creates.iter().any(|new| new.file.is_empty() || new.file.contains(['/', '\\', ':'])) {
+            return Err(invalid("extension.json: a new file must be in the folder of the user"));
+        }
         if !folder.join(manifest.file()).is_file() {
             return Err(invalid(format!("its program {} is missing", manifest.file())));
         }
@@ -77,7 +113,11 @@ impl Manifest {
         has_ending(file, &self.opens)
     }
 
+    pub fn edits(&self, file: &Path) -> bool {
+        has_ending(file, &self.edits)
+    }
+
     pub fn previews(&self, file: &Path) -> bool {
-        has_ending(file, &self.previews)
+        has_ending(file, &self.previews) || has_name(file, &self.preview_names)
     }
 }

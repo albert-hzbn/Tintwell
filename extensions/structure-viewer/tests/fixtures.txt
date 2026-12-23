@@ -1,0 +1,62 @@
+POSCAR-001: 1 × 4 in a cell
+a_param.pwi: 1 × 1 in a cell
+abc.cell: 1 × 2 in a cell
+abs.cell: 1 × 3 in a cell
+ambiguous.data: refused
+angstrom.pwi: 1 × 2 in a cell
+aspirin.mol: 1 × 21
+atomic.data: 1 × 4 in a cell
+bad_cell.cif: refused
+bad_count.xyz: refused
+bad_element.xyz: refused
+bad_poscar.vasp: refused
+benzene.pdb: 1 × 12
+blank_first.xyz: 1 × 3
+blocks.cif: 1 × 1 in a cell
+caffeine.mol2: 1 × 24
+cell.extxyz: 1 × 4 in a cell
+cell.pdb: 1 × 2 in a cell
+charge_triclinic.data: 1 × 3 in a cell
+cif2_triple.cif: 1 × 2 in a cell
+cluster.gen: 1 × 3
+crystal.xsf: 1 × 2 in a cell
+detect_charge.data: 1 × 2 in a cell
+disorder.cif: 1 × 3 in a cell
+element.dump: 2 × 3 in a cell
+empty.xyz: refused
+ethanol.gjf: 1 × 9
+fd3m_name.cif: 1 × 8 in a cell
+fd3m_origin1.cif: 1 × 8 in a cell
+fm3m_symops.cif: 1 × 4 in a cell
+forcefield_types.data: 1 × 2 in a cell
+fractional.gen: 1 × 2 in a cell
+frames.xyz: 2 × 2
+full_labels.data: 1 × 2 in a cell
+hall.cif: 1 × 6 in a cell
+hcp_number.cif: 1 × 2 in a cell
+hetatm.pdb: 1 × 5 in a cell
+ibrav0.pwi: 1 × 2 in a cell
+labels.xyz: 1 × 5
+magnetic.cif: 1 × 4 in a cell
+missing_ext: refused
+molecule.xsf: 1 × 3
+molecule_box.extxyz: 1 × 3
+nacl.vasp: 1 × 8 in a cell
+negative_scale.vasp: 1 × 1 in a cell
+p1.cif: 1 × 2 in a cell
+per_axis.vasp: 1 × 2 in a cell
+periodic.gen: 1 × 1 in a cell
+props.extxyz: 1 × 3 in a cell
+r3m_hex.cif: 1 × 6 in a cell
+scaled_triclinic.lammpstrj: 1 × 2 in a cell
+selective.vasp: 1 × 3 in a cell
+slab.xsf: 1 × 1 in a cell
+special_rounded.cif: 1 × 4 in a cell
+triclinic_wrap.extxyz: 1 × 3 in a cell
+truncated.dump: refused
+two.sdf: 2 × 3
+type_only.dump: 1 × 2 in a cell
+unknown_element.cif: refused
+unsupported.foo: refused
+vasp4.vasp: 1 × 2 in a cell
+z_column.extxyz: 1 × 2 in a cell

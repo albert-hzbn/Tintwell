@@ -31,6 +31,11 @@ pub struct Test {
 impl Test {
     /// A window on `a.txt`, with the extension on offer but not added.
     pub fn new(name: &'static str) -> Test {
+        Test::start(name, "a.txt", "text\n", false)
+    }
+
+    /// The editor as it is after starting it with this file.
+    pub fn start(name: &'static str, file: &str, content: &str, is_added: bool) -> Test {
         let (id, program, manifest) = crate::EXTENSION;
         let folder = std::env::temp_dir().join(format!(
             "tintwell-{}-{}-{name}",
@@ -39,11 +44,14 @@ impl Test {
         ));
         let shipped = folder.join("shipped").join(id);
         std::fs::create_dir_all(&shipped).unwrap();
-        std::fs::write(folder.join("a.txt"), "text\n").unwrap();
+        std::fs::write(folder.join(file), content).unwrap();
         std::fs::copy(program, shipped.join(id)).unwrap();
         std::fs::write(shipped.join("extension.json"), manifest).unwrap();
         let store = Store::new(folder.join("added"), folder.join("shipped"));
-        let opened = FileOnDisk::open(&folder.join("a.txt")).unwrap();
+        if is_added {
+            store.add_shipped(id).unwrap();
+        }
+        let opened = FileOnDisk::open(&folder.join(file)).unwrap();
         let root = folder.clone();
 
         let fonts = Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new(app::theme::FONT));
@@ -55,7 +63,7 @@ impl Test {
             .open_window(size(px(900.), px(700.)), |window, cx| {
                 cx.new(|cx| {
                     let mut workspace = Workspace::new(Some(opened), root, window, cx);
-                    workspace.use_extensions(store, cx);
+                    workspace.use_extensions(store, window, cx);
                     workspace
                 })
             })

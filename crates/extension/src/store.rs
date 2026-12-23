@@ -91,6 +91,11 @@ impl Store {
         self.find(|m| m.previews(file))
     }
 
+    /// The same for a text that is changed in it.
+    pub fn for_editing(&self, file: &Path) -> Option<Known> {
+        self.find(|m| m.edits(file))
+    }
+
     fn find(&self, fits: impl Fn(&Manifest) -> bool) -> Option<Known> {
         let fits = |known: &Known| known.manifest().is_some_and(&fits);
         self.list().into_iter().filter(fits).max_by_key(Known::is_usable)

@@ -47,6 +47,14 @@ Last checked 2026-12-23, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
   that phones recorded upright. No FFmpeg: all decoders are written in Rust. In a sample file of each kind, every
   checked picture was the same as FFmpeg's to the last bit. On an 8-core laptop, 1080p plays with 30 pictures a second,
   one to one and a half cores (AV1 two and a half) and 60 to 150 MB. A jump takes 0.5 to 1.6 s at worst.
+- **Structure Viewer:** atoms, bonds and cells, with colors by element, several steps, and files on SSH hosts.
+- **VASP Input:** INCAR and KPOINTS from a POSCAR, with pictures and warnings. Values that it does not know stay as they
+  are. The rules are common advice, such as the cutoff in POTCAR; no calculation was run to check them.
+- **Mesh Viewer:** VTK files as text and binary, packed with zlib or LZ4, with all usual cell shapes. For 27 files made with
+  VTK 9.7, the points, cells, surface, slices and ranges are what VTK itself finds, and contours differ by at most 3%.
+  With 2 million points, a grid shows after about 0.2 s and a list of cells after 2 s, and turning needs 10 to 60 ms a picture.
+- **Jupyter Notebook:** text with formulas, code, pictures, tables as text, running, stopping, and saving that only changes the
+  lines that it must. Tried with Python 3.12 and 3.13, with and without IPython, and with an imitation of `ssh`.
 
 ## Other systems
 
@@ -95,7 +103,7 @@ What to keep in mind:
 
 - No search across files, Git, or word wrap.
 - Grammars and themes are built in; extensions cannot bring more. One icon for all files, and no icon themes.
-- Extensions can only show files as pages, pictures or videos. They cannot add commands, languages or problems yet, and nothing checks
+- Extensions can only show files as pages, pictures, videos, things in space, forms or notebooks. They cannot add commands, languages or problems yet, and nothing checks
   or confines them. Checking JSON for mistakes went away with VS Code's extension host, so Next Problem
   and Fix Problem have nothing to work on until the editor speaks to language servers itself.
 - Images: only the first page of a TIFF file and the first picture of moving AVIF and JPEG XL files. Color profiles
@@ -106,6 +114,9 @@ What to keep in mind:
 - Videos: decoding uses only the processor, not the graphics card, so 4K is likely to skip pictures. No AVI, WMV, MPEG-2,
   subtitles, choice of sound tracks, speed, or HDR colors. AC-3 and similar sound stays silent. On macOS and Windows
   nobody has tried the sound.
+- Notebooks: only Python runs. No completion, widgets, `input()`, or drawings that need a browser. Formulas are written
+  with letters, so large ones are hard to read. Find works after "Show as Text". Stopping has not been tried on Windows.
+- VTK: no volume drawing, streamlines, AMR or HDF files. Curved cells are drawn straight between their corners.
 - PDF: links, forms, notes and outlines do nothing. Scanned pages have no text to find.
 - SSH: captchas made of pictures need a link to a browser. Hosts whose
   shell offers only a menu can be used in the terminal, but not for files.

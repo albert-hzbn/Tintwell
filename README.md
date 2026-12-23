@@ -43,7 +43,7 @@ Enter work in it. Go to File and new terminals use the opened folder too.
 ## Extensions
 
 View > Extensions (`Ctrl+Shift+X`) lists them. Enter adds one, or offers to remove one that was added. Opening a
-file that one of them can show offers to add it. So far there are three:
+file that one of them can show offers to add it. So far there are seven:
 
 - **PDF Reader** shows PDF files. The arrow keys, Page Up and Page Down, Space, and Home and End move; Ctrl+G
   goes to a page. Zoom, Find and copying work as in texts. It handles files with a password and files on
@@ -55,6 +55,21 @@ file that one of them can show offers to add it. So far there are three:
 - **Video Player** plays MP4, M4V, MOV, MKV, WebM and 3GP files with H.264, H.265, VP8, VP9 or AV1 pictures and AAC,
   MP3, Opus, Vorbis or FLAC sound. Space plays and pauses, the left and right arrow keys go 5 seconds back and
   on, `M` turns the sound off and on, and the bar below goes to any place. It pauses while another tab is in front.
+- **Structure Viewer** shows atoms, bonds and cells from the files of VASP, Quantum ESPRESSO and other programs, and
+  XYZ, CIF, PDB and more. The mouse turns the structure, the wheel zooms, and Shift with the mouse moves it. Files such
+  as POSCAR open as text, and "Open Preview" shows them. Files with several steps play like a video.
+- **VASP Input** writes INCAR and KPOINTS. Open one of them and click "Edit with Pictures" at the lower right, or start
+  with File > New from Extension (`Ctrl+K Ctrl+N`) in a folder with a POSCAR. Each setting has a control, a picture of
+  what it does, a green range of usual values, and warnings where values do not fit the structure. The files are open
+  beside it, can be changed by hand, and are saved with `Ctrl+S`. The suggestions are a start and not a check of results.
+- **Mesh Viewer** shows what simulations write for VTK (`.vtk`, `.vtu`, `.vtp`, `.vti`, `.vtr`, `.vts`, their parallel
+  forms, `.pvd` and `.vtm`): surfaces, edges, slices, contours, arrows and particles, colored by any field, and moved by
+  a displacement. Numbered files and `.pvd` lists become steps that play. From SSH hosts, only the steps you look at are copied.
+- **Jupyter Notebook** shows, changes and runs `.ipynb` files. `Shift+Enter` runs a cell and goes on, `Ctrl+Enter` runs it, and
+  `Escape` leaves it. Then `A` and `B` add a cell above or below, `D D` removes one, `M` and `Y` make it text or code,
+  `I I` stops the work, `0 0` starts Python anew, and `Ctrl+Z` undoes. It needs Python, but not Jupyter: a `.venv` near
+  the file or the usual `python3`, or the one you type after a click on its name. A notebook on an SSH host runs there.
+  Nothing runs before you ask for it. "Show as Text" at the lower right shows the file itself.
 
 All of them zoom with `Ctrl +`, `Ctrl -` and `Ctrl 0`, with Ctrl and the mouse wheel, and with the buttons at the lower
 right. What is under the mouse stays there. For images and videos the wheel zooms without Ctrl too.
@@ -68,12 +83,14 @@ An extension is a folder with a program and an `extension.json`. "Add from a fol
 }
 ```
 
-Endings in `"previews"` instead of `"opens"` are for files that stay texts and get a preview.
+Endings in `"previews"` instead of `"opens"` are for files that stay texts and get a preview, and `"preview_names"` does the
+same for names such as `poscar`. Endings in `"edits"` are for texts that the extension shows in its own way while they are
+changed, and `"creates"` lists files for New from Extension.
 
 The program starts when a file needs it, serves all tabs with such files, and ends with the last of them. It
 talks over its standard input and output, as described in `crates/extension/src/message.rs`, so it can be
 written in any language; Rust programs can use `extension::serve`. Today extensions can show files as pages,
-pictures or videos, nothing else. They run with all rights of the user and are not checked, so only add those you trust.
+pictures, videos, things in space, forms or notebooks, nothing else. They run with all rights of the user and are not checked, so only add those you trust.
 
 ## Settings
 
@@ -171,10 +188,16 @@ Claude model's safety checks decline a request, the API may let another Claude m
 | `crates/editor` | Cursors, movement and editing commands, independent of the screen |
 | `crates/ai` | Language models, local and hosted |
 | `crates/extension` | Adding, removing and running extensions, and what is needed to write one |
+| `crates/space` | Draws things in space without a graphics card, for extensions |
+| `crates/atomforge` | Reads atomic structures, translated from AtomForge |
 | `crates/app` | The window with menus, terminal, SSH and AI panel, built on GPUI |
 | `extensions/pdf-reader` | The PDF reader, an extension of its own |
 | `extensions/image-viewer` | The image viewer, another one |
 | `extensions/video-player` | The video player, the third |
+| `extensions/structure-viewer` | The viewer for atomic structures |
+| `extensions/vasp-input` | The forms for INCAR and KPOINTS |
+| `extensions/mesh-viewer` | The viewer for VTK files |
+| `extensions/notebook` | Jupyter notebooks, with the Python program that runs their cells |
 | `tools/extensions` | Builds the editor and its extensions, and puts them side by side |
 | `tools/themes` | Generates `crates/app/src/themes.rs` from VS Code's themes |
 

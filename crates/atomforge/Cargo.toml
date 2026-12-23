@@ -1,0 +1,8 @@
+[package]
+name = "atomforge"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+
+[dependencies]
+glam = "0.30"

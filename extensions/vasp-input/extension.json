@@ -1,0 +1,12 @@
+{
+  "id": "vasp-input",
+  "name": "VASP Input",
+  "version": "1.0.0",
+  "description": "Writes INCAR and KPOINTS, and shows what each setting does",
+  "program": "vasp-input",
+  "protocol": 1,
+  "opens": [],
+  "preview_names": ["incar", "kpoints"],
+  "preview_label": "Edit with Pictures",
+  "creates": [{ "name": "VASP calculation", "file": "INCAR" }]
+}

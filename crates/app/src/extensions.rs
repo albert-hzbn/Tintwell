@@ -10,15 +10,17 @@ use std::{
     },
 };
 
-use extension::{Known, Manifest, Process, Store};
+use extension::{Known, Manifest, Process, Store, notebook::Start};
 use gpui::{AppContext, Context, Entity, Focusable, InteractiveElement, PathPromptOptions, Window};
 
 use crate::{
     commands::{OpenPreview, ShowExtensions},
+    kernel::{self, Kernel},
     picker::{Picker, PickerItem},
     preferences::Listed,
     problem::Severity,
-    viewer::{Viewer, ViewerEvent},
+    settings,
+    viewer::{Fetch, Viewer, ViewerEvent},
     workspace::{NoticeAction, Picking, Place, TabId, Workspace, name},
 };
 
@@ -27,6 +29,8 @@ pub(crate) struct Extensions {
     store: Store,
     /// How many were added.
     pub count: usize,
+    /// What came with the editor or was added, for the button that shows a preview.
+    previews: Vec<Manifest>,
     /// Tabs keep the processes that they use, so a process ends with the last of its tabs.
     running: HashMap<String, Weak<Process>>,
 }
@@ -35,12 +39,24 @@ pub(crate) struct Extensions {
 pub(crate) struct Viewed {
     /// Where to read it on this computer.
     pub path: PathBuf,
+    /// Whether the text of the file can be open beside this.
+    pub is_preview: bool,
     /// The host and the path there, if this is a copy of a file on a host.
     pub remote: Option<(String, String)>,
     pub extension: String,
     pub extension_name: String,
+    /// For such a copy: what is in the same folder on the host, and how to get it.
+    pub beside: Option<(Vec<String>, Fetch)>,
     /// Removes the copy when the tab closes.
     pub _copy: Option<Copy>,
+}
+
+/// Where a copy of a file on a host comes from.
+pub(crate) struct Origin {
+    pub host: String,
+    pub path: String,
+    pub copy: Copy,
+    pub beside: (Vec<String>, Fetch),
 }
 
 impl PartialEq for Viewed {
@@ -101,9 +117,11 @@ pub(crate) enum Step {
 
 impl Workspace {
     /// Uses the extensions in this store.
-    pub fn use_extensions(&mut self, store: Store, cx: &mut Context<Self>) {
+    pub fn use_extensions(&mut self, store: Store, window: &mut Window, cx: &mut Context<Self>) {
         self.extensions.store = store;
         self.count_extensions(cx);
+        // The file that the editor was started with is already open.
+        self.find_helper(self.tab_id(), true, window, cx);
     }
 
     /// For the settings dialog.
@@ -129,6 +147,7 @@ impl Workspace {
             view.update(cx, |view, cx| view.set_extensions(listed, cx));
         }
         let all = self.extensions.store.list();
+        self.extensions.previews = all.iter().filter_map(|known| known.manifest().cloned()).collect();
         self.extensions.count = all.iter().filter(|known| known.added.is_some()).count();
         cx.notify();
     }
@@ -144,11 +163,133 @@ impl Workspace {
 
     /// Shows the file of the active text as an extension draws it, in another tab.
     fn open_preview(&mut self, _: &OpenPreview, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.tab_id();
+        if self.has_helper() {
+            return self.set_helper(id, None, window, cx);
+        }
+        if self.helper_for(id).is_some() {
+            return self.find_helper(id, true, window, cx);
+        }
         match self.active_place() {
             Place::Local(file) => self.preview(&file.path.clone(), window, cx),
             Place::Remote(file) => self.preview_remote(file.path.clone(), window, cx),
             Place::New | Place::Viewed(_) => {}
         }
+    }
+
+    /// Whether an extension helps to change the active text.
+    fn has_helper(&self) -> bool {
+        let is_text = matches!(self.active_place(), Place::Local(_) | Place::Remote(_));
+        is_text && self.active_viewer().is_some()
+    }
+
+    /// What the extension is called that helps to change the active text.
+    pub(crate) fn helper_name(&self) -> Option<String> {
+        let (id, _) = self.shown_with(self.tab_id())?;
+        self.extensions
+            .previews
+            .iter()
+            .find(|manifest| manifest.id == id)
+            .map(|manifest| manifest.name.clone())
+    }
+
+    fn helper_for(&self, id: TabId) -> Option<Known> {
+        let path = match self.place_of(id)? {
+            Place::Local(file) => &file.path,
+            Place::Remote(file) => Path::new(&file.path),
+            Place::New | Place::Viewed(_) => return None,
+        };
+        self.extensions.store.for_editing(path)
+    }
+
+    /// Shows a text with the extension that helps to change it. If that was not added, `offers` tells the
+    /// user that there is one.
+    pub(crate) fn find_helper(
+        &mut self,
+        id: TabId,
+        offers: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(known) = self.helper_for(id).filter(|_| self.shown_with(id).is_none()) else { return };
+        if known.is_usable() {
+            self.set_helper(id, Some((known.id.clone(), known.name().to_owned())), window, cx);
+        } else if offers {
+            let path = match self.place_of(id) {
+                Some(Place::Local(file)) => file.path.clone(),
+                Some(Place::Remote(file)) => file.path.clone().into(),
+                _ => return,
+            };
+            self.offer_extension(&known, &path, Then::Nothing, cx);
+        }
+    }
+
+    /// The host of a text, or nothing if it is here, and its folder.
+    fn whereabouts(&self, id: TabId) -> Option<(String, PathBuf)> {
+        match self.place_of(id)? {
+            Place::Local(file) => Some((String::new(), file.path.parent()?.to_owned())),
+            Place::Remote(file) => {
+                Some((file.connection.host.clone(), crate::ssh::folder_of(&file.path).into()))
+            }
+            Place::New | Place::Viewed(_) => None,
+        }
+    }
+
+    /// Starts the program that runs the code of a notebook, where its file is.
+    fn start_kernel(&mut self, id: TabId, start: &Start, cx: &mut Context<Self>) {
+        let Some((_, viewer)) = self.shown_with(id) else { return };
+        let Some(notebook) = viewer.read(cx).notebook().cloned() else { return };
+        let Some((host, folder)) = self.whereabouts(id) else { return };
+        let wanted = self.pythons.get(&host).and_then(|path| path.as_str()).unwrap_or_default().to_owned();
+        let command = match self.place_of(id) {
+            Some(Place::Remote(file)) => {
+                let (script, arguments) = kernel::script(start, &wanted, &folder.to_string_lossy());
+                let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+                Ok(file.connection.program(script, &arguments))
+            }
+            _ => kernel::command(start, &wanted, &folder),
+        };
+        let started = command.and_then(|command| {
+            let program = command.get_program().to_string_lossy().into_owned();
+            Kernel::start(command).map_err(|error| format!("{program} cannot be started: {error}"))
+        });
+        notebook.update(cx, |notebook, cx| {
+            notebook.chosen_python = wanted;
+            notebook.started(started, cx);
+        });
+    }
+
+    fn remember_python(&mut self, id: TabId, path: &str, cx: &mut Context<Self>) {
+        let Some((host, _)) = self.whereabouts(id) else { return };
+        match path.is_empty() {
+            true => drop(self.pythons.remove(&host)),
+            false => drop(self.pythons.insert(host, path.into())),
+        }
+        let all = self.pythons.clone().into();
+        self.remember(vec![(settings::PYTHONS, all)], cx);
+    }
+
+    pub(crate) fn known_extensions(&self) -> Vec<Known> {
+        self.extensions.store.list()
+    }
+
+    /// What the button says that shows the active text with an extension, if one can.
+    pub(crate) fn preview_label(&self) -> Option<String> {
+        if self.has_helper() {
+            return Some("Show as Text".into());
+        }
+        let path = match self.active_place() {
+            Place::Local(file) => &file.path,
+            Place::Remote(file) => Path::new(&file.path),
+            Place::New | Place::Viewed(_) => return None,
+        };
+        let previews = &self.extensions.previews;
+        if let Some(manifest) = previews.iter().find(|manifest| manifest.edits(path)) {
+            return Some(format!("Open with {}", manifest.name));
+        }
+        let manifest = previews.iter().find(|manifest| manifest.previews(path))?;
+        let label = manifest.preview_label.as_str();
+        Some(if label.is_empty() { "Preview" } else { label }.to_owned())
     }
 
     pub(crate) fn preview_for(&mut self, path: &Path, cx: &mut Context<Self>) -> Option<Known> {
@@ -179,7 +320,12 @@ impl Workspace {
             let then = if opens { Then::Open(path.into()) } else { Then::Preview(path.into()) };
             return self.offer_extension(known, path, then, cx);
         }
-        match path.canonicalize() {
+        // A new file has no real path yet, but its folder has.
+        let real = path.canonicalize().or_else(|error| match (path.parent(), path.file_name()) {
+            (Some(folder), Some(name)) if !path.exists() => Ok(folder.canonicalize()?.join(name)),
+            _ => Err(error),
+        });
+        match real {
             Ok(path) => self.show_viewed(known, path, None, window, cx),
             Err(error) => {
                 let text = format!("Cannot open {}: {error}", path.display());
@@ -192,16 +338,24 @@ impl Workspace {
         &mut self,
         known: &Known,
         path: PathBuf,
-        remote: Option<(String, String, Copy)>,
+        from: Option<Origin>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (remote, copy) = remote.map(|(host, path, copy)| ((host, path), copy)).unzip();
+        let mut beside = None;
+        let from = from.map(|from| {
+            beside = Some(from.beside);
+            ((from.host, from.path), from.copy)
+        });
+        let (remote, copy) = from.unzip();
+        let is_preview = known.manifest().is_some_and(|manifest| manifest.previews(&path));
         let viewed = Viewed {
             path,
+            is_preview,
             remote,
             extension: known.id.clone(),
             extension_name: known.name().to_owned(),
+            beside,
             _copy: copy,
         };
         self.show_opened(Place::Viewed(viewed), "", window, cx);
@@ -217,8 +371,7 @@ impl Workspace {
 
     /// Starts to show the file of a tab. Called again, it reads the file again.
     pub(crate) fn start_viewer(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((viewed, viewer)) = self.viewed(id) else { return };
-        let (extension, viewer) = (viewed.extension.clone(), viewer.clone());
+        let Some((extension, viewer)) = self.shown_with(id) else { return };
         let known = self.extensions.store.get(&extension);
         let Some(Known { added: Some(Ok(manifest)), .. }) = known else {
             return viewer.update(cx, |v, cx| v.close(cx));
@@ -249,9 +402,12 @@ impl Workspace {
         match event {
             ViewerEvent::MenuWanted(at) => self.show_context_menu(*at, window, cx),
             ViewerEvent::TextReady => self.text_ready(id, cx),
+            ViewerEvent::Fill(fill) => self.fill_form(id, fill, window, cx),
+            ViewerEvent::Start(start) => self.start_kernel(id, start, cx),
+            ViewerEvent::ChoosePython(path) => self.remember_python(id, path, cx),
+            ViewerEvent::Filled(files) => self.form_filled(id, files, window, cx),
             ViewerEvent::Retry => {
-                let Some((viewed, viewer)) = self.viewed(id) else { return };
-                let extension = viewed.extension.clone();
+                let Some((extension, viewer)) = self.shown_with(id) else { return };
                 if viewer.read(cx).is_closed() {
                     self.add_extension(extension, Then::Nothing, window, cx);
                 } else {
@@ -405,6 +561,9 @@ impl Workspace {
         for id in self.viewed_tabs(Some(&manifest.id)) {
             self.start_viewer(id, window, cx);
         }
+        for id in self.text_tabs() {
+            self.find_helper(id, false, window, cx);
+        }
         match then {
             Then::Open(path) => self.open_path(&path, window, cx),
             Then::OpenRemote(path) => self.open_remote(path, window, cx),
@@ -420,8 +579,8 @@ impl Workspace {
     /// Ends an extension. Its tabs stay and say what is missing.
     fn stop_extension(&mut self, id: &str, cx: &mut Context<Self>) {
         for tab in self.viewed_tabs(Some(id)) {
-            if let Some((_, viewer)) = self.viewed(tab) {
-                viewer.clone().update(cx, |v, cx| v.close(cx));
+            if let Some((_, viewer)) = self.shown_with(tab) {
+                viewer.update(cx, |v, cx| v.close(cx));
             }
         }
         self.extensions.running.remove(id);
@@ -452,6 +611,8 @@ impl Workspace {
     }
 
     pub(crate) fn extension_actions(root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
-        root.on_action(cx.listener(Self::show_extensions)).on_action(cx.listener(Self::open_preview))
+        root.on_action(cx.listener(Self::show_extensions))
+            .on_action(cx.listener(Self::open_preview))
+            .on_action(cx.listener(Self::new_from_extension))
     }
 }

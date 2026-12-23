@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<VTKFile type="UnstructuredGrid" version="1.0" byte_order="LittleEndian" header_type="UInt64" compressor="vtkZLibDataCompressor">
+  <UnstructuredGrid>
+    <Piece NumberOfPoints="60"                   NumberOfCells="24"                  >
+      <PointData>
+        <DataArray type="Float32" Name="p" format="appended" RangeMin="-1.3784508705"        RangeMax="2.6635582447"         offset="0"                   />
+        <DataArray type="Float32" Name="flow" NumberOfComponents="3" format="appended" RangeMin="0.20000000298"        RangeMax="5.0039984014"         offset="380"                 />
+      </PointData>
+      <CellData>
+        <DataArray type="Int64" Name="material" format="appended" RangeMin="0"                    RangeMax="2"                    offset="536"                 />
+      </CellData>
+      <Points>
+        <DataArray type="Float32" Name="Points" NumberOfComponents="3" format="appended" RangeMin="0"                    RangeMax="5.3851648071"         offset="608"                 />
+      </Points>
+      <Cells>
+        <DataArray type="Int64" Name="connectivity" format="appended" RangeMin=""                     RangeMax=""                     offset="828"                 />
+        <DataArray type="Int64" Name="offsets" format="appended" RangeMin=""                     RangeMax=""                     offset="1228"                />
+        <DataArray type="UInt8" Name="types" format="appended" RangeMin=""                     RangeMax=""                     offset="1364"                />
+      </Cells>
+    </Piece>
+  </UnstructuredGrid>
+  <AppendedData encoding="base64">
+   _AQAAAAAAAAAAgAAAAAAAAPAAAAAAAAAA+wAAAAAAAAA=eF4B8AAP/wAAAD/gVbs/8/uBP8ZFQL4rVMS+QFGKPjDqnT+GIEk/otHVvnUBHb8zEVW+c2dBPzJnnT6+VWW/MbeLvyZw/b5a5+8+XPqnPMJkl78UcbC/zcxMP0a84T9ZYqg/29rlPUbqqr1t9RE/llDEP6n2ij8j4PC9UWmgvgFEvD0gGoc/ZoAbP/GIGL+VoUq/Ga1HvnrARD8/GaQ+uPxhv64Kir+amdk/vXcqQMbKDUDhkIE/HglRP+otvD/lwRtA3Sn+P2JKSD++MRY/5+59P1NN+j9m88A/6rqbPocm3j0gezQ/cJPVP4M5nD/aNY081bs2vi7Ec1E=AQAAAAAAAAAAgAAAAAAAANACAAAAAAAAUgAAAAAAAAA=eF7tj1ENgFAMxKYMKgBRcwYCwBNhvJdVA+G+mmXN5SIqeZ3bMnBvjqMZcQ7Otd2Hp1t3/SCebqBe1It6US/tIhe5yEUuct8B/97K5/beL7XPmg==AQAAAAAAAAAAgAAAAAAAAMAAAAAAAAAAFAAAAAAAAAA=eF5jYIAARijNxIAKBrs4AAmgABk=AQAAAAAAAAAAgAAAAAAAANACAAAAAAAAggAAAAAAAAA=eF5t0AkOwzAIRFHfLHM0jl7VCfi1CpLlj2FYvJZWF05AuODtX+cefQ4Hrrz32G/h7eHABU9s3dqZL4cDF9zmvPa33s6B1Xl639ZODN6mH/qGvjnat3+0R+/bb5MDj+k/tZsDF/y1//2c1/6tnZyukV+dJ3AZWyfmv6gJXMMfVLtFUg==AQAAAAAAAAAAgAAAAAAAAAAGAAAAAAAACwEAAAAAAAA=eF6F0sdSkEEUhFFQUVCSJJX4gwlQQILE938vFnxnSc1szqq7+lbNzMzLm833OZcbuZnb+S3l3uSH1CO3lTupR+5tzqceuS+5m3rk3uVC6pH7mnupx532fsqP6U57D3I/5exdTD1y9k6pR87epdQjZ+9hTinn7uXUI+fuo9TjTntXcyXdae+P/J5y9n5OPXJT/kw9cvaupZ4p7f2VeuTcvZ565Nz9O/WM/vdxnuR5nuXof8ud5kXqGf1vuT/5L/WM/rfc37xMPaP/7U57r/MqR/9bzt6b1DP633L2/k89o/8t5+7b1DP63+609z7vcvS/5ex9SD1Tvva/5ex9TD2j/y3n7qfU8ww+jBYhAQAAAAAAAAAAgAAAAAAAAMAAAAAAAAAAQwAAAAAAAAA=eF4txRECgDAAAMBwGA7DMAzDMAzDMByGYTgchmHY04Lu5EL1qx3duHXn3oNHT569ePXm5N2HT2cXX779+PUHit4JYQ==AQAAAAAAAAAAgAAAAAAAABgAAAAAAAAACwAAAAAAAAA=eF7j4cEOAA4oASE=
+  </AppendedData>
+</VTKFile>

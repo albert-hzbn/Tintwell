@@ -182,6 +182,19 @@ impl Workspace {
         self.layout.panes().into_iter().filter_map(|id| self.title_of(id)).collect()
     }
 
+    /// Gives a form more room than its text.
+    pub(crate) fn widen_first(&mut self) {
+        self.layout.share_mut(&[]).into_iter().for_each(|share| *share = 0.62);
+    }
+
+    pub(crate) fn pane_count(&self) -> usize {
+        self.layout.panes().len()
+    }
+
+    pub(crate) fn is_on_screen(&self, id: TabId) -> bool {
+        self.layout.has(id)
+    }
+
     /// Shows a tab on one side of a pane.
     fn place(&mut self, id: TabId, target: TabId, side: Side, window: &mut Window, cx: &mut Context<Self>) {
         if id != target && self.layout.has(target) {

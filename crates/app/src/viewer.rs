@@ -12,20 +12,27 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use extension::{Answer, Ask, Page, Process, Text, Video};
+use extension::{
+    Answer, Ask, Look, Page, Process, Seen, Solid, Text, Video,
+    form::Fill,
+    notebook::{Start, Work},
+};
 use futures::channel::oneshot;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, Entity, EventEmitter, FocusHandle, Focusable,
-    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, RenderImage,
+    App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, Entity, EventEmitter, FocusHandle,
+    Focusable, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, RenderImage,
     ScrollEvent, SharedString, Subscription, Task, TextRun, Window, actions, canvas, div, fill, point,
     prelude::*, px, relative, rgb, rgba, size,
 };
 
 use crate::{
     editor_view::{
-        Copy, DocumentEnd, DocumentStart, Down, EditorView, Left, PageDown, PageUp, Right, SelectAll,
-        SingleCursor, Up,
+        Copy, DocumentEnd, DocumentStart, Down, EditorView, Left, PageDown, PageUp, Redo, Right, SelectAll,
+        SingleCursor, Undo, Up,
     },
+    form::{FormEvent, FormView},
+    form_files::difference,
+    notebook::{NotebookEvent, NotebookView},
     picker::field,
     theme,
 };
@@ -41,6 +48,12 @@ const LONGEST_SIDE: f64 = 4096.;
 const MOST_PIXELS: f64 = 16_000_000.;
 /// Videos have less time for each picture.
 const MOST_VIDEO_PIXELS: f64 = 3_700_000.;
+/// Things in space have even less time while they move.
+const MOST_MOVING_PIXELS: f64 = 1_000_000.;
+/// How long each step stays at least while they follow each other.
+const STEP_STAYS: Duration = Duration::from_millis(100);
+/// How far the arrow keys turn a thing in space, in radians.
+const TURN: f32 = std::f32::consts::PI / 12.;
 /// How far the arrow keys go in a video, in milliseconds.
 const JUMP: i64 = 5_000;
 
@@ -70,6 +83,14 @@ pub enum ViewerEvent {
     MenuWanted(Point<Pixels>),
     /// The user wants to start the extension again, or to add it.
     Retry,
+    /// Something was done in a form. The texts are not there yet.
+    Fill(Fill),
+    /// A notebook needs a program that runs its code.
+    Start(Start),
+    /// The user wants another program for that.
+    ChoosePython(String),
+    /// A form changed the texts of these files.
+    Filled(Vec<(String, String)>),
 }
 
 enum State {
@@ -107,6 +128,70 @@ struct Playing {
     dragged: Option<(u32, u32)>,
     /// Where the bar for the time is.
     bar: Bounds<Pixels>,
+}
+
+/// A thing in space, and how the user looks at it.
+struct Space {
+    about: Solid,
+    /// What is on screen, or was asked for last.
+    drawn: Option<Look>,
+    /// Whether it has moved since it was drawn well.
+    is_moving: bool,
+    /// What the extension said about the picture.
+    seen: Seen,
+    /// The choice whose options are shown.
+    unfolded: Option<usize>,
+    /// Whether one step follows the other by itself.
+    is_running: bool,
+    /// Where the bar of the slider is, and whether the mouse holds it.
+    bar: Bounds<Pixels>,
+    is_sliding: bool,
+}
+
+/// From where the user looks at a thing in space. This stays when the file is read again.
+struct Turned {
+    /// A quaternion: x, y, z and w.
+    turn: [f32; 4],
+    /// To the right and down, in parts of the shorter side.
+    shift: [f32; 2],
+    /// None until the extension said where to begin.
+    step: Option<usize>,
+    chosen: Vec<usize>,
+    slider: f32,
+}
+
+const STRAIGHT: [f32; 4] = [0., 0., 0., 1.];
+
+/// Gets a file from where the shown one was copied from, and puts it beside the copy. The name is a path
+/// from there. This may take long.
+pub type Fetch = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
+
+/// Whether a path leads from a folder to something in it.
+fn leads_inside(path: &str) -> bool {
+    let mut parts = std::path::Path::new(path).components().peekable();
+    parts.peek().is_some()
+        && !path.contains(['\\', ':'])
+        && parts.all(|part| matches!(part, std::path::Component::Normal(_)))
+}
+
+/// The turn `first`, and then one to the right and one down on the screen, in radians.
+fn turned(first: [f32; 4], right: f32, down: f32) -> [f32; 4] {
+    let angle = right.hypot(down);
+    if angle == 0. {
+        return first;
+    }
+    let (sin, cos) = (angle / 2.).sin_cos();
+    let (x, y, z, w) = (down / angle * sin, right / angle * sin, 0., cos);
+    let [a, b, c, d] = first;
+    let all = [
+        w * a + x * d + y * c - z * b,
+        w * b - x * c + y * d + z * a,
+        w * c + x * b - y * a + z * d,
+        w * d - x * a - y * b - z * c,
+    ];
+    // Many small turns would add up to something that is not a turn any more.
+    let length = all.iter().map(|v| v * v).sum::<f32>().sqrt();
+    all.map(|v| v / length)
 }
 
 /// A place on a page, in points.
@@ -148,6 +233,20 @@ pub struct Viewer {
     /// Waits for that. There is only one, so that the picture never moves at double speed.
     clock: Option<Task<()>>,
     video: Option<Playing>,
+    space: Option<Space>,
+    /// The view of a form, and the names of its files.
+    form: Option<(Entity<FormView>, Vec<String>)>,
+    was_filled: bool,
+    notebook: Option<Entity<NotebookView>>,
+    /// The text of the notebook that the extension knows, and its version in the editor.
+    known: (Option<String>, u64),
+    /// What the notebook is about, in a few words.
+    about: String,
+    /// Who waits until the text has everything that was typed.
+    waiting: Vec<oneshot::Sender<()>>,
+    turned: Turned,
+    /// For a copy from another computer: what is in the same folder there, and how to get it.
+    beside: Option<(Vec<String>, Fetch)>,
     /// Where the mouse has dragged the picture to.
     pan: Option<Point<Pixels>>,
     /// Where each page starts, in points from the top of the first.
@@ -200,6 +299,13 @@ impl Viewer {
         cx: &mut Context<Self>,
     ) -> Self {
         let selection = cx.observe(&text, |this, text, cx| {
+            if let Some(notebook) = &this.notebook {
+                let version = text.read(cx).editor().snapshot().version();
+                if std::mem::replace(&mut this.known.1, version) != version {
+                    notebook.clone().update(cx, |notebook, cx| notebook.ask_again(cx));
+                }
+                return;
+            }
             let selected = text.read(cx).editor().newest().range();
             if this.selected != selected {
                 this.selected = selected.clone();
@@ -233,6 +339,15 @@ impl Viewer {
             is_due: false,
             clock: None,
             video: None,
+            space: None,
+            form: None,
+            was_filled: false,
+            notebook: None,
+            known: (None, 0),
+            about: String::new(),
+            waiting: vec![],
+            turned: Turned { turn: STRAIGHT, shift: [0.; 2], step: None, chosen: vec![], slider: 0.5 },
+            beside: None,
             pan: None,
             starts: vec![],
             height: 0.,
@@ -260,7 +375,9 @@ impl Viewer {
         let document = process.new_document();
         self.process = Some((process, document));
         let password = self.password.read(cx).text();
-        let answer = self.ask(Ask::Open { path: self.path.clone(), password: password.clone() });
+        let beside = self.beside.as_ref().map(|(names, _)| names.clone());
+        let ask = Ask::Open { path: self.path.clone(), password: password.clone(), beside };
+        let answer = self.ask_with_files(ask, cx);
         let opening = self.opening;
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
@@ -269,17 +386,21 @@ impl Viewer {
                     return;
                 }
                 match answer {
-                    Ok(Answer::Opened { pages, picture, frames, video }) => {
+                    Some(Answer::Opened { pages, picture, frames, video, solid, form, notebook }) => {
                         this.show(pages, picture, frames, video);
+                        this.show_form(form, window, cx);
+                        this.show_notebook(notebook, window, cx);
+                        this.space = None;
+                        solid.into_iter().for_each(|solid| this.show_solid(solid));
                     }
-                    Ok(Answer::NeedsPassword) => {
+                    Some(Answer::NeedsPassword) => {
                         this.state = State::Password { again: !password.is_empty() };
                         this.process = None;
                         if this.focus.is_focused(window) {
                             window.focus(&this.password.focus_handle(cx), cx);
                         }
                     }
-                    Ok(Answer::Failed { reason }) => this.fail(reason, cx),
+                    Some(Answer::Failed { reason }) => this.fail(reason, cx),
                     _ => this.fail("the extension gave no answer".into(), cx),
                 }
                 cx.notify();
@@ -300,6 +421,8 @@ impl Viewer {
             process.close(document);
         }
         self.opening += 1;
+        self.waiting.clear();
+        self.notebook.iter().for_each(|view| view.clone().update(cx, |view, cx| view.close(cx)));
         self.state = State::Closed;
         self.old.extend(self.pictures.drain().map(|(_, p)| p.image));
         self.broken.clear();
@@ -350,6 +473,38 @@ impl Viewer {
     pub fn is_outdated(&self) -> bool {
         let now = self.modified();
         now.is_some() && now != self.changed
+    }
+
+    /// For a copy from another computer: what is in the same folder there, and how to get it.
+    pub fn set_beside(&mut self, names: Vec<String>, fetch: Fetch) {
+        self.beside = Some((names, fetch));
+    }
+
+    /// Asks again when the extension got the files that it needs.
+    fn ask_with_files(&self, ask: Ask, cx: &mut Context<Self>) -> Task<Option<Answer>> {
+        let Some((process, document)) = self.process.clone() else { return Task::ready(None) };
+        let fetch = self.beside.as_ref().map(|(_, fetch)| fetch.clone());
+        cx.background_spawn(async move {
+            let mut before = None;
+            loop {
+                let (sender, answer) = oneshot::channel();
+                process.ask(document, ask.clone(), move |answer| drop(sender.send(answer)));
+                let name = match answer.await {
+                    Ok(Answer::Needs { name }) => name,
+                    answer => return answer.ok(),
+                };
+                let Some(fetch) = fetch.as_ref().filter(|_| leads_inside(&name)) else {
+                    return Some(Answer::failed(format!("the file {name} is missing")));
+                };
+                if let Err(reason) = fetch(&name) {
+                    return Some(Answer::failed(format!("{name} cannot be read: {reason}")));
+                }
+                if before.as_ref() == Some(&name) {
+                    return Some(Answer::failed(format!("{name} is of no use")));
+                }
+                before = Some(name);
+            }
+        })
     }
 
     fn ask(&self, ask: Ask) -> oneshot::Receiver<Answer> {
@@ -404,6 +559,15 @@ impl Viewer {
 
     /// Where the user is in the file, for the status bar.
     pub fn place(&self) -> String {
+        if self.notebook.is_some() {
+            return self.about.clone();
+        }
+        if let Some(space) = &self.space {
+            return space.seen.about.clone();
+        }
+        if self.form.is_some() {
+            return String::new();
+        }
         match self.pages.first() {
             Some(picture) if self.is_picture => {
                 format!("{} × {}", picture.width, picture.height)
@@ -446,12 +610,30 @@ impl Viewer {
     }
 
     pub fn zoom_by(&mut self, factor: f64, cx: &mut Context<Self>) {
+        if let Some(notebook) = self.notebook.clone() {
+            self.zoom = (self.zoom * factor).clamp(0.4, 5.);
+            notebook.update(cx, |view, cx| view.set_zoom(self.zoom as f32, cx));
+            return cx.notify();
+        }
         let middle = self.view.map(|(bounds, _)| bounds.center());
         self.zoom_at(factor, middle.unwrap_or_default(), cx);
     }
 
     /// Zooms around a point in the window, so that what is there stays there.
     fn zoom_at(&mut self, factor: f64, point: Point<Pixels>, cx: &mut Context<Self>) {
+        if let (Some(space), Some((bounds, _))) = (&mut self.space, self.view) {
+            let zoom = (self.zoom * factor).clamp(0.2, 50.);
+            let side = f32::from(bounds.size.width.min(bounds.size.height)).max(1.);
+            let from = point - bounds.center();
+            let grows = (zoom / self.zoom) as f32;
+            for (shift, from) in self.turned.shift.iter_mut().zip([from.x, from.y]) {
+                let from = f32::from(from) / side;
+                *shift = from + (*shift - from) * grows;
+            }
+            space.is_moving = true;
+            self.zoom = zoom;
+            return cx.notify();
+        }
         // Small pictures can get much larger, to see their pixels.
         let fit = self.view.map_or(1., |(_, scale)| scale / self.zoom);
         let largest = if self.is_picture { (32. / fit).max(8.) } else { 8. };
@@ -468,6 +650,11 @@ impl Viewer {
     }
 
     pub fn reset_zoom(&mut self, cx: &mut Context<Self>) {
+        if self.space.is_some() {
+            self.turned.shift = [0.; 2];
+            self.zoom = 1.;
+            return cx.notify();
+        }
         self.zoom_by(1. / self.zoom, cx);
     }
 
@@ -656,6 +843,13 @@ impl Viewer {
         window.focus(&self.focus, cx);
         if self.is_picture {
             self.pan = Some(event.position);
+            if self.space.is_some() {
+                if event.click_count == 2 {
+                    self.turned.turn = STRAIGHT;
+                    self.reset_zoom(cx);
+                }
+                return;
+            }
             if let Some((_, scale)) = self.view.filter(|_| event.click_count == 2) {
                 // Between the whole picture and its real size.
                 let is_real = (scale - 1.).abs() < 0.001;
@@ -675,9 +869,14 @@ impl Viewer {
             self.pan = None;
         } else if self.video.as_ref().is_some_and(|video| video.dragged.is_some()) {
             return self.drag_time(event.position.x, cx);
+        } else if self.space.as_ref().is_some_and(|space| space.is_sliding) {
+            return self.slide_to(event.position.x, cx);
         }
         if let (Some(from), Some((_, scale))) = (self.pan, self.view) {
             self.pan = Some(event.position);
+            if self.space.is_some() {
+                return self.drag_solid(event.position - from, event.modifiers.shift, cx);
+            }
             let moved = |by: Pixels| -f32::from(by) as f64 / scale;
             return self.move_by(moved(event.position.x - from.x), moved(event.position.y - from.y), cx);
         }
@@ -726,6 +925,9 @@ impl Viewer {
             return vec![];
         }
         let (width, height) = (f32::from(bounds.size.width) as f64, f32::from(bounds.size.height) as f64);
+        if self.space.is_some() {
+            return self.lay_out_solid(bounds, window, cx);
+        }
         let fit = if self.is_picture {
             (width / self.width).min(height / self.height).min(1.)
         } else {
@@ -820,6 +1022,333 @@ impl Viewer {
             }
         });
         sheets.collect()
+    }
+
+    /// How many states a thing in space has. 1 for all else.
+    pub fn steps(&self) -> usize {
+        self.space.as_ref().map_or(1, |space| space.about.steps.max(1))
+    }
+
+    /// The state that is on screen, counting from 0.
+    pub fn step(&self) -> usize {
+        self.turned.step.unwrap_or(0)
+    }
+
+    /// What the extension said about what is on screen, if it is a thing in space.
+    pub fn seen(&self) -> Option<&Seen> {
+        self.space.as_ref().map(|space| &space.seen)
+    }
+
+    fn show_form(&mut self, files: Option<Vec<String>>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(files) = files else {
+            self.form = None;
+            return;
+        };
+        if self.form.is_none() {
+            let view = cx.new(|cx| FormView::new(self.focus.clone(), cx));
+            cx.subscribe_in(&view, window, |_, _, event: &FormEvent, _, cx| {
+                cx.emit(ViewerEvent::Fill(event.0.clone()));
+            })
+            .detach();
+            self.form = Some((view, files));
+        }
+        if let Some((view, _)) = &self.form {
+            view.clone().update(cx, |view, cx| view.start_over(cx));
+        }
+    }
+
+    fn show_notebook(&mut self, is_there: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !is_there {
+            self.notebook = None;
+            return;
+        }
+        if self.notebook.is_none() {
+            let view = cx.new(|cx| NotebookView::new(self.focus.clone(), cx));
+            cx.subscribe_in(&view, window, |this, _, event: &NotebookEvent, window, cx| match event {
+                NotebookEvent::Work => this.work(window, cx),
+                NotebookEvent::Start(start) => cx.emit(ViewerEvent::Start(start.clone())),
+                NotebookEvent::ChoosePython(path) => cx.emit(ViewerEvent::ChoosePython(path.clone())),
+                NotebookEvent::MenuWanted(at) => cx.emit(ViewerEvent::MenuWanted(*at)),
+            })
+            .detach();
+            self.notebook = Some(view);
+        }
+        self.known = (None, self.text.read(cx).editor().snapshot().version());
+        if let Some(view) = &self.notebook {
+            view.clone().update(cx, |view, cx| view.start_over(cx));
+        }
+    }
+
+    pub fn notebook(&self) -> Option<&Entity<NotebookView>> {
+        self.notebook.as_ref()
+    }
+
+    /// Tells the extension what was done in a notebook, and puts the new text into the editor.
+    fn work(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.notebook.clone() else { return };
+        let acts = view.update(cx, |view, _| view.take_acts());
+        let text = Some(self.text.read(cx).text()).filter(|text| Some(text) != self.known.0.as_ref());
+        if text.is_some() {
+            self.known.0.clone_from(&text);
+        }
+        let opening = self.opening;
+        let answer = self.ask(Ask::Work(Work { text, acts }));
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.opening != opening {
+                    return;
+                }
+                match answer {
+                    Ok(Answer::Notebook(mut book)) => {
+                        this.about.clone_from(&book.about);
+                        if let Some(new) = book.text.take() {
+                            let old = this.text.read(cx).text();
+                            // Something else may have changed it meanwhile, which then counts.
+                            if Some(&old) == this.known.0.as_ref() {
+                                let (range, part) = difference(&old, &new);
+                                this.text.update(cx, |text, cx| text.update(cx, |e| e.replace(range, part)));
+                                this.known = (Some(new), this.text.read(cx).editor().snapshot().version());
+                            }
+                        }
+                        view.update(cx, |view, cx| view.show(*book, window, cx));
+                        if !view.read(cx).is_ahead() {
+                            this.waiting.drain(..).for_each(|waiting| waiting.send(()).unwrap_or(()));
+                        }
+                    }
+                    Ok(Answer::Failed { reason }) => this.fail(reason.trim_end_matches('.').to_owned(), cx),
+                    _ => this.fail("the extension gave no answer".into(), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Ends when the text has everything that was typed in a notebook. None if it does already.
+    pub fn settle(&mut self, cx: &App) -> Option<oneshot::Receiver<()>> {
+        self.notebook.as_ref().filter(|view| self.is_shown() && view.read(cx).is_ahead())?;
+        let (sender, settled) = oneshot::channel();
+        self.waiting.push(sender);
+        Some(settled)
+    }
+
+    /// Whether a form was not filled before. Only true once.
+    pub fn is_first_look(&mut self) -> bool {
+        !std::mem::replace(&mut self.was_filled, true)
+    }
+
+    /// The names of the files that a form writes.
+    pub fn form_files(&self) -> &[String] {
+        self.form.as_ref().map_or(&[], |(_, files)| files)
+    }
+
+    pub fn form(&self) -> Option<&Entity<FormView>> {
+        self.form.as_ref().map(|(view, _)| view)
+    }
+
+    /// Asks the extension to fill the form.
+    pub fn fill(&mut self, fill: Fill, cx: &mut Context<Self>) {
+        let opening = self.opening;
+        let answer = self.ask_with_files(Ask::Fill(fill), cx);
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some((view, _)) = this.form.clone().filter(|_| this.opening == opening) else { return };
+                match answer {
+                    Some(Answer::Form(mut form)) => {
+                        let files = std::mem::take(&mut form.files);
+                        // While the mouse still moves a slider, the texts wait.
+                        if view.update(cx, |view, cx| view.show(*form, cx)) && !files.is_empty() {
+                            cx.emit(ViewerEvent::Filled(files));
+                        }
+                        // After the texts have changed.
+                        view.update(cx, |view, cx| view.go_on(cx));
+                    }
+                    Some(Answer::Failed { reason }) => this.fail(reason, cx),
+                    _ => this.fail("the extension gave no answer".into(), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Starts to show a thing in space, as the one before if it is the same file.
+    fn show_solid(&mut self, solid: Solid) {
+        let step = self.turned.step.unwrap_or(solid.first);
+        self.turned.step = Some(step.min(solid.steps.max(1) - 1));
+        let fits = self.turned.chosen.len() == solid.choices.len()
+            && self.turned.chosen.iter().zip(&solid.choices).all(|(o, choice)| *o < choice.options.len());
+        if !fits {
+            self.turned.chosen = solid.choices.iter().map(|choice| choice.first).collect();
+        }
+        self.space = Some(Space {
+            about: solid,
+            drawn: None,
+            is_moving: false,
+            seen: Seen::default(),
+            unfolded: None,
+            is_running: false,
+            bar: Bounds::default(),
+            is_sliding: false,
+        });
+    }
+
+    pub fn choose(&mut self, choice: usize, option: usize, cx: &mut Context<Self>) {
+        if let (Some(space), Some(chosen)) = (&mut self.space, self.turned.chosen.get_mut(choice)) {
+            *chosen = option.min(space.about.choices[choice].options.len() - 1);
+            space.unfolded = None;
+            cx.notify();
+        }
+    }
+
+    /// Moves the slider to a place from 0 to 1.
+    pub fn slide(&mut self, to: f32, cx: &mut Context<Self>) {
+        self.turned.slider = to.clamp(0., 1.);
+        cx.notify();
+    }
+
+    fn slide_to(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let Some(space) = &mut self.space else { return };
+        space.is_moving = true;
+        space.is_sliding = true;
+        let part = f32::from(x - space.bar.left()) / f32::from(space.bar.size.width).max(1.);
+        self.slide(part, cx);
+    }
+
+    /// Goes through the steps, from the first one if the last one is on screen.
+    fn run_or_stop(&mut self, cx: &mut Context<Self>) {
+        let is_last = self.step() + 1 == self.steps();
+        let Some(space) = &mut self.space else { return };
+        space.is_running = !space.is_running;
+        if space.is_running {
+            self.turned.step = Some(if is_last { 0 } else { self.step() + 1 });
+        }
+        cx.notify();
+    }
+
+    /// Waits a little, and then shows the step after this one.
+    fn wait_for_next_step(&mut self, cx: &mut Context<Self>) {
+        let step = self.step();
+        let timer = cx.background_executor().timer(STEP_STAYS);
+        self.clock = Some(cx.spawn(async move |this, cx| {
+            timer.await;
+            let _ = this.update(cx, |this, cx| {
+                let is_last = step + 1 == this.steps();
+                let Some(space) = this.space.as_mut().filter(|s| s.is_running) else { return };
+                space.is_running = !is_last;
+                if !is_last && this.step() == step {
+                    this.go_to_step(step + 1, cx);
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Whether a thing in space is on screen as it should be, and not as it was before.
+    pub fn is_sharp(&self) -> bool {
+        !self.drawing && self.space.as_ref().is_some_and(|s| !s.is_moving && s.drawn.is_some())
+    }
+
+    fn go_to_step(&mut self, step: usize, cx: &mut Context<Self>) {
+        self.turned.step = Some(step.min(self.steps() - 1));
+        cx.notify();
+    }
+
+    fn turn_by(&mut self, right: f32, down: f32, cx: &mut Context<Self>) {
+        self.turned.turn = turned(self.turned.turn, right, down);
+        cx.notify();
+    }
+
+    /// The mouse turns a thing in space, as if it touched its front, or moves it.
+    fn drag_solid(&mut self, by: Point<Pixels>, moves: bool, cx: &mut Context<Self>) {
+        let (Some(space), Some((bounds, _))) = (&mut self.space, self.view) else { return };
+        space.is_moving = true;
+        let side = f32::from(bounds.size.width.min(bounds.size.height)).max(1.);
+        let (x, y) = (f32::from(by.x) / side, f32::from(by.y) / side);
+        if moves {
+            self.turned.shift[0] += x;
+            self.turned.shift[1] += y;
+            return cx.notify();
+        }
+        let half = std::f32::consts::PI;
+        self.turn_by(x * half, y * half, cx);
+    }
+
+    /// A thing in space fills the view, and is drawn anew whenever something about it changes.
+    fn lay_out_solid(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Sheet> {
+        self.view = Some((bounds, self.zoom));
+        let device = window.scale_factor() as f64;
+        let Some(space) = &self.space else { return vec![] };
+        let width = f32::from(bounds.size.width) as f64 * device;
+        let height = f32::from(bounds.size.height) as f64 * device;
+        let most = if space.is_moving { MOST_MOVING_PIXELS } else { MOST_PIXELS };
+        let shrink = (LONGEST_SIDE / width.max(height)).min((most / (width * height)).sqrt()).min(1.);
+        let pixels = |size: f64| (size * shrink).round().max(1.) as u32;
+        let look = Look {
+            step: self.step(),
+            width: pixels(width),
+            height: pixels(height),
+            turn: self.turned.turn,
+            zoom: self.zoom as f32,
+            shift: self.turned.shift,
+            rough: space.is_moving,
+            chosen: self.turned.chosen.clone(),
+            slider: self.turned.slider,
+        };
+        let is_missing = space.drawn.as_ref() != Some(&look) || !self.pictures.contains_key(&0);
+        if is_missing && !self.drawing && !self.broken.contains_key(&0) {
+            self.look(look, cx);
+        }
+        let sheet = Sheet {
+            bounds,
+            image: self.pictures.get(&0).map(|p| p.image.clone()),
+            marks: vec![],
+            message: self.broken.get(&0).cloned(),
+            is_paper: false,
+        };
+        vec![sheet]
+    }
+
+    fn look(&mut self, look: Look, cx: &mut Context<Self>) {
+        self.drawing = true;
+        self.space.iter_mut().for_each(|space| space.drawn = Some(look.clone()));
+        let opening = self.opening;
+        let size = (look.width, look.height);
+        let answer = self.ask_with_files(Ask::Look(look), cx);
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.opening != opening {
+                    return;
+                }
+                this.drawing = false;
+                match answer {
+                    Some(Answer::Seen { width, height, seen, pixels }) if width <= 8192 && height <= 8192 => {
+                        this.replace_picture(0, (width, height), size, pixels);
+                        this.space.iter_mut().for_each(|space| space.seen = seen.clone());
+                    }
+                    Some(Answer::Failed { reason }) if this.has_lost_process() => this.fail(reason, cx),
+                    Some(Answer::Failed { reason }) => drop(this.broken.insert(0, reason)),
+                    _ => drop(this.broken.insert(0, "the extension gave no picture".into())),
+                }
+                // Drawn well once it rests, unless the mouse still holds it.
+                if let Some(space) = &mut this.space {
+                    space.is_moving = this.pan.is_some() || space.is_sliding;
+                    if space.is_running {
+                        this.wait_for_next_step(cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Asks for the picture of a page. For moving pictures, `part` is the frame, otherwise the same page.
@@ -1001,6 +1530,120 @@ impl Viewer {
         self.wait(stays, cx);
     }
 
+    /// What is below a thing in space: its steps, how to show it, and what its colors mean.
+    fn render_legend(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let space = self.space.as_ref()?;
+        let seen = &space.seen;
+        let button = |id: SharedString, label: String| {
+            let button = div().id(id).flex_none().px_2().py_1().rounded_sm().cursor_pointer();
+            button.hover(|d| d.bg(theme::hover())).child(label)
+        };
+        let steps = (self.steps() > 1).then(|| {
+            let is_running = space.is_running;
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(button("back".into(), "Back".into()).on_click(
+                    cx.listener(|this, _, _, cx| this.go_to_step(this.step().saturating_sub(1), cx)),
+                ))
+                .child(
+                    button("run".into(), if is_running { "Stop" } else { "Play" }.into())
+                        .on_click(cx.listener(|this, _, _, cx| this.run_or_stop(cx))),
+                )
+                .child(
+                    button("next".into(), "Next".into())
+                        .on_click(cx.listener(|this, _, _, cx| this.go_to_step(this.step() + 1, cx))),
+                )
+                .child(format!("{} of {}", self.step() + 1, self.steps()))
+        });
+        let choices = space.about.choices.iter().zip(&self.turned.chosen).enumerate();
+        let choices =
+            choices.filter(|(_, (choice, _))| choice.options.len() > 1).map(|(at, (choice, now))| {
+                let options = (space.unfolded == Some(at)).then(|| {
+                    let options = choice.options.iter().enumerate().map(|(option, label)| {
+                        button(format!("option-{at}-{option}").into(), label.clone())
+                            .whitespace_nowrap()
+                            .when(option == *now, |d| d.bg(theme::selection()))
+                            .on_click(cx.listener(move |this, _, _, cx| this.choose(at, option, cx)))
+                    });
+                    div()
+                        .id("options")
+                        .occlude()
+                        .absolute()
+                        .bottom(relative(1.))
+                        .left_0()
+                        .max_h(px(320.))
+                        .overflow_y_scroll()
+                        .p_1()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(theme::border())
+                        .bg(theme::background())
+                        .shadow_lg()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.space.iter_mut().for_each(|space| space.unfolded = None);
+                            cx.notify();
+                        }))
+                        .children(options)
+                });
+                let label = div().text_color(theme::muted()).child(format!("{}:", choice.name));
+                let current = choice.options.get(*now).cloned().unwrap_or_default();
+                let current = button(format!("choice-{at}").into(), format!("{current} ▾"));
+                let current = current.bg(theme::input()).on_click(cx.listener(move |this, _, _, cx| {
+                    this.space.iter_mut().for_each(|space| space.unfolded = Some(at));
+                    cx.notify();
+                }));
+                let current = div().relative().child(current).children(options.map(gpui::deferred));
+                div().flex_none().flex().items_center().gap_1().child(label).child(current)
+            });
+        let slider = seen.slider.clone().map(|label| {
+            let view = cx.entity();
+            let measure = canvas(
+                move |bounds, _, cx| {
+                    view.update(cx, |view, _| view.space.iter_mut().for_each(|space| space.bar = bounds));
+                },
+                |_, _, _, _| {},
+            );
+            let full = div().h_full().rounded_sm().bg(theme::button()).w(relative(self.turned.slider));
+            let line = div().relative().w_full().h(px(6.)).rounded_sm().bg(theme::border());
+            let bar = div().id("slider").w(px(160.)).h(theme::scaled(24.)).flex().items_center();
+            let bar = bar.cursor_pointer().child(line.child(full).child(measure.absolute().size_full()));
+            let bar = bar.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    window.focus(&this.focus, cx);
+                    this.slide_to(event.position.x, cx);
+                    cx.stop_propagation();
+                }),
+            );
+            div().flex_none().flex().items_center().gap_2().child(bar).child(label)
+        });
+        let colors = seen.legend.iter().map(|(name, [red, green, blue])| {
+            let color = rgb(u32::from_be_bytes([0, *red, *green, *blue]));
+            let dot = div().size(px(12.)).rounded_full().bg(color).border_1().border_color(theme::border());
+            div().flex_none().flex().items_center().gap_1().child(dot).child(name.clone())
+        });
+        let scale = seen.scale.as_ref().map(|scale| {
+            let part = |[red, green, blue]: &[u8; 3]| {
+                div().flex_1().h_full().bg(rgb(u32::from_be_bytes([0, *red, *green, *blue])))
+            };
+            let bar = div().w(px(160.)).h(px(12.)).flex().children(scale.colors.iter().take(256).map(part));
+            let row = div().flex_none().flex().items_center().gap_2();
+            row.child(scale.name.clone()).child(short(scale.low)).child(bar).child(short(scale.high))
+        });
+        let row = || div().flex().flex_wrap().items_center().gap_x_4().gap_y_1();
+        let has_controls = self.steps() > 1
+            || seen.slider.is_some()
+            || space.about.choices.iter().any(|choice| choice.options.len() > 1);
+        let note = (!seen.note.is_empty()).then(|| div().text_color(theme::muted()).child(seen.note.clone()));
+        let controls = has_controls.then(|| row().children(steps).children(choices).children(slider));
+        let bar = div().flex_none().flex().flex_col().gap_1().px_3().py_1().border_t_1();
+        let bar = bar.border_color(theme::border()).occlude().cursor_default().children(controls);
+        Some(bar.child(row().children(scale).children(colors).children(note)))
+    }
+
     /// The controls below a video.
     fn render_controls(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let video = self.video.as_ref()?;
@@ -1125,6 +1768,15 @@ impl Viewer {
     }
 }
 
+/// A number that fits below a scale.
+fn short(value: f32) -> String {
+    match value.abs() {
+        size if size != 0. && !(1e-3..1e5).contains(&size) => format!("{value:.3e}"),
+        size if size >= 100. => format!("{value:.1}"),
+        _ => format!("{value:.4}").trim_end_matches('0').trim_end_matches('.').to_owned(),
+    }
+}
+
 fn paint(sheets: Vec<Sheet>, view: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     window.with_content_mask(Some(gpui::ContentMask { bounds: view }), |window| {
         for sheet in sheets {
@@ -1163,13 +1815,60 @@ impl Render for Viewer {
             let root = root.when(focused, |root| root.track_focus(&self.focus));
             return root.child(self.render_message(problem, cx)).into_any_element();
         }
+        if let Some((form, _)) = &self.form {
+            return root.child(form.clone()).into_any_element();
+        }
+        if let Some(notebook) = &self.notebook {
+            let view = cx.entity();
+            // Before the list scrolls.
+            let wheel = canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                        let is_here = phase == DispatchPhase::Capture && bounds.contains(&event.position);
+                        if is_here && event.modifiers.secondary(cx) {
+                            let by = f32::from(event.delta.pixel_delta(px(40.)).y) as f64;
+                            view.update(cx, |this, cx| this.zoom_by((by / 600.).exp(), cx));
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    });
+                },
+            );
+            let root = root.relative();
+            // For cells that came or went. While one is typed in, it undoes that itself.
+            let root = root.on_action(cx.listener(|this, _: &Undo, _, cx| {
+                this.text.update(cx, |text, cx| text.update(cx, editor::Editor::undo));
+            }));
+            let root = root.on_action(cx.listener(|this, _: &Redo, _, cx| {
+                this.text.update(cx, |text, cx| text.update(cx, editor::Editor::redo));
+            }));
+            let root = root.child(notebook.clone()).child(wheel.absolute().size_full());
+            return root.into_any_element();
+        }
         let view = cx.entity();
         let line = 40. / LARGEST_FIT;
         let controls = self.render_controls(cx);
         let is_video = controls.is_some();
+        let is_solid = self.space.is_some();
+        let legend = self.render_legend(cx);
         let sideways = move |this: &mut Self, by: f64, cx: &mut Context<Self>| match is_video {
             true => this.jump(if by < 0. { -JUMP } else { JUMP }, cx),
+            false if is_solid => this.turn_by(TURN.copysign(by as f32), 0., cx),
             false => this.move_by(by, 0., cx),
+        };
+        let upwards = move |this: &mut Self, by: f64, cx: &mut Context<Self>| match is_solid {
+            true => this.turn_by(0., TURN.copysign(by as f32), cx),
+            false => this.move_by(0., by, cx),
+        };
+        let by_page = move |this: &mut Self, by: f64, cx: &mut Context<Self>| match is_solid {
+            true if by < 0. => this.go_to_step(this.step().saturating_sub(1), cx),
+            true => this.go_to_step(this.step() + 1, cx),
+            false => this.move_by(0., by * this.visible_height() * 0.9, cx),
+        };
+        let to_end = move |this: &mut Self, by: f64, cx: &mut Context<Self>| match is_solid {
+            true => this.go_to_step(if by < 0. { 0 } else { usize::MAX }, cx),
+            false => this.move_by(0., by * this.height, cx),
         };
         root.key_context(if is_video { "Viewer Video" } else { "Viewer" })
             .flex()
@@ -1184,18 +1883,14 @@ impl Render for Viewer {
                 let at = this.selected.start;
                 this.select(at..at, cx);
             }))
-            .on_action(cx.listener(move |this, _: &Up, _, cx| this.move_by(0., -line, cx)))
-            .on_action(cx.listener(move |this, _: &Down, _, cx| this.move_by(0., line, cx)))
+            .on_action(cx.listener(move |this, _: &Up, _, cx| upwards(this, -line, cx)))
+            .on_action(cx.listener(move |this, _: &Down, _, cx| upwards(this, line, cx)))
             .on_action(cx.listener(move |this, _: &Left, _, cx| sideways(this, -line, cx)))
             .on_action(cx.listener(move |this, _: &Right, _, cx| sideways(this, line, cx)))
-            .on_action(
-                cx.listener(|this, _: &PageUp, _, cx| this.move_by(0., -this.visible_height() * 0.9, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &PageDown, _, cx| this.move_by(0., this.visible_height() * 0.9, cx)),
-            )
-            .on_action(cx.listener(|this, _: &DocumentStart, _, cx| this.move_by(0., -this.height, cx)))
-            .on_action(cx.listener(|this, _: &DocumentEnd, _, cx| this.move_by(0., this.height, cx)))
+            .on_action(cx.listener(move |this, _: &PageUp, _, cx| by_page(this, -1., cx)))
+            .on_action(cx.listener(move |this, _: &PageDown, _, cx| by_page(this, 1., cx)))
+            .on_action(cx.listener(move |this, _: &DocumentStart, _, cx| to_end(this, -1., cx)))
+            .on_action(cx.listener(move |this, _: &DocumentEnd, _, cx| to_end(this, 1., cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_down(
                 MouseButton::Right,
@@ -1207,8 +1902,13 @@ impl Render for Viewer {
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, _, _| {
+                cx.listener(|this, _, _, cx| {
                     this.pan = None;
+                    if let Some(space) = &mut this.space {
+                        space.is_moving = false;
+                        space.is_sliding = false;
+                        cx.notify();
+                    }
                     this.video.iter_mut().for_each(|video| video.dragged = None);
                     this.is_due |= this.video.is_some();
                     // While the text is still being read, this remembers what to select in it.
@@ -1227,6 +1927,37 @@ impl Render for Viewer {
                 .flex_1(),
             )
             .children(controls)
+            .children(legend)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turning_adds_up() {
+        let mut turn = STRAIGHT;
+        (0..90).for_each(|_| turn = turned(turn, std::f32::consts::PI / 180., 0.));
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        assert!(turn.iter().zip([0., half, 0., half]).all(|(a, b)| (a - b).abs() < 1e-4), "{turn:?}");
+        // Then down: what points at the user now is the left side.
+        let turn = turned(turn, 0., std::f32::consts::FRAC_PI_2);
+        assert!(turn.iter().zip([0.5, 0.5, 0.5, 0.5]).all(|(a, b)| (a - b).abs() < 1e-4), "{turn:?}");
+    }
+
+    #[test]
+    fn only_files_beside_the_shown_one_can_be_needed() {
+        assert!(leads_inside("a.vtu") && leads_inside("a/b c.vtu"));
+        for path in ["", "/etc/passwd", "../a", "a/../../b", "C:\\a", "a\\..\\b"] {
+            assert!(!leads_inside(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn numbers_below_a_scale_are_short() {
+        let texts = [0., 1., -0.25, 1234.56, 2.1e11, 0.0001].map(short);
+        assert_eq!(texts, ["0", "1", "-0.25", "1234.6", "2.100e11", "1.000e-4"]);
     }
 }

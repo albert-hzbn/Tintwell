@@ -5,14 +5,16 @@
 //!
 //! The editor uses `Store` and `Process`. Extensions written in Rust use `serve`.
 
+pub mod form;
 mod manifest;
 mod message;
+pub mod notebook;
 mod process;
 mod serve;
 mod store;
 
-pub use manifest::{Manifest, PROTOCOL};
-pub use message::{Answer, Ask, Page, Text, Video};
+pub use manifest::{Creates, Manifest, PROTOCOL};
+pub use message::{Answer, Ask, Choice, Look, Page, Scale, Seen, Solid, Text, Video};
 pub use process::Process;
 pub use serve::{Session, serve};
 pub use store::{Known, Store};

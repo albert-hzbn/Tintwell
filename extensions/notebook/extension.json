@@ -1,0 +1,11 @@
+{
+  "id": "notebook",
+  "name": "Jupyter Notebook",
+  "version": "1.0.0",
+  "description": "Shows, edits and runs notebooks, here and on hosts",
+  "program": "notebook",
+  "protocol": 1,
+  "opens": [],
+  "edits": ["ipynb"],
+  "creates": [{ "name": "Jupyter notebook", "file": "Untitled.ipynb" }]
+}

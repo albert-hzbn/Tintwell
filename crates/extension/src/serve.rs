@@ -11,13 +11,16 @@ use std::{
     thread,
 };
 
-use crate::message::{self, Answer, Ask, Page, Reply, Request, Video};
+use crate::message::{self, Answer, Ask, Page, Reply, Request, Solid, Video};
 
 /// One file that the editor shows. Every one has its own thread.
 pub struct Session<'a> {
     pub path: &'a Path,
     /// Empty unless the user typed one.
     pub password: &'a str,
+    /// What is in the same folder, if the file is a copy from another computer. `Answer::Needs` gets more
+    /// files from there.
+    pub beside: Option<&'a [String]>,
     asked: &'a Receiver<(u64, Ask)>,
     /// The question that is being worked on.
     current: &'a Cell<Option<u64>>,
@@ -40,25 +43,67 @@ impl Session<'_> {
         self.answer(Answer::NeedsPassword);
     }
 
+    /// Another file is needed to open this one. `name` is its path from the folder of this file. The
+    /// editor then opens this file again.
+    pub fn needs(self, name: String) {
+        self.answer(Answer::Needs { name });
+    }
+
     /// Says which pages the file has, and then answers what the editor asks about them, until it is
     /// closed. Pages that do not exist are never asked for.
     pub fn show(self, pages: Vec<Page>, handle: impl FnMut(Ask) -> Answer) {
         let count = pages.len();
-        self.serve(count, Answer::Opened { pages, picture: false, frames: vec![], video: None }, handle);
+        self.serve(count, Answer::opened(pages, false), handle);
     }
 
     /// The same for a picture. If it moves, `frames` says how long each frame stays, in milliseconds, and
     /// the editor asks for frames instead of pages.
     pub fn show_picture(self, size: Page, frames: Vec<u32>, handle: impl FnMut(Ask) -> Answer) {
         let count = frames.len().max(1);
-        self.serve(count, Answer::Opened { pages: vec![size], picture: true, frames, video: None }, handle);
+        let mut opened = Answer::opened(vec![size], true);
+        if let Answer::Opened { frames: all, .. } = &mut opened {
+            *all = frames;
+        }
+        self.serve(count, opened, handle);
     }
 
     /// The same for a video, which the editor asks to watch, play and so on. No answer may take long, so
     /// playing has to happen on other threads.
     pub fn show_video(self, size: Page, video: Video, handle: impl FnMut(Ask) -> Answer) {
-        let opened = Answer::Opened { pages: vec![size], picture: true, frames: vec![], video: Some(video) };
+        let mut opened = Answer::opened(vec![size], true);
+        if let Answer::Opened { video: about, .. } = &mut opened {
+            *about = Some(video);
+        }
         self.serve(1, opened, handle);
+    }
+
+    /// The same for a thing in space, which the editor asks to look at from all sides.
+    pub fn show_solid(self, solid: Solid, handle: impl FnMut(Ask) -> Answer) {
+        let count = solid.steps;
+        let pages = vec![Page { width: 1., height: 1. }];
+        let mut opened = Answer::opened(pages, true);
+        if let Answer::Opened { solid: about, .. } = &mut opened {
+            *about = Some(solid);
+        }
+        self.serve(count, opened, handle);
+    }
+
+    /// The same for a form that writes these files, which the editor asks to fill. They need not exist yet.
+    pub fn show_form(self, files: Vec<String>, handle: impl FnMut(Ask) -> Answer) {
+        let mut opened = Answer::opened(vec![], false);
+        if let Answer::Opened { form, .. } = &mut opened {
+            *form = Some(files);
+        }
+        self.serve(0, opened, handle);
+    }
+
+    /// The same for a notebook, whose text the editor brings with the first question.
+    pub fn show_notebook(self, handle: impl FnMut(Ask) -> Answer) {
+        let mut opened = Answer::opened(vec![], false);
+        if let Answer::Opened { notebook, .. } = &mut opened {
+            *notebook = true;
+        }
+        self.serve(0, opened, handle);
     }
 
     fn serve(self, count: usize, opened: Answer, mut handle: impl FnMut(Ask) -> Answer) {
@@ -67,6 +112,8 @@ impl Session<'_> {
             self.current.set(Some(id));
             let exists = match ask {
                 Ask::Draw { page, .. } | Ask::Text { page } => page < count,
+                Ask::Look(ref look) => look.step < count,
+                Ask::Fill(_) | Ask::Work(_) => true,
                 Ask::Watch { .. } | Ask::Play { .. } | Ask::Seek { .. } | Ask::Volume { .. } => true,
                 Ask::Close => return,
                 Ask::Open { .. } => false,
@@ -78,16 +125,25 @@ impl Session<'_> {
 
 fn send(id: u64, mut answer: Answer) {
     let bytes = match &mut answer {
-        Answer::Drawn { pixels, .. } | Answer::Shown { pixels, .. } => std::mem::take(pixels),
+        Answer::Drawn { pixels, .. } | Answer::Shown { pixels, .. } | Answer::Seen { pixels, .. } => {
+            std::mem::take(pixels)
+        }
         _ => vec![],
     };
     // If the editor is gone, the input ends too, and that ends everything.
     let _ = message::write(&mut io::stdout().lock(), &Reply { id, answer }, &bytes);
 }
 
-fn session(id: u64, path: PathBuf, password: String, asked: Receiver<(u64, Ask)>, view: impl Fn(Session)) {
+struct File {
+    path: PathBuf,
+    password: String,
+    beside: Option<Vec<String>>,
+}
+
+fn session(id: u64, file: File, asked: Receiver<(u64, Ask)>, view: impl Fn(Session)) {
     let current = Cell::new(Some(id));
-    let session = Session { path: &path, password: &password, asked: &asked, current: &current };
+    let File { path, password, beside } = &file;
+    let session = Session { path, password, beside: beside.as_deref(), asked: &asked, current: &current };
     let result = catch_unwind(AssertUnwindSafe(|| view(session)));
     if result.is_ok() && current.get().is_none() {
         return;
@@ -109,13 +165,14 @@ pub fn serve(view: impl Fn(Session) + Send + Sync + 'static) {
     let mut input = io::stdin().lock();
     while let Ok((Request { id, document, ask }, _)) = message::read::<Request>(&mut input) {
         match ask {
-            Ask::Open { path, password } => {
+            Ask::Open { path, password, beside } => {
                 let (sender, asked) = mpsc::channel();
                 open.insert(document, sender);
                 let view = view.clone();
                 // Files may be nested deeply.
                 let thread = thread::Builder::new().stack_size(32 << 20);
-                let started = thread.spawn(move || session(id, path, password, asked, &*view));
+                let started =
+                    thread.spawn(move || session(id, File { path, password, beside }, asked, &*view));
                 if let Err(error) = started {
                     send(id, Answer::failed(error));
                 }

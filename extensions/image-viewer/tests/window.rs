@@ -144,7 +144,7 @@ fn drawings_are_texts_with_a_preview() {
     t.click_button();
     t.wait("the preview", |t| t.view(|_| ()).is_some());
     t.wait_for_pages();
-    assert_eq!(t.work(|w, _| w.titles()), ["a.txt", "icon.svg", "icon.svg"]);
+    assert_eq!(t.work(|w, _| w.titles()), ["a.txt", "icon.svg", "icon.svg (preview)"]);
     assert!(t.count(has(RED)) > 10_000);
     // It follows what is saved in the text.
     t.keys("ctrl-pageup");
