@@ -233,7 +233,7 @@ To do:
 
 ## 11. Testing
 
-[docs/testing.md](docs/testing.md) says how. All tests run on Linux with `tools/check.sh`, most of them in the real window
+[docs/testing.md](docs/testing.md) says how. All tests run on Linux with `tools/check.sh`, many of them in the real window
 without a display.
 
 To do: compare pictures with those from before on each system, measure speed on a machine of its own, end extensions and

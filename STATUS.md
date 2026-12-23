@@ -107,7 +107,7 @@ What to keep in mind:
 
 - Eight crates, a test kit and seven extensions. No file has more than 700 lines, apart from the generated themes, and each says
   what it is for. A test checks that, and that the documents name only files that exist.
-- 249 tests ran on Linux with `tools/check.sh`, most of them in the real window without a display. Eight more need a
+- 249 tests ran on Linux with `tools/check.sh`, 71 of them in the real window without a display. Eight more need a
   server, a model or files, and are run by hand.
 - On 23 December 2026 the large files were split by topic, and the two test kits became one. What the editor does was not
   meant to change, and all tests from before still pass.
