@@ -1,0 +1,47 @@
+#!/bin/sh
+# Stands in for ssh in tests: runs commands on this computer instead of on a host.
+# A host "locked:FILE" wants a login first, which creates the file.
+control=
+batch=
+while [ $# -gt 0 ]; do
+    case $1 in
+        -o) [ "$2" = BatchMode=yes ] && batch=1; shift 2 ;;
+        -O) control=$2; shift 2 ;;
+        --) shift; break ;;
+        *) shift ;;
+    esac
+done
+host=$1
+command=$2
+locked=
+case $host in locked:*) [ -e "${host#locked:}" ] || locked=1 ;; esac
+if [ -n "$control" ]; then
+    [ -z "$locked" ]
+    exit
+fi
+if [ -n "$locked" ]; then
+    if [ -n "$batch" ]; then
+        echo "me@locked: Permission denied (publickey,password)." >&2
+        exit 255
+    fi
+    printf 'password: '
+    read -r password
+    [ "$password" = secret ] || exit 255
+    printf 'Open https://login.example.com/device or type what you see, K7Q: '
+    read -r captcha
+    [ "$captcha" = K7Q ] || exit 255
+    printf 'One-time code: '
+    read -r code
+    [ "$code" = 123456 ] || exit 255
+    : >"${host#locked:}"
+fi
+[ "$host" = touch ] && sleep 60
+[ "$host" = unknown ] && { echo "ssh: Could not resolve hostname unknown" >&2; exit 255; }
+echo "Welcome to $host"
+if [ "$host" = cut ]; then
+    head -c 5 | sh -c "$command"
+elif [ -n "$command" ]; then
+    exec sh -c "$command"
+else
+    PS1='remote$ ' exec sh
+fi

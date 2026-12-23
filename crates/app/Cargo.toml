@@ -1,0 +1,34 @@
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "texteditor"
+path = "src/main.rs"
+
+[features]
+default = ["wayland"]
+wayland = ["gpui_platform/wayland"]
+# Needs libxkbcommon-x11-dev and libx11-xcb-dev.
+x11 = ["gpui_platform/x11"]
+
+[dependencies]
+ai = { path = "../ai" }
+alacritty_terminal = "0.26"
+editor = { path = "../editor" }
+exthost = { path = "../exthost" }
+# Before 1.0 any release may break the API, so upgrades are deliberate.
+futures = "0.3"
+gpui = { version = "=0.3.0", default-features = false, features = ["font-kit"] }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit"] }
+ignore = "0.4"
+serde_json = "1"
+text = { path = "../text" }
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", default-features = false, features = ["test-support"] }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["test-support"] }
+gpui_renderer_wgpu = "=0.3.0"
+image = { version = "0.25", default-features = false, features = ["png"] }

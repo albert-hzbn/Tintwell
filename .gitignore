@@ -1,0 +1,7 @@
+/target
+/vendor/vscode
+/vendor/exthost-dist
+node_modules
+/.cache
+__pycache__/
+*.tmp

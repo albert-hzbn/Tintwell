@@ -1,0 +1,168 @@
+//! Everything that asks something: file dialogs and questions about unsaved changes.
+
+use std::path::{Path, PathBuf};
+
+use app::{file::FileOnDisk, workspace::Workspace};
+use gpui::{Entity, TestAppContext, VisualTestContext};
+
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Folder {
+        let path = std::env::temp_dir().join(format!("texteditor-dialogs-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        Folder(path.canonicalize().unwrap())
+    }
+
+    fn file(&self, name: &str, content: &str) -> PathBuf {
+        let path = self.0.join(name);
+        std::fs::write(&path, content).unwrap();
+        path
+    }
+
+    fn read(&self, name: &str) -> Option<String> {
+        std::fs::read_to_string(self.0.join(name)).ok()
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn open<'a>(
+    cx: &'a mut TestAppContext,
+    folder: &Folder,
+    file: Option<&Path>,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    cx.update(app::bind_keys);
+    let opened = file.map(|path| FileOnDisk::open(path).unwrap());
+    let root = folder.0.clone();
+    cx.add_window_view(|window, cx| Workspace::new(opened, root, window, cx))
+}
+
+/// Presses keys as written for Linux and Windows. macOS uses Cmd for nearly all of them.
+fn press(cx: &mut VisualTestContext, keys: &str) {
+    let keys =
+        if cfg!(target_os = "macos") { keys.replace("ctrl-k s", "cmd-alt-s") } else { keys.to_owned() };
+    let cmd = |key: &str| match key {
+        "ctrl-r" => key.to_owned(),
+        _ => key.replace("ctrl-", "cmd-"),
+    };
+    let mac = cfg!(target_os = "macos");
+    let keys: Vec<_> = keys.split(' ').map(|k| if mac { cmd(k) } else { k.to_owned() }).collect();
+    cx.simulate_keystrokes(&keys.join(" "));
+}
+
+fn titles(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    workspace.read_with(cx, |w, _| w.titles())
+}
+
+#[gpui::test]
+fn opening_files(cx: &mut TestAppContext) {
+    let folder = Folder::new("open");
+    let (a, b) = (folder.file("a.txt", "a"), folder.file("b.rs", "b"));
+    let (workspace, cx) = open(cx, &folder, None);
+    press(cx, "ctrl-o");
+    cx.simulate_path_prompt_response(|_| Some(vec![a.clone(), b.clone()]));
+    cx.run_until_parked();
+    assert_eq!(titles(&workspace, cx), ["a.txt", "b.rs"]);
+    assert_eq!(workspace.read_with(cx, |w, _| w.language()), "rust");
+    press(cx, "ctrl-o");
+    cx.simulate_path_prompt_response(|_| Some(vec![a.clone(), folder.0.join("sub")]));
+    cx.run_until_parked();
+    assert_eq!(titles(&workspace, cx), ["a.txt", "b.rs", "sub"], "an open file is not opened twice");
+    press(cx, "ctrl-r");
+    let recent = |w: &Workspace, cx: &gpui::App| {
+        w.picker().unwrap().read(cx).labels().map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(workspace.read_with(cx, recent), ["b.rs", "a.txt"]);
+}
+
+#[gpui::test]
+fn saving_in_a_new_place(cx: &mut TestAppContext) {
+    let folder = Folder::new("save-as");
+    let a = folder.file("a.txt", "a");
+    let (workspace, cx) = open(cx, &folder, Some(&a));
+    press(cx, "ctrl-n x ctrl-s");
+    cx.simulate_new_path_selection(|_| Some(a.clone()));
+    cx.run_until_parked();
+    assert_eq!(folder.read("a.txt").unwrap(), "a", "the other tab's file must stay as it is");
+    assert!(workspace.read_with(cx, |w, _| w.notices().any(|n| n.contains("another tab"))));
+
+    press(cx, "ctrl-s");
+    cx.simulate_new_path_selection(|dir| Some(dir.join("new.py")));
+    cx.run_until_parked();
+    assert_eq!(folder.read("new.py").unwrap(), "x");
+    assert_eq!(titles(&workspace, cx), ["a.txt", "new.py"]);
+    assert_eq!(workspace.read_with(cx, |w, _| w.language()), "python");
+
+    press(cx, "y ctrl-shift-s");
+    cx.simulate_new_path_selection(|_| None);
+    cx.run_until_parked();
+    assert_eq!(titles(&workspace, cx), ["a.txt", "new.py \u{2022}"], "cancelling changes nothing");
+    press(cx, "ctrl-s");
+    assert_eq!(folder.read("new.py").unwrap(), "xy");
+}
+
+#[gpui::test]
+fn closing_asks_about_unsaved_changes(cx: &mut TestAppContext) {
+    let folder = Folder::new("close");
+    let a = folder.file("a.txt", "");
+    let b = folder.file("b.txt", "");
+    let (workspace, cx) = open(cx, &folder, Some(&a));
+    press(cx, "1 ctrl-w");
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(titles(&workspace, cx), ["a.txt \u{2022}"]);
+
+    workspace.update_in(cx, |w, window, cx| w.open_path(&b, window, cx));
+    press(cx, "2 ctrl-k ctrl-w");
+    cx.simulate_prompt_answer("Save");
+    cx.run_until_parked();
+    cx.simulate_prompt_answer("Don't Save");
+    cx.run_until_parked();
+    assert_eq!(titles(&workspace, cx), ["Untitled-1"]);
+    assert_eq!((folder.read("a.txt").unwrap(), folder.read("b.txt").unwrap()), ("1".into(), "".into()));
+}
+
+#[gpui::test]
+fn exit_waits_for_the_answers(cx: &mut TestAppContext) {
+    let folder = Folder::new("exit");
+    let (_workspace, cx) = open(cx, &folder, None);
+    press(cx, "x ctrl-q");
+    cx.simulate_prompt_answer("Save");
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+    cx.simulate_new_path_selection(|_| None);
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1, "without a place to save, the window stays");
+    press(cx, "ctrl-q");
+    cx.simulate_prompt_answer("Save");
+    cx.run_until_parked();
+    cx.simulate_new_path_selection(|dir| Some(dir.join("saved.txt")));
+    cx.run_until_parked();
+    assert_eq!(folder.read("saved.txt").unwrap(), "x");
+    assert_eq!(cx.windows().len(), 0);
+}
+
+#[gpui::test]
+fn save_all_and_revert(cx: &mut TestAppContext) {
+    let folder = Folder::new("save-all");
+    let (a, b) = (folder.file("a.txt", "a"), folder.file("b.txt", "b"));
+    let (workspace, cx) = open(cx, &folder, Some(&a));
+    press(cx, "1");
+    workspace.update_in(cx, |w, window, cx| w.open_path(&b, window, cx));
+    press(cx, "2 ctrl-k s");
+    cx.run_until_parked();
+    assert_eq!((folder.read("a.txt").unwrap(), folder.read("b.txt").unwrap()), ("1a".into(), "2b".into()));
+
+    let text = |cx: &mut VisualTestContext| workspace.read_with(cx, |w, cx| w.editor().read(cx).text());
+    folder.file("b.txt", "2é, by others");
+    press(cx, "3 ctrl-k u");
+    assert_eq!(text(cx), "2é, by others");
+    assert_eq!(titles(&workspace, cx), ["a.txt", "b.txt"]);
+    press(cx, "ctrl-z");
+    assert_eq!(text(cx), "23b", "reverting can be undone");
+}

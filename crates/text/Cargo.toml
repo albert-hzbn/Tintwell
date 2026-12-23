@@ -1,0 +1,9 @@
+[package]
+name = "text"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# Default features are off so that only \n, \r and \r\n break lines, as in VS Code.
+ropey = { version = "1.6.1", default-features = false, features = ["simd", "cr_lines"] }

@@ -1,0 +1,509 @@
+//! Every command that has a menu entry, with its shortcut. The menu bar, the right-click menu, the
+//! command palette and the key bindings all come from this one table, so they cannot disagree.
+
+use editor::{Editor, Side};
+use gpui::{Action, App, actions};
+use text::Change;
+
+use crate::editor_view::{Copy, Cut, Outdent, Paste, Redo, SelectAll, Undo};
+
+actions!(
+    workspace,
+    [
+        NewFile,
+        NewWindow,
+        OpenFile,
+        OpenRecent,
+        Save,
+        SaveAs,
+        SaveAll,
+        Revert,
+        CopyPath,
+        RevealFile,
+        CloseTab,
+        CloseAllTabs,
+        ReopenClosedTab,
+        Quit,
+        Find,
+        Replace,
+        FindNext,
+        FindPrevious,
+        CommandPalette,
+        GoToFile,
+        GoToLine,
+        NextProblem,
+        PreviousProblem,
+        NextTab,
+        PreviousTab,
+        ChangeLanguage,
+        ZoomIn,
+        ZoomOut,
+        ZoomReset,
+        ToggleFullScreen,
+        MinimizeWindow,
+        MaximizeWindow,
+        ToggleLineNumbers,
+        ToggleStatusBar,
+        KeyboardShortcuts,
+        About,
+        ToggleTerminal,
+        NewTerminal,
+        NextTerminal,
+        ClearTerminal,
+        CloseTerminal,
+        RunInTerminal,
+        ConnectToHost,
+        BrowseHost,
+        Disconnect,
+        ToggleAssistant,
+        NewChat,
+        EditWithAi,
+        ExplainSelection,
+        FixProblem,
+        KeepAiEdit,
+        UndoAiEdit,
+        StopAnswer,
+        ChooseModel,
+        OpenAiSettings,
+    ]
+);
+
+actions!(
+    document,
+    [
+        ToggleLineComment,
+        ToggleBlockComment,
+        IndentLines,
+        TrimTrailingWhitespace,
+        UpperCase,
+        LowerCase,
+        DeleteLine,
+        JoinLines,
+        InsertLineBelow,
+        InsertLineAbove,
+        ExpandSelection,
+        ShrinkSelection,
+        SelectLine,
+        CopyLineUp,
+        CopyLineDown,
+        MoveLineUp,
+        MoveLineDown,
+        DuplicateSelection,
+        AddCursorAbove,
+        AddCursorBelow,
+        AddCursorsToLineEnds,
+        SelectNextMatch,
+        SelectAllMatches,
+        GoToBracket,
+    ]
+);
+
+/// Where a shortcut works. The terminal keeps every key that programs in it may need.
+const ANYWHERE: &str = "Workspace";
+const OUTSIDE_TERMINAL: &str = "Workspace && !Terminal";
+const IN_TEXT: &str = "Editor";
+const IN_DOCUMENT: &str = "Editor && !single";
+
+pub enum Entry {
+    Command { name: &'static str, keys: &'static str, context: &'static str, action: Box<dyn Action> },
+    Separator,
+}
+
+pub struct Menu {
+    pub name: &'static str,
+    /// Opens the menu.
+    pub keys: &'static str,
+    pub entries: Vec<Entry>,
+}
+
+/// Picks the shortcut for the system this was built for.
+fn keys(mac: &'static str, other: &'static str) -> &'static str {
+    if cfg!(target_os = "macos") { mac } else { other }
+}
+
+macro_rules! entries {
+    ($($context:ident { $($name:literal, $keys:expr => $action:expr;)* })*) => {
+        vec![$($(Entry::Command {
+            name: $name, keys: $keys, context: $context, action: Box::new($action),
+        },)* Entry::Separator,)*]
+    };
+}
+
+pub fn menus() -> Vec<Menu> {
+    let mut menus = vec![
+        Menu {
+            name: "File",
+            keys: "alt-f",
+            entries: entries! {
+                OUTSIDE_TERMINAL {
+                    "New File", "secondary-n" => NewFile;
+                    "New Window", "secondary-shift-n" => NewWindow;
+                }
+                OUTSIDE_TERMINAL {
+                    "Open File…", "secondary-o" => OpenFile;
+                    "Open Recent…", keys("ctrl-r", "ctrl-r") => OpenRecent;
+                }
+                OUTSIDE_TERMINAL {
+                    "Save", "secondary-s" => Save;
+                    "Save As…", "secondary-shift-s" => SaveAs;
+                    "Save All", keys("cmd-alt-s", "ctrl-k s") => SaveAll;
+                    "Revert File", "secondary-k u" => Revert;
+                }
+                OUTSIDE_TERMINAL {
+                    "Copy Path", "secondary-k p" => CopyPath;
+                    "Show in File Manager", "secondary-k r" => RevealFile;
+                }
+                OUTSIDE_TERMINAL {
+                    "Close Tab", "secondary-w" => CloseTab;
+                    "Close All Tabs", "secondary-k secondary-w" => CloseAllTabs;
+                    "Reopen Closed Tab", "secondary-shift-t" => ReopenClosedTab;
+                }
+                OUTSIDE_TERMINAL {
+                    "Exit", "secondary-q" => Quit;
+                }
+            },
+        },
+        Menu {
+            name: "Edit",
+            keys: "alt-e",
+            entries: entries! {
+                IN_TEXT {
+                    "Undo", "secondary-z" => Undo;
+                    "Redo", "secondary-shift-z" => Redo;
+                }
+                IN_TEXT {
+                    "Cut", "secondary-x" => Cut;
+                    "Copy", "secondary-c" => Copy;
+                    "Paste", "secondary-v" => Paste;
+                }
+                OUTSIDE_TERMINAL {
+                    "Find", "secondary-f" => Find;
+                    "Replace", keys("cmd-alt-f", "ctrl-h") => Replace;
+                    "Find Next", "f3" => FindNext;
+                    "Find Previous", "shift-f3" => FindPrevious;
+                }
+                IN_DOCUMENT {
+                    "Toggle Line Comment", "secondary-/" => ToggleLineComment;
+                    "Toggle Block Comment", keys("alt-shift-a", "ctrl-shift-a") => ToggleBlockComment;
+                }
+                IN_DOCUMENT {
+                    "Indent Lines", "secondary-]" => IndentLines;
+                    "Outdent Lines", "secondary-[" => Outdent;
+                    "Delete Line", "secondary-shift-k" => DeleteLine;
+                    "Join Lines", "secondary-shift-j" => JoinLines;
+                    "Insert Line Below", "secondary-enter" => InsertLineBelow;
+                    "Insert Line Above", "secondary-shift-enter" => InsertLineAbove;
+                }
+                IN_DOCUMENT {
+                    "Upper Case", "secondary-k secondary-u" => UpperCase;
+                    "Lower Case", "secondary-k secondary-l" => LowerCase;
+                    "Trim Trailing Whitespace", "secondary-k secondary-x" => TrimTrailingWhitespace;
+                }
+            },
+        },
+        Menu {
+            name: "Selection",
+            keys: "alt-s",
+            entries: entries! {
+                IN_TEXT {
+                    "Select All", "secondary-a" => SelectAll;
+                }
+                IN_DOCUMENT {
+                    "Select Line", "secondary-l" => SelectLine;
+                    "Expand Selection", keys("ctrl-shift-right", "shift-alt-right") => ExpandSelection;
+                    "Shrink Selection", keys("ctrl-shift-left", "shift-alt-left") => ShrinkSelection;
+                }
+                IN_DOCUMENT {
+                    "Copy Line Up", keys("alt-shift-up", "ctrl-shift-alt-up") => CopyLineUp;
+                    "Copy Line Down", keys("alt-shift-down", "ctrl-shift-alt-down") => CopyLineDown;
+                    "Move Line Up", "alt-up" => MoveLineUp;
+                    "Move Line Down", "alt-down" => MoveLineDown;
+                    "Duplicate Selection", "secondary-shift-d" => DuplicateSelection;
+                }
+                IN_DOCUMENT {
+                    "Add Cursor Above", keys("cmd-alt-up", "ctrl-shift-up") => AddCursorAbove;
+                    "Add Cursor Below", keys("cmd-alt-down", "ctrl-shift-down") => AddCursorBelow;
+                    "Add Cursors to Line Ends", "shift-alt-i" => AddCursorsToLineEnds;
+                    "Add Next Occurrence", "secondary-d" => SelectNextMatch;
+                    "Select All Occurrences", "secondary-shift-l" => SelectAllMatches;
+                }
+            },
+        },
+        Menu {
+            name: "View",
+            keys: "alt-v",
+            entries: entries! {
+                ANYWHERE {
+                    "Command Palette…", "secondary-shift-p" => CommandPalette;
+                }
+                ANYWHERE {
+                    "Zoom In", "secondary-=" => ZoomIn;
+                    "Zoom Out", "secondary--" => ZoomOut;
+                    "Reset Zoom", "secondary-0" => ZoomReset;
+                    "Full Screen", keys("ctrl-cmd-f", "f11") => ToggleFullScreen;
+                }
+                OUTSIDE_TERMINAL {
+                    "Minimize Window", "secondary-k down" => MinimizeWindow;
+                    "Maximize or Restore Window", "secondary-k up" => MaximizeWindow;
+                }
+                OUTSIDE_TERMINAL {
+                    "Line Numbers", "secondary-k n" => ToggleLineNumbers;
+                    "Status Bar", "secondary-k b" => ToggleStatusBar;
+                    "Change Language…", "secondary-k m" => ChangeLanguage;
+                }
+            },
+        },
+        Menu {
+            name: "Go",
+            keys: "alt-g",
+            entries: entries! {
+                OUTSIDE_TERMINAL {
+                    "Go to File…", "secondary-p" => GoToFile;
+                    "Go to Line…", "ctrl-g" => GoToLine;
+                }
+                IN_DOCUMENT {
+                    "Go to Matching Bracket", "secondary-shift-\\" => GoToBracket;
+                }
+                OUTSIDE_TERMINAL {
+                    "Next Problem", "f8" => NextProblem;
+                    "Previous Problem", "shift-f8" => PreviousProblem;
+                }
+                ANYWHERE {
+                    "Next Tab", "ctrl-pagedown" => NextTab;
+                    "Previous Tab", "ctrl-pageup" => PreviousTab;
+                }
+            },
+        },
+        Menu {
+            name: "Terminal",
+            keys: "alt-t",
+            entries: entries! {
+                ANYWHERE {
+                    "Show Terminal", "ctrl-`" => ToggleTerminal;
+                    "New Terminal", "ctrl-shift-`" => NewTerminal;
+                    "Next Terminal", keys("cmd-shift-]", "ctrl-shift-pagedown") => NextTerminal;
+                }
+                IN_DOCUMENT {
+                    "Run Line or Selection", "secondary-k enter" => RunInTerminal;
+                }
+                ANYWHERE {
+                    "Clear Terminal", "secondary-shift-backspace" => ClearTerminal;
+                    "Close Terminal", "secondary-shift-w" => CloseTerminal;
+                }
+            },
+        },
+        Menu {
+            name: "Remote",
+            keys: "alt-r",
+            entries: entries! {
+                ANYWHERE {
+                    "Connect to SSH Host…", "secondary-alt-o" => ConnectToHost;
+                    "Browse Host…", "secondary-alt-b" => BrowseHost;
+                    "Disconnect", "secondary-alt-d" => Disconnect;
+                }
+            },
+        },
+        Menu {
+            name: "AI",
+            keys: "alt-a",
+            entries: entries! {
+                ANYWHERE {
+                    "Ask AI", "secondary-alt-i" => ToggleAssistant;
+                    "New Chat", "secondary-alt-n" => NewChat;
+                }
+                IN_DOCUMENT {
+                    "Edit with AI…", "secondary-i" => EditWithAi;
+                    "Explain", "secondary-k e" => ExplainSelection;
+                    "Fix Problem at Cursor", "secondary-." => FixProblem;
+                }
+                ANYWHERE {
+                    "Keep AI Edit", "secondary-alt-y" => KeepAiEdit;
+                    "Undo AI Edit", "secondary-alt-z" => UndoAiEdit;
+                    "Stop AI", "secondary-alt-." => StopAnswer;
+                }
+                ANYWHERE {
+                    "Choose Model…", "secondary-alt-m" => ChooseModel;
+                    "AI Settings", "secondary-alt-," => OpenAiSettings;
+                }
+            },
+        },
+        Menu {
+            name: "Help",
+            keys: "alt-h",
+            entries: entries! {
+                OUTSIDE_TERMINAL {
+                    "Keyboard Shortcuts…", "secondary-k secondary-s" => KeyboardShortcuts;
+                    "About", "secondary-k secondary-a" => About;
+                }
+            },
+        },
+    ];
+    for menu in &mut menus {
+        menu.entries.pop(); // The separator after the last group.
+    }
+    menus
+}
+
+/// What a right click on text offers.
+pub fn context_menu() -> Vec<Entry> {
+    let names = [
+        &["Cut", "Copy", "Paste"][..],
+        &["Select All", "Select All Occurrences", "Toggle Line Comment"],
+        &["Edit with AI…", "Explain", "Run Line or Selection"],
+        &["Command Palette…"],
+    ];
+    let mut all: Vec<_> = menus().into_iter().flat_map(|m| m.entries).collect();
+    let mut entries = vec![];
+    for name in names.join(&"") {
+        if name.is_empty() {
+            entries.push(Entry::Separator);
+        } else if let Some(at) =
+            all.iter().position(|e| matches!(e, Entry::Command { name: n, .. } if *n == name))
+        {
+            entries.push(all.swap_remove(at));
+        }
+    }
+    entries
+}
+
+pub fn bind_keys(cx: &mut App) {
+    // Second shortcuts come first, because menus show the binding that was added last.
+    crate::bind(cx, "f1", Box::new(CommandPalette), OUTSIDE_TERMINAL);
+    crate::bind(cx, "secondary-shift-c", Box::new(Copy), "Terminal");
+    crate::bind(cx, "secondary-shift-v", Box::new(Paste), "Terminal");
+    crate::bind(cx, "shift-insert", Box::new(Paste), "Terminal");
+    if cfg!(target_os = "macos") {
+        crate::bind(cx, "cmd-c", Box::new(Copy), "Terminal");
+        crate::bind(cx, "cmd-v", Box::new(Paste), "Terminal");
+    }
+    crate::bind(cx, "ctrl-tab", Box::new(NextTab), ANYWHERE);
+    crate::bind(cx, "ctrl-shift-tab", Box::new(PreviousTab), ANYWHERE);
+    crate::bind(cx, "secondary-+", Box::new(ZoomIn), ANYWHERE);
+    if !cfg!(target_os = "macos") {
+        crate::bind(cx, "ctrl-f4", Box::new(CloseTab), OUTSIDE_TERMINAL);
+        crate::bind(cx, "ctrl-alt-up", Box::new(AddCursorAbove), IN_DOCUMENT);
+        crate::bind(cx, "ctrl-alt-down", Box::new(AddCursorBelow), IN_DOCUMENT);
+    }
+    for entry in menus().into_iter().flat_map(|m| m.entries) {
+        if let Entry::Command { keys, context, action, .. } = entry {
+            crate::bind(cx, keys, action, context);
+        }
+    }
+}
+
+/// The shortcut as people write it, such as "Ctrl+K Ctrl+S".
+pub fn shortcut_text(keys: &str) -> String {
+    let mac = cfg!(target_os = "macos");
+    let one = |chord: &str| {
+        // A trailing "--" is Ctrl and the minus key.
+        let (modifiers, key) = match chord.strip_suffix("--") {
+            Some(modifiers) => (modifiers, "-"),
+            None => chord.rsplit_once('-').unwrap_or(("", chord)),
+        };
+        let mut text = String::new();
+        for modifier in modifiers.split('-').filter(|m| !m.is_empty()) {
+            text += match (modifier, mac) {
+                ("secondary" | "cmd", true) => "⌘",
+                ("ctrl", true) => "⌃",
+                ("alt", true) => "⌥",
+                ("shift", true) => "⇧",
+                ("secondary" | "ctrl", false) => "Ctrl+",
+                ("alt", false) => "Alt+",
+                ("shift", false) => "Shift+",
+                _ => modifier,
+            };
+        }
+        text + &match key {
+            "up" => "↑".into(),
+            "down" => "↓".into(),
+            "left" => "←".into(),
+            "right" => "→".into(),
+            "pageup" => "PageUp".into(),
+            "pagedown" => "PageDown".into(),
+            key => key[..1].to_uppercase() + &key[1..],
+        }
+    };
+    keys.split(' ').map(one).collect::<Vec<_>>().join(" ")
+}
+
+pub type DocumentCommand = fn(&mut Editor) -> Vec<Change>;
+
+/// Commands on the text of the active tab that need nothing but the text.
+macro_rules! document_commands {
+    ($($action:ident => $command:expr;)*) => {
+        /// Calls the macro with every document command, to register the handlers.
+        macro_rules! for_each_document_command {
+            ($handler:ident) => { $($handler!($action);)* };
+        }
+        $(impl DocumentAction for $action {
+            const COMMAND: DocumentCommand = $command;
+        })*
+    };
+}
+
+pub trait DocumentAction {
+    const COMMAND: DocumentCommand;
+}
+
+fn moved(_: ()) -> Vec<Change> {
+    vec![]
+}
+
+document_commands! {
+    IndentLines => Editor::indent_lines;
+    TrimTrailingWhitespace => Editor::trim_trailing_whitespace;
+    UpperCase => |e| e.transform(str::to_uppercase);
+    LowerCase => |e| e.transform(str::to_lowercase);
+    DeleteLine => Editor::delete_lines;
+    JoinLines => Editor::join_lines;
+    InsertLineBelow => |e| e.insert_line(Side::Below);
+    InsertLineAbove => |e| e.insert_line(Side::Above);
+    CopyLineUp => |e| e.copy_lines(Side::Above);
+    CopyLineDown => |e| e.copy_lines(Side::Below);
+    MoveLineUp => |e| e.move_lines(Side::Above);
+    MoveLineDown => |e| e.move_lines(Side::Below);
+    DuplicateSelection => Editor::duplicate_selection;
+    ExpandSelection => |e| { e.expand_selection(); moved(()) };
+    ShrinkSelection => |e| { e.shrink_selection(); moved(()) };
+    SelectLine => |e| { e.select_lines(); moved(()) };
+    AddCursorAbove => |e| { e.add_cursor(editor::Motion::Up(1)); moved(()) };
+    AddCursorBelow => |e| { e.add_cursor(editor::Motion::Down(1)); moved(()) };
+    AddCursorsToLineEnds => |e| { e.split_into_lines(); moved(()) };
+    SelectNextMatch => |e| { e.select_next_match(); moved(()) };
+    SelectAllMatches => |e| { e.select_all_matches(); moved(()) };
+    GoToBracket => |e| { e.go_to_bracket(); moved(()) };
+}
+pub(crate) use for_each_document_command;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn every_command_has_its_own_shortcut() {
+        let mut seen: HashMap<&str, &str> = HashMap::new();
+        for menu in menus() {
+            seen.insert(menu.keys, menu.name);
+        }
+        for entry in menus().into_iter().flat_map(|m| m.entries) {
+            let Entry::Command { name, keys, .. } = entry else { continue };
+            assert!(!keys.is_empty(), "{name} has no shortcut");
+            assert_eq!(seen.insert(keys, name), None, "{keys} is used twice, also for {name}");
+        }
+        // The start of a two-step shortcut must not do anything by itself.
+        let starts: Vec<_> = seen.keys().filter_map(|k| k.split_once(' ')).map(|(first, _)| first).collect();
+        assert!(starts.iter().all(|s| !seen.contains_key(s)));
+    }
+
+    #[test]
+    fn shortcuts_read_well() {
+        if cfg!(target_os = "macos") {
+            return;
+        }
+        assert_eq!(shortcut_text("secondary-k secondary-s"), "Ctrl+K Ctrl+S");
+        assert_eq!(shortcut_text("secondary--"), "Ctrl+-");
+        assert_eq!(shortcut_text("shift-f3"), "Shift+F3");
+        assert_eq!(shortcut_text("ctrl-shift-alt-up"), "Ctrl+Shift+Alt+↑");
+    }
+}

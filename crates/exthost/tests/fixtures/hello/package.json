@@ -1,0 +1,28 @@
+{
+  "name": "hello",
+  "publisher": "test",
+  "version": "1.0.0",
+  "displayName": "%title%",
+  "engines": { "vscode": "^1.80.0" },
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:plaintext"],
+  "contributes": {
+    "commands": [
+      { "command": "hello.greet", "title": "%title%" },
+      { "command": "hello.read", "title": "Read" },
+      { "command": "hello.fail", "title": "Fail" },
+      { "command": "hello.spin", "title": "Spin" },
+      { "command": "hello.unsupported", "title": "Unsupported" },
+      { "command": "hello.files", "title": "Files" },
+      { "command": "hello.edit", "title": "Edit" },
+      { "command": "hello.editAll", "title": "Edit all" },
+      { "command": "hello.crash", "title": "Crash" }
+    ],
+    "configuration": {
+      "properties": {
+        "hello.name": { "type": "string", "default": "nobody" },
+        "hello.mark": { "type": "string", "default": "TODO" }
+      }
+    }
+  }
+}
