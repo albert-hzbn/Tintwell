@@ -25,6 +25,7 @@ gpui = { version = "=0.3.0", default-features = false, features = ["font-kit"] }
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit"] }
 ignore = "0.4"
 serde_json = "1"
+syntax = { path = "../syntax" }
 text = { path = "../text" }
 
 [dev-dependencies]

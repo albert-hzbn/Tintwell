@@ -1,6 +1,6 @@
 # Status
 
-Last checked 2026-12-22, on one Linux laptop (8 cores, 7.5 GB memory, Intel graphics, GNOME on Wayland).
+Last checked 2026-12-23, on one Linux laptop (8 cores, 7.5 GB memory, Intel graphics, GNOME on Wayland).
 
 ## What works
 
@@ -11,7 +11,12 @@ Last checked 2026-12-22, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
 - **Window:** minimize, maximize and close buttons, moving and resizing where the desktop leaves them to
   the program. The buttons were seen in pictures; minimizing and maximizing were not tried by a test.
 - **Saving:** atomic; keeps permissions, symbolic links, byte order marks and line endings. Asks before
-  overwriting a file that another program changed, and before closing with unsaved changes.
+  overwriting a file that another program changed.
+- **Colors for 79 languages,** recognized by file name or a script's first line, or chosen by
+  clicking the language in the status bar. Work happens beside typing, and only up to what is on screen.
+  Files over 20 MB or 300,000 lines stay plain, like in VS Code, and so do lines over 5,000 characters.
+- **Closing with unsaved changes:** one question lists all files concerned. Save All, Don't Save and
+  Cancel work by keyboard too, and clicking a file goes to it.
 - **Terminal:** several shells, colors, scrollback, selection, links with Ctrl+click.
 - **AI, local and hosted:** a chat panel and edits in the text with Keep and Undo. Tried with a real model
   in LM Studio. Claude and OpenAI-compatible services were only tried against imitations of their servers.
@@ -45,7 +50,8 @@ starts with warm caches, opening a plain text file. Repeat with `node tools/benc
 
 What to keep in mind:
 
-- VS Code does much more: syntax highlighting, a file tree, Git, settings, a marketplace. Part of the
+- These numbers are from before this editor had syntax highlighting.
+- VS Code does much more: a file tree, Git, settings, a marketplace. Part of the
   difference is work that this editor does not do yet, and it will get slower as that is added.
 - VS Code runs its extension host even without extensions. The row for 100 lines shows both ways.
 - The typing row compares different measurements: here key, text, layout and drawing commands in a test
@@ -65,7 +71,8 @@ What to keep in mind:
 
 ## Known gaps
 
-- No syntax highlighting, file tree, search across files, Git, word wrap, settings or themes.
+- No file tree, search across files, Git, word wrap, settings or themes.
+- Colors come from fixed grammars and a fixed dark theme, not from extensions.
 - Windows: the extension host connection needs named pipes; `crates/exthost` does not compile there.
 - Extensions: no file watching, file search, webviews, output or status bar. Their storage is lost on
   exit. Glob patterns in document selectors are ignored. Unsupported calls fail and are counted.

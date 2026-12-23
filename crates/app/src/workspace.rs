@@ -14,8 +14,7 @@ use futures::{
 };
 use gpui::{
     Action, AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, Focusable, IntoElement,
-    MouseButton, PathPromptOptions, PromptLevel, Render, SharedString, Subscription, Task, Window, div,
-    prelude::*, px,
+    MouseButton, PathPromptOptions, Render, SharedString, Subscription, Task, Window, div, prelude::*, px,
 };
 use text::{Author, Buffer, Edit, Snapshot, StepId};
 
@@ -31,6 +30,7 @@ use crate::{
     remote::Remote,
     ssh::{Connection, Opened, RemoteFile, SshError},
     theme,
+    unsaved::{Answer, Unsaved, UnsavedFile},
 };
 
 const ZOOM_STEP: f32 = 1.1;
@@ -95,6 +95,11 @@ impl Tab {
         if let Place::Local(file) = &self.file { Some(&file.path) } else { None }
     }
 
+    fn set_language(&mut self, language: &'static str, cx: &mut App) {
+        self.language = language;
+        self.editor.update(cx, |e, cx| e.set_language(language, cx));
+    }
+
     fn update_dirty(&mut self, cx: &App) {
         let text = self.editor.read(cx).editor().snapshot();
         if self.dirty.0 != text.version() {
@@ -157,6 +162,8 @@ pub struct Workspace {
     pub(crate) always_own_frame: bool,
     /// Questions about unsaved changes are being asked.
     closing: bool,
+    /// The question on screen, and what had the focus before.
+    question: Option<(Entity<Unsaved>, Option<FocusHandle>)>,
     extensions: Extensions,
     notices: Vec<Notice>,
     next_notice: usize,
@@ -202,6 +209,7 @@ impl Workspace {
             status_bar: true,
             always_own_frame: false,
             closing: false,
+            question: None,
             extensions: Extensions::None,
             notices: vec![],
             next_notice: 0,
@@ -335,11 +343,12 @@ impl Workspace {
         };
         let saved = editor.read(cx).editor().snapshot();
         let language = match &file {
-            Place::Local(file) => file::language(&file.path),
-            Place::Remote(file) => file::language(Path::new(&file.path)),
+            Place::Local(file) => file::language_of(&file.path, text),
+            Place::Remote(file) => file::language_of(Path::new(&file.path), text),
             Place::New => "plaintext",
         };
         let opened = if let Place::Local(file) = &file { Some(file.path.clone()) } else { None };
+        editor.update(cx, |e, cx| e.set_language(language, cx));
         let dirty = (saved.version(), false);
         self.tabs.push(Tab {
             id,
@@ -637,7 +646,7 @@ impl Workspace {
         }
         let tab = &mut self.tabs[index];
         tab.title = name(&new_path);
-        tab.language = file::language(&new_path);
+        tab.set_language(file::language(&new_path), cx);
         let (language, text) = (tab.language, tab.saved.clone());
         if let Some(host) = self.host() {
             let old = if let Place::Local(old) = &old { Some(&old.path) } else { None };
@@ -749,7 +758,7 @@ impl Workspace {
         }
         let tab = &mut self.tabs[index];
         tab.title = name(Path::new(&file.path));
-        tab.language = file::language(Path::new(&file.path));
+        tab.set_language(file::language(Path::new(&file.path)), cx);
         tab.file = Place::Remote(file);
         true
     }
@@ -826,7 +835,7 @@ impl Workspace {
     }
 
     fn close_tabs(&mut self, ids: Vec<TabId>, window: &mut Window, cx: &mut Context<Self>) {
-        let allowed = self.confirm_losing(ids.clone(), window, cx);
+        let allowed = self.confirm_losing(ids.clone(), false, window, cx);
         cx.spawn_in(window, async move |this, cx| {
             if allowed.await {
                 let _ = this.update_in(cx, |this, window, cx| {
@@ -867,13 +876,13 @@ impl Workspace {
         }
     }
 
-    /// Allows closing the window at once if nothing would be lost. Otherwise asks about each
-    /// changed tab, and closes the window afterwards if that was the answer.
+    /// Allows closing the window at once if nothing would be lost. Otherwise asks what to do with
+    /// the changes, and closes the window afterwards unless something should stay open.
     fn may_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.tabs.iter().all(|t| !t.dirty.1) {
             return true;
         }
-        let allowed = self.confirm_losing(self.tabs.iter().map(|t| t.id).collect(), window, cx);
+        let allowed = self.confirm_losing(self.tabs.iter().map(|t| t.id).collect(), true, window, cx);
         cx.spawn_in(window, async move |this, cx| {
             if allowed.await {
                 let _ = this.update_in(cx, |_, window, _| window.remove_window());
@@ -885,7 +894,13 @@ impl Workspace {
 
     /// Asks what to do with unsaved changes in these tabs. The result is `false` if anything
     /// should stay open.
-    fn confirm_losing(&mut self, ids: Vec<TabId>, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
+    fn confirm_losing(
+        &mut self,
+        ids: Vec<TabId>,
+        quitting: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
         let is_dirty = |id: &TabId| self.index(*id).is_some_and(|i| self.tabs[i].dirty.1);
         let dirty: Vec<_> = ids.into_iter().filter(is_dirty).collect();
         if dirty.is_empty() {
@@ -894,33 +909,90 @@ impl Workspace {
         if std::mem::replace(&mut self.closing, true) {
             return Task::ready(false);
         }
+        let answer = self.ask_about_unsaved(&dirty, quitting, window, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let mut allowed = true;
-            for id in dirty {
-                let answer = this.update_in(cx, |this, window, cx| {
-                    let index = this.index(id)?;
-                    this.activate(index, window, cx);
-                    let question = format!("Save changes to {}?", this.tabs[index].title);
-                    let detail = Some("Your changes will be lost otherwise.");
-                    let answers = ["Save", "Don't Save", "Cancel"];
-                    Some(window.prompt(PromptLevel::Warning, &question, detail, &answers, cx))
+            let answer = answer.await.unwrap_or(Answer::Cancel);
+            let _ = this.update_in(cx, |this, window, cx| this.close_question(window, cx));
+            let mut allowed = matches!(answer, Answer::Save | Answer::Discard);
+            for id in dirty.iter().filter(|_| answer == Answer::Save) {
+                let saved = this.update_in(cx, |this, window, cx| {
+                    // Shows what the question about a place to save is about.
+                    if let Some(index) = this.index(*id)
+                        && matches!(this.tabs[index].file, Place::New)
+                    {
+                        this.activate(index, window, cx);
+                    }
+                    this.save_tab(*id, window, cx)
                 });
-                let Ok(Some(answer)) = answer else { continue };
-                allowed = match answer.await {
-                    Ok(0) => match this.update_in(cx, |this, window, cx| this.save_tab(id, window, cx)) {
-                        Ok(saved) => saved.await,
-                        Err(_) => false,
-                    },
-                    Ok(1) => true,
-                    _ => false,
+                allowed = match saved {
+                    Ok(saved) => saved.await,
+                    Err(_) => false,
                 };
                 if !allowed {
                     break;
                 }
             }
-            let _ = this.update(cx, |this, _| this.closing = false);
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.closing = false;
+                if let Answer::Show(at) = answer
+                    && let Some(index) = this.index(dirty[at])
+                {
+                    this.activate(index, window, cx);
+                    cx.notify();
+                }
+            });
             allowed
         })
+    }
+
+    fn ask_about_unsaved(
+        &mut self,
+        ids: &[TabId],
+        quitting: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<Answer> {
+        let files = ids.iter().filter_map(|id| self.index(*id)).map(|index| {
+            let tab = &self.tabs[index];
+            let folder = |path: &Path| path.parent().map(|p| p.display().to_string()).unwrap_or_default();
+            let place = match &tab.file {
+                Place::New => "Not saved anywhere yet".to_owned(),
+                Place::Local(file) => short_folder(&file.path),
+                Place::Remote(file) => format!("{} on a remote host", folder(Path::new(&file.path))),
+            };
+            UnsavedFile { name: tab.title.clone().into(), place: place.into() }
+        });
+        let files = files.collect();
+        let mut answered = None;
+        let view = cx.new(|cx| {
+            let (view, answer) = Unsaved::new(files, quitting, cx);
+            answered = Some(answer);
+            view
+        });
+        // Lists and menus would be in the way.
+        self.menu = None;
+        let before = match self.picker.take() {
+            Some(open) => open.before,
+            None => window.focused(cx),
+        };
+        window.focus(&view.focus_handle(cx), cx);
+        // The window may be behind others when the desktop asks it to close.
+        window.activate_window();
+        self.question = Some((view, before));
+        cx.notify();
+        answered.expect("set while creating the view")
+    }
+
+    fn close_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, before)) = self.question.take() {
+            window.focus(&before.unwrap_or_else(|| self.editor().focus_handle(cx)), cx);
+            cx.notify();
+        }
+    }
+
+    /// The question about unsaved changes, while it is asked.
+    pub fn question(&self) -> Option<&Entity<Unsaved>> {
+        self.question.as_ref().map(|(view, _)| view)
     }
 
     fn copy_path(&mut self, _: &CopyPath, _: &mut Window, cx: &mut Context<Self>) {
@@ -1062,7 +1134,7 @@ impl Workspace {
 
     fn set_language(&mut self, language: &'static str, cx: &mut Context<Self>) {
         let tab = &mut self.tabs[self.active];
-        tab.language = language;
+        tab.set_language(language, cx);
         let text = tab.editor.read(cx).editor().snapshot();
         if let Some(path) = tab.path().map(PathBuf::from)
             && let Some(host) = self.host()
@@ -1466,9 +1538,23 @@ impl Render for Workspace {
                 .on_mouse_down(MouseButton::Left, dismiss)
                 .child(open.view.clone())
         });
-        let root = div().key_context("Workspace");
-        Self::actions(root, cx)
-            .relative()
+        let question = self.question().map(|view| {
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .justify_center()
+                .items_center()
+                .bg(theme::shade())
+                .occlude()
+                .child(view.clone())
+        });
+        // Commands must wait until the question is answered.
+        let root = match question {
+            Some(_) => div(),
+            None => Self::actions(div().key_context("Workspace"), cx),
+        };
+        root.relative()
             .size_full()
             .flex()
             .flex_col()
@@ -1512,7 +1598,18 @@ impl Render for Workspace {
             )
             .children(picker)
             .children(self.render_menu_layer(window, cx))
+            .children(question)
             .children(self.render_window_edges(window))
+    }
+}
+
+/// The folder of a file, starting with `~` if it is in the user's own.
+fn short_folder(path: &Path) -> String {
+    let folder = path.parent().unwrap_or(path);
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
+    match home.as_deref().and_then(|home| folder.strip_prefix(home).ok()) {
+        Some(inside) => Path::new("~").join(inside).display().to_string(),
+        None => folder.display().to_string(),
     }
 }
 

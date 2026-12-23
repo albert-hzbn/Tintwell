@@ -11,6 +11,7 @@ mod remote;
 pub mod ssh;
 pub mod terminal;
 pub mod theme;
+pub mod unsaved;
 pub mod workspace;
 
 /// Binds a key within a part of the window. `secondary` means Cmd on macOS and Ctrl elsewhere.
@@ -24,6 +25,7 @@ pub fn bind_keys(cx: &mut gpui::App) {
     editor_view::bind_keys(cx);
     commands::bind_keys(cx);
     picker::bind_keys(cx);
+    unsaved::bind_keys(cx);
     find::bind_keys(cx);
     menu::bind_keys(cx);
     assistant::bind_keys(cx);

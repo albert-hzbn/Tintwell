@@ -106,6 +106,14 @@ fn saving_in_a_new_place(cx: &mut TestAppContext) {
     assert_eq!(folder.read("new.py").unwrap(), "xy");
 }
 
+/// The question on screen and the files in it.
+fn question(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<(String, Vec<String>)> {
+    workspace.read_with(cx, |w, cx| {
+        let view = w.question()?.read(cx);
+        Some((view.question(), view.files().map(str::to_owned).collect()))
+    })
+}
+
 #[gpui::test]
 fn closing_asks_about_unsaved_changes(cx: &mut TestAppContext) {
     let folder = Folder::new("close");
@@ -113,34 +121,58 @@ fn closing_asks_about_unsaved_changes(cx: &mut TestAppContext) {
     let b = folder.file("b.txt", "");
     let (workspace, cx) = open(cx, &folder, Some(&a));
     press(cx, "1 ctrl-w");
-    cx.simulate_prompt_answer("Cancel");
-    cx.run_until_parked();
-    assert_eq!(titles(&workspace, cx), ["a.txt \u{2022}"]);
+    assert_eq!(question(&workspace, cx).unwrap(), ("Save changes to a.txt?".into(), vec!["a.txt".into()]));
+    press(cx, "x ctrl-n ctrl-w escape");
+    assert_eq!(question(&workspace, cx), None);
+    assert_eq!(titles(&workspace, cx), ["a.txt \u{2022}"], "nothing else works during the question");
+    press(cx, "2");
+    assert_eq!(workspace.read_with(cx, |w, cx| w.editor().read(cx).text()), "12", "typing goes on");
 
     workspace.update_in(cx, |w, window, cx| w.open_path(&b, window, cx));
-    press(cx, "2 ctrl-k ctrl-w");
-    cx.simulate_prompt_answer("Save");
-    cx.run_until_parked();
-    cx.simulate_prompt_answer("Don't Save");
-    cx.run_until_parked();
+    press(cx, "3 ctrl-w ctrl-d");
+    assert_eq!((titles(&workspace, cx).len(), folder.read("b.txt").unwrap()), (1, "".into()));
+    press(cx, "ctrl-w enter");
     assert_eq!(titles(&workspace, cx), ["Untitled-1"]);
+    assert_eq!(folder.read("a.txt").unwrap(), "12");
+}
+
+#[gpui::test]
+fn one_question_for_all_files(cx: &mut TestAppContext) {
+    let folder = Folder::new("all");
+    let (a, b, c) = (folder.file("a.txt", ""), folder.file("b.txt", ""), folder.file("c.txt", ""));
+    let (workspace, cx) = open(cx, &folder, Some(&a));
+    press(cx, "1");
+    for path in [&b, &c] {
+        workspace.update_in(cx, |w, window, cx| w.open_path(path, window, cx));
+    }
+    press(cx, "3 ctrl-q");
+    let expected = ("Save changes to 2 files?".to_owned(), vec!["a.txt".to_owned(), "c.txt".to_owned()]);
+    assert_eq!(question(&workspace, cx).unwrap(), expected);
+    // From Save to the left is Cancel.
+    press(cx, "left enter");
+    assert_eq!((question(&workspace, cx), cx.windows().len()), (None, 1));
+
+    std::fs::write(&c, "changed by another program").unwrap();
+    press(cx, "ctrl-q enter");
+    assert_eq!(cx.windows().len(), 1, "a file that could not be saved keeps the window open");
+    assert_eq!(titles(&workspace, cx), ["a.txt", "b.txt", "c.txt \u{2022}"]);
+    // Going around leads to Don't Save.
+    press(cx, "ctrl-q tab enter");
+    assert_eq!(cx.windows().len(), 0);
     assert_eq!((folder.read("a.txt").unwrap(), folder.read("b.txt").unwrap()), ("1".into(), "".into()));
+    assert_eq!(folder.read("c.txt").unwrap(), "changed by another program");
 }
 
 #[gpui::test]
 fn exit_waits_for_the_answers(cx: &mut TestAppContext) {
     let folder = Folder::new("exit");
     let (_workspace, cx) = open(cx, &folder, None);
-    press(cx, "x ctrl-q");
-    cx.simulate_prompt_answer("Save");
-    cx.run_until_parked();
+    press(cx, "x ctrl-q enter");
     assert_eq!(cx.windows().len(), 1);
     cx.simulate_new_path_selection(|_| None);
     cx.run_until_parked();
     assert_eq!(cx.windows().len(), 1, "without a place to save, the window stays");
-    press(cx, "ctrl-q");
-    cx.simulate_prompt_answer("Save");
-    cx.run_until_parked();
+    press(cx, "ctrl-q enter");
     cx.simulate_new_path_selection(|dir| Some(dir.join("saved.txt")));
     cx.run_until_parked();
     assert_eq!(folder.read("saved.txt").unwrap(), "x");

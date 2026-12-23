@@ -316,6 +316,51 @@ fn extension_diagnostics_appear_in_the_window() {
     assert!(red > 20, "no error underline was drawn");
 }
 
+#[test]
+fn programs_have_colors() {
+    let code = "/// Says hello.\nfn main() {\n    let name = \"world\";\n    if name.len() > 3 {\n\t\tprintln!(\"hello, {name}\\n\");\n    }\n}\n";
+    let mut t = Test::new("colors", "main.rs", code);
+    let has = |t: &mut Test, kind| {
+        let color = app::theme::syntax(kind);
+        let image = t.screenshot();
+        let near = |p: &image::Rgba<u8>| {
+            let wanted = [color.r, color.g, color.b];
+            wanted.iter().zip(p.0).all(|(w, p)| ((w * 255.).round() as i32 - p as i32).abs() <= 6)
+        };
+        image.pixels().filter(|p| near(p)).count() > 5
+    };
+    use syntax::Kind::*;
+    for kind in [Comment, String, Escape, Keyword, Storage, Function, Number] {
+        assert!(has(&mut t, kind), "nothing looks like {kind:?}");
+    }
+    // Everything becomes a comment while typing.
+    t.keys("ctrl-home / *");
+    assert!(has(&mut t, Comment) && !has(&mut t, String) && !has(&mut t, Keyword));
+    t.keys("ctrl-z");
+    assert!(has(&mut t, Keyword));
+}
+
+#[test]
+fn the_question_before_closing() {
+    let mut t = Test::new("closing", "main.rs", "fn main() {}\n");
+    t.keys("x ctrl-n y ctrl-n z ctrl-q");
+    t.screenshot();
+    let asking = |t: &mut Test| {
+        let workspace = t.workspace.clone();
+        t.cx.update(|cx| workspace.read(cx).question().is_some())
+    };
+    assert!(asking(&mut t));
+    // The files are listed above the buttons, in the middle of the window.
+    t.click(330., 262., 1, Modifiers::default());
+    assert!(!asking(&mut t), "clicking a file goes there");
+    t.keys("!");
+    assert_eq!(t.text(), "y!");
+    t.keys("ctrl-q");
+    t.click_button();
+    assert!(!asking(&mut t), "a new file needs a place first");
+    assert_eq!(t.on_disk("main.rs"), "xfn main() {}\n");
+}
+
 /// Not a pass or fail test of speed, since shared machines vary. Run with `--release --nocapture`.
 #[test]
 fn frame_times() {
@@ -324,6 +369,7 @@ fn frame_times() {
     t.keys("ctrl-end up up");
     let mut measure = |name: &str, key: &'static str| {
         let key = Keystroke::parse(key).unwrap();
+        let mut colored = vec![];
         let mut times: Vec<_> = (0..500)
             .map(|_| {
                 let start = Instant::now();
@@ -332,11 +378,17 @@ fn frame_times() {
                     window.draw(cx).clear(cx);
                 })
                 .unwrap();
-                start.elapsed()
+                let frame = start.elapsed();
+                // Colors follow from another thread.
+                t.cx.run_until_parked();
+                colored.push(start.elapsed());
+                frame
             })
             .collect();
         times.sort();
         println!("{name:<10} p50 {:>8.2?}  p99 {:>8.2?}  max {:>8.2?}", times[250], times[495], times[499]);
+        colored.sort();
+        println!("{:<10} p50 {:>8.2?}  p99 {:>8.2?}", "  colored", colored[250], colored[495]);
     };
     measure("typing", "x");
     measure("new line", "enter");

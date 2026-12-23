@@ -120,34 +120,116 @@ impl FileOnDisk {
 /// The languages to choose from, by VS Code's ids.
 pub const LANGUAGES: &[&str] = &[
     "plaintext",
+    "bat",
+    "bibtex",
     "c",
+    "clojure",
+    "cmake",
+    "coffeescript",
     "cpp",
+    "crystal",
+    "csharp",
     "css",
+    "csv",
+    "dart",
+    "diff",
+    "dockerfile",
+    "dotenv",
+    "elixir",
+    "elm",
+    "erlang",
+    "fish",
+    "fortran",
+    "fsharp",
+    "git-commit",
+    "glsl",
     "go",
+    "graphql",
+    "groovy",
+    "haskell",
     "html",
+    "ignore",
+    "ini",
     "java",
     "javascript",
     "javascriptreact",
     "json",
     "jsonc",
+    "julia",
+    "kotlin",
+    "latex",
+    "less",
+    "lisp",
+    "lua",
+    "makefile",
     "markdown",
+    "matlab",
+    "nginx",
+    "nim",
+    "nix",
+    "objective-c",
+    "ocaml",
+    "odin",
+    "pascal",
+    "perl",
+    "php",
+    "powershell",
+    "properties",
+    "proto",
     "python",
+    "r",
+    "ruby",
     "rust",
+    "sass",
+    "scala",
+    "scss",
     "shellscript",
+    "solidity",
+    "sql",
+    "svelte",
+    "swift",
+    "tcl",
+    "terraform",
     "toml",
     "typescript",
     "typescriptreact",
+    "typst",
+    "viml",
+    "vue",
+    "wgsl",
+    "xml",
     "yaml",
+    "zig",
 ];
 
 pub fn comments(language: &str) -> Comments {
     let c_block = Some(("/*", "*/"));
     let (line, block) = match language {
-        "c" | "cpp" | "go" | "java" | "javascript" | "javascriptreact" | "json" | "jsonc" | "rust"
-        | "typescript" | "typescriptreact" => (Some("//"), c_block),
+        "c" | "cpp" | "csharp" | "dart" | "glsl" | "go" | "groovy" | "java" | "javascript"
+        | "javascriptreact" | "json" | "jsonc" | "kotlin" | "less" | "objective-c" | "odin" | "php"
+        | "proto" | "rust" | "sass" | "scala" | "scss" | "solidity" | "swift" | "typescript"
+        | "typescriptreact" | "typst" | "wgsl" => (Some("//"), c_block),
         "css" => (None, c_block),
-        "html" | "markdown" => (None, Some(("<!--", "-->"))),
-        "python" | "shellscript" | "toml" | "yaml" => (Some("#"), None),
+        "zig" => (Some("//"), None),
+        "html" | "markdown" | "svelte" | "vue" | "xml" => (None, Some(("<!--", "-->"))),
+        "cmake" | "coffeescript" | "crystal" | "dockerfile" | "dotenv" | "elixir" | "fish" | "git-commit"
+        | "graphql" | "ignore" | "makefile" | "nginx" | "perl" | "properties" | "python" | "r" | "ruby"
+        | "shellscript" | "tcl" | "toml" | "yaml" => (Some("#"), None),
+        "julia" => (Some("#"), Some(("#=", "=#"))),
+        "nim" => (Some("#"), Some(("#[", "]#"))),
+        "nix" | "terraform" => (Some("#"), c_block),
+        "powershell" => (Some("#"), Some(("<#", "#>"))),
+        "elm" | "haskell" => (Some("--"), Some(("{-", "-}"))),
+        "lua" => (Some("--"), Some(("--[[", "]]"))),
+        "sql" => (Some("--"), c_block),
+        "fsharp" => (Some("//"), Some(("(*", "*)"))),
+        "ocaml" => (None, Some(("(*", "*)"))),
+        "pascal" => (Some("//"), Some(("{", "}"))),
+        "bibtex" | "erlang" | "latex" | "matlab" => (Some("%"), None),
+        "clojure" | "ini" | "lisp" => (Some(";"), None),
+        "bat" => (Some("rem"), None),
+        "fortran" => (Some("!"), None),
+        "viml" => (Some("\""), None),
         _ => (None, None),
     };
     Comments { line, block }
@@ -156,29 +238,135 @@ pub fn comments(language: &str) -> Comments {
 /// VS Code's language id for a file.
 pub fn language(path: &Path) -> &'static str {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    if matches!(name, "tsconfig.json" | "jsconfig.json" | "settings.json" | ".eslintrc") {
-        return "jsonc";
+    match name {
+        "tsconfig.json" | "jsconfig.json" | "settings.json" | ".eslintrc" => return "jsonc",
+        "Dockerfile" | "Containerfile" => return "dockerfile",
+        "Makefile" | "makefile" | "GNUmakefile" => return "makefile",
+        "CMakeLists.txt" => return "cmake",
+        "Cargo.lock" | "poetry.lock" | "uv.lock" | "Pipfile" => return "toml",
+        "Gemfile" | "Rakefile" | "Vagrantfile" | "Podfile" | "Fastfile" => return "ruby",
+        "Jenkinsfile" => return "groovy",
+        "COMMIT_EDITMSG" | "MERGE_MSG" => return "git-commit",
+        ".gitignore" | ".dockerignore" | ".npmignore" | ".ignore" => return "ignore",
+        ".bashrc" | ".bash_profile" | ".bash_aliases" | ".profile" | ".zshrc" | ".zshenv" | ".zprofile" => {
+            return "shellscript";
+        }
+        ".vimrc" => return "viml",
+        ".gitconfig" | ".gitmodules" | ".editorconfig" | ".npmrc" => return "ini",
+        "nginx.conf" => return "nginx",
+        _ if name == ".env" || name.starts_with(".env.") => return "dotenv",
+        _ if name.starts_with("Dockerfile.") => return "dockerfile",
+        _ => {}
     }
-    match path.extension().and_then(|e| e.to_str()).unwrap_or_default() {
-        "rs" => "rust",
-        "py" => "python",
-        "js" | "mjs" | "cjs" => "javascript",
-        "ts" | "mts" | "cts" => "typescript",
-        "jsx" => "javascriptreact",
-        "tsx" => "typescriptreact",
-        "json" => "json",
-        "jsonc" => "jsonc",
-        "md" => "markdown",
-        "html" | "htm" => "html",
-        "css" => "css",
+    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+    match extension.as_str() {
+        "bat" | "cmd" => "bat",
+        "bib" => "bibtex",
         "c" | "h" => "c",
-        "cpp" | "cc" | "hpp" => "cpp",
+        "clj" | "cljs" | "cljc" | "edn" => "clojure",
+        "cmake" => "cmake",
+        "coffee" => "coffeescript",
+        "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" | "ipp" | "inl" => "cpp",
+        "cr" => "crystal",
+        "cs" | "csx" => "csharp",
+        "css" => "css",
+        "csv" => "csv",
+        "dart" => "dart",
+        "diff" | "patch" => "diff",
+        "dockerfile" => "dockerfile",
+        "ex" | "exs" => "elixir",
+        "elm" => "elm",
+        "erl" | "hrl" => "erlang",
+        "fish" => "fish",
+        "f90" | "f95" | "f03" | "f08" => "fortran",
+        "fs" | "fsi" | "fsx" => "fsharp",
+        "glsl" | "vert" | "frag" | "comp" | "geom" => "glsl",
         "go" => "go",
+        "graphql" | "gql" => "graphql",
+        "groovy" | "gradle" => "groovy",
+        "hs" => "haskell",
+        "html" | "htm" | "xhtml" => "html",
+        "ini" | "cfg" | "conf" | "service" | "desktop" => "ini",
         "java" => "java",
+        "js" | "mjs" | "cjs" => "javascript",
+        "jsx" => "javascriptreact",
+        "json" | "webmanifest" | "ipynb" => "json",
+        "jsonc" | "code-workspace" => "jsonc",
+        "jl" => "julia",
+        "kt" | "kts" => "kotlin",
+        "tex" | "sty" | "cls" => "latex",
+        "less" => "less",
+        "lisp" | "cl" | "el" | "scm" => "lisp",
+        "lua" => "lua",
+        "mk" => "makefile",
+        "md" | "markdown" => "markdown",
+        "nim" => "nim",
+        "nix" => "nix",
+        "m" | "mm" => "objective-c",
+        "ml" | "mli" => "ocaml",
+        "odin" => "odin",
+        "pas" => "pascal",
+        "pl" | "pm" => "perl",
+        "php" | "phtml" => "php",
+        "ps1" | "psm1" | "psd1" => "powershell",
+        "properties" => "properties",
+        "proto" => "proto",
+        "py" | "pyi" | "pyw" => "python",
+        "r" => "r",
+        "rb" | "rake" | "gemspec" => "ruby",
+        "rs" => "rust",
+        "sass" => "sass",
+        "scala" | "sbt" | "sc" => "scala",
+        "scss" => "scss",
+        "sh" | "bash" | "zsh" | "ksh" => "shellscript",
+        "sol" => "solidity",
+        "sql" => "sql",
+        "svelte" => "svelte",
+        "swift" => "swift",
+        "tcl" => "tcl",
+        "tf" | "tfvars" | "hcl" => "terraform",
         "toml" => "toml",
+        "ts" | "mts" | "cts" => "typescript",
+        "tsx" => "typescriptreact",
+        "typ" => "typst",
+        "vim" => "viml",
+        "vue" => "vue",
+        "wgsl" => "wgsl",
+        "xml" | "xsd" | "xsl" | "xslt" | "svg" | "plist" | "csproj" => "xml",
         "yaml" | "yml" => "yaml",
-        "sh" | "bash" => "shellscript",
+        "zig" => "zig",
         _ => "plaintext",
+    }
+}
+
+/// Like `language`, but looks at the first line of files whose name says nothing, such as scripts.
+pub fn language_of(path: &Path, text: &str) -> &'static str {
+    let by_name = language(path);
+    let first = text.lines().next().unwrap_or_default();
+    if by_name != "plaintext" || path.extension().is_some() {
+        return by_name;
+    }
+    if first.starts_with("<?xml") {
+        return "xml";
+    }
+    let Some(command) = first.strip_prefix("#!") else { return by_name };
+    // Such as `/usr/bin/env -S python3 -u`.
+    let mut words = command.split_whitespace().map(|word| word.rsplit('/').next().unwrap_or_default());
+    let program = words.find(|word| *word != "env" && !word.starts_with('-')).unwrap_or_default();
+    match program.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.') {
+        "sh" | "bash" | "zsh" | "dash" | "ksh" => "shellscript",
+        "python" => "python",
+        "node" | "bun" => "javascript",
+        "deno" => "typescript",
+        "ruby" => "ruby",
+        "perl" => "perl",
+        "php" => "php",
+        "lua" => "lua",
+        "fish" => "fish",
+        "tclsh" => "tcl",
+        "pwsh" => "powershell",
+        "Rscript" => "r",
+        _ => by_name,
     }
 }
 
@@ -195,6 +383,24 @@ mod tests {
 
     fn snapshot(text: &str) -> Snapshot {
         Buffer::new(text).snapshot()
+    }
+
+    #[test]
+    fn languages_have_colors_and_are_recognized() {
+        let missing: Vec<_> = LANGUAGES[1..].iter().filter(|l| !syntax::is_supported(l)).collect();
+        assert!(missing.is_empty(), "no grammar for {missing:?}");
+        assert!(LANGUAGES[1..].is_sorted());
+        for (name, text, expected) in [
+            ("a.RS", "", "rust"),
+            ("Dockerfile", "", "dockerfile"),
+            (".env.local", "", "dotenv"),
+            ("run", "#!/usr/bin/env -S python3.12 -u\nx", "python"),
+            ("run", "#!/bin/sh", "shellscript"),
+            ("notes.txt", "#!/bin/sh", "plaintext"),
+            ("notes", "hello", "plaintext"),
+        ] {
+            assert_eq!(language_of(Path::new(name), text), expected, "{name}");
+        }
     }
 
     #[test]

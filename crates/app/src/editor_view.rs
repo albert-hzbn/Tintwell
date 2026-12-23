@@ -6,11 +6,12 @@ use editor::{DisplayLine, Editor, Motion, Selection};
 use exthost::{Diagnostic, Severity};
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Hsla, InspectorElementId,
-    IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, ScrollEvent,
-    ShapedLine, SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, actions,
-    div, fill, font, point, prelude::*, px, relative, size,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, FontStyle, FontWeight, GlobalElementId, Hsla,
+    InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point,
+    Render, ScrollEvent, ShapedLine, SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle,
+    Window, actions, div, fill, font, point, prelude::*, px, relative, size,
 };
+use syntax::{Highlighter, Kind};
 use text::{Anchor, Author, Bias, Buffer, Change, Edit, EditError, Snapshot};
 
 use crate::theme;
@@ -142,6 +143,9 @@ pub struct EditorView {
     pub line_numbers: bool,
     zoom: f32,
     drawn: Option<Drawn>,
+    colors: Highlighter,
+    /// Colors are being worked out in the background.
+    coloring: bool,
 }
 
 /// What the last frame showed, for finding the text under the mouse.
@@ -180,6 +184,7 @@ impl Focusable for EditorView {
 
 impl EditorView {
     pub fn new(editor: Editor, cx: &mut Context<Self>) -> Self {
+        let colors = Highlighter::new("plaintext", editor.snapshot());
         EditorView {
             editor,
             focus: cx.focus_handle(),
@@ -196,6 +201,8 @@ impl EditorView {
             line_numbers: true,
             zoom: 1.,
             drawn: None,
+            colors,
+            coloring: false,
         }
     }
 
@@ -211,6 +218,36 @@ impl EditorView {
     pub fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
         self.zoom = zoom;
         cx.notify();
+    }
+
+    pub fn set_language(&mut self, language: &'static str, cx: &mut Context<Self>) {
+        self.colors = Highlighter::new(language, self.editor.snapshot());
+        cx.notify();
+    }
+
+    /// Works out the colors of what is on screen, until there is nothing left to do.
+    fn color(&mut self, cx: &mut Context<Self>) {
+        if self.coloring {
+            return;
+        }
+        let Some(mut job) = self.colors.next_job() else { return };
+        self.coloring = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                let done = cx.background_spawn(async move { job.run() }).await;
+                let next = this.update(cx, |this, cx| {
+                    if this.colors.accept(done) {
+                        cx.notify();
+                    }
+                    let next = this.colors.next_job();
+                    this.coloring = next.is_some();
+                    next
+                });
+                let Ok(Some(next)) = next else { break };
+                job = next;
+            }
+        })
+        .detach();
     }
 
     fn line_height(&self) -> Pixels {
@@ -284,6 +321,7 @@ impl EditorView {
 
     fn report(&mut self, changes: Vec<Change>, cx: &mut Context<Self>) {
         if !changes.is_empty() {
+            self.colors.edited(&changes, self.editor.snapshot());
             cx.emit(EditorEvent::Changed(changes, self.editor.snapshot()));
         }
         cx.notify();
@@ -733,7 +771,12 @@ impl Element for EditorElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Frame {
-        self.0.update(cx, |view, _| view.lay_out(bounds, window))
+        self.0.update(cx, |view, cx| {
+            let frame = view.lay_out(bounds, window);
+            view.colors.show(frame.first..frame.first + frame.lines.len());
+            view.color(cx);
+            frame
+        })
     }
 
     fn paint(
@@ -881,7 +924,9 @@ impl EditorView {
                 let range = display.range_to_display(range.start - start..range.end - start);
                 underlines.push((range, UnderlineStyle { color: None, thickness: px(1.), wavy: false }));
             }
-            let runs = split_runs(run(display.text.len(), style.color), &underlines);
+            let colors: Vec<_> =
+                self.colors.line(index).iter().map(|(end, kind)| (display.to_display(*end), *kind)).collect();
+            let runs = split_runs(run(display.text.len(), style.color), &colors, &underlines);
             let shaped = if count == 1 && display.text.is_empty() && !self.placeholder.is_empty() {
                 let hint = self.placeholder.to_string();
                 let runs = [run(hint.len(), theme::muted().into())];
@@ -916,9 +961,15 @@ impl EditorView {
     }
 }
 
-/// Splits one run where underlines start and end. Of overlapping underlines, the first wins.
-fn split_runs(run: TextRun, underlines: &[(Range<usize>, UnderlineStyle)]) -> Vec<TextRun> {
+/// Splits one run where colors and underlines start and end. Colors are given by their ends. Of
+/// overlapping underlines, the first wins.
+fn split_runs(
+    run: TextRun,
+    colors: &[(usize, Kind)],
+    underlines: &[(Range<usize>, UnderlineStyle)],
+) -> Vec<TextRun> {
     let mut edges: Vec<usize> = underlines.iter().flat_map(|(r, _)| [r.start, r.end]).collect();
+    edges.extend(colors.iter().map(|(end, _)| *end));
     edges.extend([0, run.len]);
     edges.retain(|e| *e <= run.len);
     edges.sort_unstable();
@@ -926,7 +977,17 @@ fn split_runs(run: TextRun, underlines: &[(Range<usize>, UnderlineStyle)]) -> Ve
     let part = |edge: &[usize]| {
         let covers = |r: &Range<usize>| r.start <= edge[0] && edge[1] <= r.end;
         let underline = underlines.iter().find(|(r, _)| covers(r)).map(|(_, u)| *u);
-        TextRun { len: edge[1] - edge[0], underline, ..run.clone() }
+        let mut part = TextRun { len: edge[1] - edge[0], underline, ..run.clone() };
+        let kind = colors.get(colors.partition_point(|(end, _)| *end <= edge[0])).map(|(_, kind)| *kind);
+        if let Some(kind) = kind.filter(|kind| *kind != Kind::Plain) {
+            part.color = theme::syntax(kind).into();
+            match kind {
+                Kind::Bold | Kind::Heading => part.font.weight = FontWeight::BOLD,
+                Kind::Italic => part.font.style = FontStyle::Italic,
+                _ => {}
+            }
+        }
+        part
     };
     edges.windows(2).map(part).collect()
 }

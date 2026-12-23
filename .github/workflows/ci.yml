@@ -32,4 +32,4 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
-      - run: cargo test -p text -p editor
+      - run: cargo test -p text -p editor -p syntax

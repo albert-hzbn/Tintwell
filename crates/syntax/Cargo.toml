@@ -1,0 +1,10 @@
+[package]
+name = "syntax"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-onig"] }
+text = { path = "../text" }
+two-face = { version = "0.5.3", default-features = false, features = ["syntect-onig"] }

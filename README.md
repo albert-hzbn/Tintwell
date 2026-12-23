@@ -22,6 +22,12 @@ Every command is in the menu bar with its shortcut, and in the command palette (
 Cmd+Shift+P on macOS). `F10` or `Alt` with a menu's first letter opens the menus from the keyboard;
 Selection is `Alt+S`. Help > Keyboard Shortcuts searches all of them.
 
+## Languages
+
+Text gets colors by its language, which comes from the file name or a script's first line. Clicking the
+language in the status bar changes it. The grammars come from the
+[`bat`](https://github.com/sharkdp/bat) project; [GRAMMAR_LICENSES.md](GRAMMAR_LICENSES.md) has their licenses.
+
 ## Terminal
 
 Ctrl+` shows it. Keys that programs in it need, such as Ctrl+C and Alt+F, go to the program
