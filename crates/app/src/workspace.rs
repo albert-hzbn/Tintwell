@@ -968,6 +968,14 @@ impl Workspace {
         }
     }
 
+    /// A text of a host that is in a tab.
+    pub(crate) fn open_file_on(&self, host: &str, path: &str) -> Option<RemoteFile> {
+        self.tabs.iter().find_map(|tab| match &tab.file {
+            Place::Remote(file) if file.connection.host == host && file.path == path => Some(file.clone()),
+            _ => None,
+        })
+    }
+
     /// Lets open files of a host use a new login. Returns whether there were any.
     pub(crate) fn use_connection(&mut self, connection: &Arc<Connection>) -> bool {
         let mut any = false;
@@ -1292,6 +1300,15 @@ impl Workspace {
         self.change_settings(Settings { line_numbers, ..self.settings.clone() }, cx);
     }
 
+    pub(crate) fn toggle_hidden_files(&mut self, cx: &mut Context<Self>) {
+        let hidden_files = !self.settings.hidden_files;
+        self.change_settings(Settings { hidden_files, ..self.settings.clone() }, cx);
+    }
+
+    pub(crate) fn shows_hidden_files(&self) -> bool {
+        self.settings.hidden_files
+    }
+
     /// Uses other settings from now on, and remembers them.
     fn change_settings(&mut self, new: Settings, cx: &mut Context<Self>) {
         let changes = new.changes(&self.settings);
@@ -1309,6 +1326,7 @@ impl Workspace {
                 e.set_tab_size(new.tab_size);
             });
         }
+        self.sidebar.tree.update(cx, |tree, cx| tree.set_hidden(new.hidden_files, cx));
         self.settings = new;
         cx.refresh_windows();
     }
@@ -1736,6 +1754,7 @@ impl Workspace {
         let action = action.as_any();
         action.is::<ToggleLineNumbers>() && self.settings.line_numbers
             || action.is::<ToggleStatusBar>() && self.settings.status_bar
+            || action.is::<ToggleHiddenFiles>() && self.settings.hidden_files
             || action.is::<ToggleFileTree>() && self.sidebar.visible
             || action.is::<ToggleTerminal>() && self.panels.terminal_visible
             || action.is::<ToggleAssistant>() && self.assistant.visible
@@ -2013,6 +2032,7 @@ impl Workspace {
                 None => this.set_zoom(1., cx),
             }))
             .on_action(cx.listener(|_, _: &ToggleFullScreen, window, _| window.toggle_fullscreen()))
+            .on_action(cx.listener(|this, _: &ToggleHiddenFiles, _, cx| this.toggle_hidden_files(cx)))
             .on_action(cx.listener(|this, _: &ToggleStatusBar, _, cx| {
                 let status_bar = !this.settings.status_bar;
                 this.change_settings(Settings { status_bar, ..this.settings.clone() }, cx);

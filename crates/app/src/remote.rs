@@ -7,8 +7,11 @@ use std::{
 };
 
 use extension::Known;
-use futures::channel::oneshot;
-use gpui::{AppContext, Context, Task, Window};
+use futures::{
+    channel::oneshot,
+    future::{self, Either},
+};
+use gpui::{AppContext, AsyncWindowContext, Context, Task, WeakEntity, Window};
 
 use crate::{
     commands::*,
@@ -17,7 +20,7 @@ use crate::{
     picker::{Picker, PickerItem},
     problem::Severity,
     ssh::{self, Connection, Opened, RemoteFile, SshError, folder_of, join},
-    tree::Root,
+    tree::{Root, is_hidden},
     viewer::Fetch,
     workspace::{NoticeAction, Picking, Place, TabId, Workspace, name},
 };
@@ -29,6 +32,8 @@ pub(crate) struct Remote {
     folder: String,
     /// The host being connected to. Dropping the task gives up.
     connecting: Option<(String, Task<()>)>,
+    /// Files that take a while to arrive.
+    opening: Vec<String>,
     program: PathBuf,
     config: Option<PathBuf>,
     /// The file with saved hosts, and the program that gets passwords from it.
@@ -42,6 +47,7 @@ impl Default for Remote {
             connection: None,
             folder: String::new(),
             connecting: None,
+            opening: vec![],
             program: "ssh".into(),
             config: home.map(|h| PathBuf::from(h).join(".ssh/config")),
             saved: None,
@@ -145,6 +151,9 @@ impl Workspace {
     }
 
     pub(crate) fn remote_status(&self) -> Option<String> {
+        if let (None, Some(path)) = (&self.remote.connecting, self.remote.opening.last()) {
+            return Some(format!("Opening {}…", name(Path::new(path))));
+        }
         match (&self.remote.connecting, self.remote_host()) {
             (Some((host, _)), _) => Some(format!("Connecting to {host}…")),
             (None, Some(host)) => Some(format!("SSH: {host}")),
@@ -323,6 +332,7 @@ impl Workspace {
             let list = list.await;
             let _ = this.update(cx, |this, cx| match list {
                 Ok((folder, mut names)) => {
+                    names.retain(|n| this.shows_hidden_files() || !is_hidden(n));
                     names.splice(0..0, [".".to_owned(), "../".to_owned()]);
                     let item = |n: &String| match n.as_str() {
                         "." => PickerItem::new("Open this folder", folder.clone()),
@@ -386,10 +396,14 @@ impl Workspace {
         if let Some(known) = self.extension_for(Path::new(&path)) {
             return self.view_remote(known, connection, path, false, window, cx);
         }
+        // What is open already needs no answer from the host.
+        if let Some(file) = self.open_file_on(&connection.host, &path) {
+            return self.show_opened(Place::Remote(file), "", window, cx);
+        }
         let wanted = path.clone();
         let opening = cx.background_spawn(async move { connection.open(&wanted) });
         cx.spawn_in(window, async move |this, cx| {
-            let opened = opening.await;
+            let opened = announced(&this, cx, &path, opening).await;
             let _ = this.update_in(cx, |this, window, cx| match opened {
                 Ok(Opened::Folder(folder)) => this.browse(folder, window, cx),
                 Ok(Opened::File(file, text)) => this.show_opened(Place::Remote(file), &text, window, cx),
@@ -449,7 +463,7 @@ impl Workspace {
             Ok::<_, SshError>((copy, file, (beside, fetch)))
         });
         cx.spawn_in(window, async move |this, cx| {
-            let read = reading.await;
+            let read = announced(&this, cx, &path, reading).await;
             let _ = this.update_in(cx, |this, window, cx| match read {
                 Ok((copy, file, beside)) => {
                     let from = Origin { host, path, copy, beside };
@@ -535,4 +549,30 @@ impl Workspace {
             .on_action(cx.listener(Self::browse_host))
             .on_action(cx.listener(Self::disconnect))
     }
+}
+
+/// Waits for a file. If that takes a while, the status bar says so.
+async fn announced<T: 'static>(
+    this: &WeakEntity<Workspace>,
+    cx: &mut AsyncWindowContext,
+    path: &str,
+    arriving: Task<T>,
+) -> T {
+    let mut arriving = std::pin::pin!(arriving);
+    let timer = cx.background_executor().timer(Duration::from_millis(250));
+    if let Either::Left((arrived, _)) = future::select(arriving.as_mut(), timer).await {
+        return arrived;
+    }
+    let _ = this.update(cx, |this, cx| {
+        this.remote.opening.push(path.to_owned());
+        cx.notify();
+    });
+    let arrived = arriving.await;
+    let _ = this.update(cx, |this, cx| {
+        if let Some(at) = this.remote.opening.iter().position(|other| other == path) {
+            this.remote.opening.remove(at);
+        }
+        cx.notify();
+    });
+    arrived
 }

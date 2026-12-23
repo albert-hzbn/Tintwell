@@ -50,6 +50,7 @@ actions!(
         MaximizeWindow,
         ToggleLineNumbers,
         ToggleStatusBar,
+        ToggleHiddenFiles,
         KeyboardShortcuts,
         About,
         ToggleTerminal,
@@ -285,6 +286,7 @@ pub fn menus() -> Vec<Menu> {
                     "Maximize or Restore Window", "secondary-k up" => MaximizeWindow;
                 }
                 OUTSIDE_TERMINAL {
+                    "Hidden Files", "secondary-k h" => ToggleHiddenFiles;
                     "Line Numbers", "secondary-k n" => ToggleLineNumbers;
                     "Status Bar", "secondary-k b" => ToggleStatusBar;
                     "Change Language…", "secondary-k m" => ChangeLanguage;

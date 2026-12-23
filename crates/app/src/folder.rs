@@ -30,6 +30,7 @@ impl Sidebar {
             TreeEvent::Open(path) if tree.read(cx).is_local() => this.open_path(path, window, cx),
             TreeEvent::Open(path) => this.open_remote(path.to_string_lossy().into_owned(), window, cx),
             TreeEvent::Failed(error) => this.remote_error("Cannot show the folder", error, cx),
+            TreeEvent::ToggleHidden => this.toggle_hidden_files(cx),
             TreeEvent::Left => window.focus(&this.focus_handle(cx), cx),
         });
         // Other programs may have changed something. Hosts are only asked when the user wants it.

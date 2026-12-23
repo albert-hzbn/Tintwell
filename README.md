@@ -40,6 +40,9 @@ File > Open Folder (`Ctrl+K Ctrl+O`) shows a folder's files beside the text; ope
 to an SSH host, it opens a folder there. `Ctrl+Shift+E` goes to the tree and back, and the arrow keys and
 Enter work in it. Go to File and new terminals use the opened folder too.
 
+The eye above the tree, or View > Hidden Files (`Ctrl+K H`), shows or hides files and folders whose names start with a
+dot. The choice is remembered. Go to File finds them in any case, and Git's own `.git` is never in the tree.
+
 ## Extensions
 
 View > Extensions (`Ctrl+Shift+X`) lists them. Enter adds one, or offers to remove one that was added. Opening a

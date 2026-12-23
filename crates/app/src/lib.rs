@@ -18,6 +18,7 @@ pub mod picker;
 pub mod preferences;
 pub mod problem;
 mod remote;
+mod session;
 mod settings;
 mod split;
 pub mod ssh;

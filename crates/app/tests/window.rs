@@ -855,6 +855,9 @@ fn working_on_another_computer() {
     t.wait("the second save", |t| t.titles().iter().any(|n| n == "main.rs"));
     assert_eq!(t.on_disk("host/src/main.rs"), "xyfn main() {}\n");
 
+    // Opening it again goes to its tab, whatever is on the host.
+    t.keys("ctrl-n ctrl-shift-e enter");
+    assert_eq!(t.text(), "xyfn main() {}\n", "at once");
     std::fs::write(host.join("src/main.rs"), "theirs\n").unwrap();
     t.keys("z ctrl-s");
     t.wait("the warning", |t| t.notices().iter().any(|n| n.contains("another program")));
@@ -1038,7 +1041,19 @@ fn opening_a_folder() {
     // The second line, below the tabs' height and the first.
     t.click(60., TOP + 33., 1, Modifiers::default());
     assert_eq!(t.text(), "# Read me\n");
-    t.keys("ctrl-shift-e ctrl-shift-e");
+    // Hidden files can be hidden, by keyboard and with the button at the top.
+    std::fs::write(project.join(".env"), "").unwrap();
+    std::fs::create_dir_all(project.join(".config")).unwrap();
+    t.click(216., TOP - 18., 1, Modifiers::default());
+    t.wait("the new ones", |t| t.tree() == [".config", "src", ".env", "README.md"]);
+    t.screenshot();
+    t.keys("ctrl-k h");
+    assert_eq!(t.tree(), ["src", "README.md"]);
+    t.screenshot();
+    t.click(194., TOP - 18., 1, Modifiers::default());
+    assert_eq!(t.tree(), [".config", "src", ".env", "README.md"]);
+    // The click has moved the focus there.
+    t.keys("ctrl-shift-e");
     assert!(t.tree().is_empty());
     t.keys("ctrl-p");
     t.wait("its files in the list", |t| t.browsing() && t.offered().iter().any(|n| n == "src/main.rs"));

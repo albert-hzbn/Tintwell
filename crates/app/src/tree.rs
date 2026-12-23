@@ -94,6 +94,11 @@ impl Root {
     }
 }
 
+/// By the custom of Unix, which many programs follow on other systems too.
+pub(crate) fn is_hidden(name: &str) -> bool {
+    name.starts_with('.')
+}
+
 #[derive(Clone, PartialEq)]
 struct Entry {
     name: String,
@@ -109,6 +114,8 @@ struct Row {
 pub enum TreeEvent {
     Open(PathBuf),
     Failed(SshError),
+    /// Show or hide what has a name with a dot in front.
+    ToggleHidden,
     /// The user wants to go back to the text.
     Left,
 }
@@ -118,6 +125,7 @@ pub struct FileTree {
     /// What is in the folders that were read.
     folders: HashMap<PathBuf, Vec<Entry>>,
     expanded: HashSet<PathBuf>,
+    shows_hidden: bool,
     /// The lines on screen, following from the above.
     rows: Vec<Row>,
     selected: Option<PathBuf>,
@@ -144,6 +152,7 @@ impl FileTree {
             root: None,
             folders: HashMap::new(),
             expanded: HashSet::new(),
+            shows_hidden: true,
             rows: vec![],
             selected: None,
             current: None,
@@ -181,6 +190,13 @@ impl FileTree {
         if self.current != path {
             self.current = path;
             cx.notify();
+        }
+    }
+
+    pub fn set_hidden(&mut self, shows_hidden: bool, cx: &mut Context<Self>) {
+        if self.shows_hidden != shows_hidden {
+            self.shows_hidden = shows_hidden;
+            self.update_rows(cx);
         }
     }
 
@@ -246,6 +262,7 @@ impl FileTree {
             // A stack instead of recursion, with the next line on top.
             let children = |folder: &Path, depth: usize| {
                 let entries = self.folders.get(folder).into_iter().flatten().rev();
+                let entries = entries.filter(|e| self.shows_hidden || !is_hidden(&e.name));
                 entries.map(move |e| Row { entry: e.clone(), depth }).collect::<Vec<_>>()
             };
             let mut waiting = children(&root.path(), 0);
@@ -383,7 +400,18 @@ impl Render for FileTree {
         let empty = match self.folders.get(&root) {
             None => Some("Looking…"),
             Some(entries) if entries.is_empty() => Some("This folder is empty"),
+            Some(_) if self.rows.is_empty() => Some("Only hidden files"),
             Some(_) => None,
+        };
+        let eye = if self.shows_hidden { icons::EYE } else { icons::EYE_OFF };
+        let button = |id: &'static str, drawing: &'static [u8]| {
+            div()
+                .id(id)
+                .p_1()
+                .rounded_md()
+                .cursor_pointer()
+                .hover(|b| b.bg(theme::hover()))
+                .child(icons::icon(drawing, theme::scaled(14.), theme::muted()))
         };
         let focused = self.focus.is_focused(window);
         let rows = cx.processor(move |this, range: Range<usize>, _, cx| {
@@ -424,13 +452,11 @@ impl Render for FileTree {
                             .child(name),
                     )
                     .child(
-                        div()
-                            .id("refresh")
-                            .p_1()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .hover(|b| b.bg(theme::hover()))
-                            .child(icons::icon(icons::REFRESH, theme::scaled(14.), theme::muted()))
+                        button("hidden", eye)
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(TreeEvent::ToggleHidden))),
+                    )
+                    .child(
+                        button("refresh", icons::REFRESH)
                             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                     ),
             )

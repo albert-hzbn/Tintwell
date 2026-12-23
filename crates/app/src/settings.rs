@@ -15,6 +15,7 @@ const FONT_SIZE: &str = "editor.fontSize";
 const WINDOW_FONT_SIZE: &str = "window.fontSize";
 const LINE_NUMBERS: &str = "editor.lineNumbers";
 const STATUS_BAR: &str = "workbench.statusBar.visible";
+const HIDDEN_FILES: &str = "explorer.showHiddenFiles";
 const TAB_SIZE: &str = "editor.tabSize";
 
 /// The settings besides the theme.
@@ -23,12 +24,20 @@ pub struct Settings {
     pub fonts: Fonts,
     pub line_numbers: bool,
     pub status_bar: bool,
+    /// Files and folders whose names start with a dot are in the file tree.
+    pub hidden_files: bool,
     pub tab_size: usize,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { fonts: Fonts::default(), line_numbers: true, status_bar: true, tab_size: 4 }
+        Settings {
+            fonts: Fonts::default(),
+            line_numbers: true,
+            status_bar: true,
+            hidden_files: true,
+            tab_size: 4,
+        }
     }
 }
 
@@ -44,6 +53,7 @@ impl Settings {
         settings.fonts.window_size = number(WINDOW_FONT_SIZE).unwrap_or(settings.fonts.window_size);
         settings.line_numbers = json.get(LINE_NUMBERS).and_then(Value::as_str) != Some("off");
         settings.status_bar = json.get(STATUS_BAR).and_then(Value::as_bool).unwrap_or(true);
+        settings.hidden_files = json.get(HIDDEN_FILES).and_then(Value::as_bool).unwrap_or(true);
         settings.tab_size = number(TAB_SIZE).map_or(settings.tab_size, |n| n as usize);
         settings.keep_in_range();
         settings
@@ -64,6 +74,7 @@ impl Settings {
                 (WINDOW_FONT_SIZE, s.fonts.window_size.into()),
                 (LINE_NUMBERS, if s.line_numbers { "on" } else { "off" }.into()),
                 (STATUS_BAR, s.status_bar.into()),
+                (HIDDEN_FILES, s.hidden_files.into()),
                 (TAB_SIZE, s.tab_size.into()),
             ]
         };

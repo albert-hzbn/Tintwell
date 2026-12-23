@@ -194,6 +194,9 @@ mod tests {
     #[cfg(unix)]
     fn programs_are_found_and_talked_to() {
         let folder = std::env::temp_dir().join(format!("tintwell-kernel-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        // The system's folder may be behind a link.
+        let folder = folder.canonicalize().unwrap();
         let inner = folder.join("a b/c");
         std::fs::create_dir_all(folder.join("env/bin")).unwrap();
         std::fs::create_dir_all(&inner).unwrap();
@@ -207,7 +210,7 @@ mod tests {
             ],
             ..Start::default()
         };
-        let own = folder.canonicalize().unwrap().join("env/bin/python");
+        let own = folder.join("env/bin/python");
         for (near, wanted, name) in
             [(true, "", own.to_str().unwrap()), (false, "", "sh"), (true, "/bin/sh", "/bin/sh")]
         {

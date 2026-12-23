@@ -13,6 +13,8 @@ pub const FILE: &[u8] = include_bytes!("../icons/file.svg");
 pub const CLOSE: &[u8] = include_bytes!("../icons/close.svg");
 pub const PLUS: &[u8] = include_bytes!("../icons/plus.svg");
 pub const REFRESH: &[u8] = include_bytes!("../icons/refresh.svg");
+pub const EYE: &[u8] = include_bytes!("../icons/eye.svg");
+pub const EYE_OFF: &[u8] = include_bytes!("../icons/eye-off.svg");
 /// The editor's own sign, a drop of ink.
 pub const MARK: &[u8] = include_bytes!("../icons/mark.svg");
 

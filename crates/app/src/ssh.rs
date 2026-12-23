@@ -9,7 +9,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -17,7 +17,10 @@ use std::{
 
 use text::Snapshot;
 
-use crate::hosts::{Host, PasswordSource};
+use crate::{
+    hosts::{Host, PasswordSource},
+    session::{Session, Silence},
+};
 
 const BOM: &str = "\u{feff}";
 /// Printed before every answer, because the user's shell may greet with other text.
@@ -30,6 +33,8 @@ const SAVED_LOGIN: Duration = Duration::from_secs(40);
 /// takes to answer the jump host's questions, so a login in a terminal gets much longer.
 const CONNECT_TIMEOUT: u32 = 30;
 const LOGIN_TIMEOUT: u32 = 600;
+/// How long the shell that stays on the host may be silent, before a new command is tried instead.
+const PATIENCE: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SshError {
@@ -81,6 +86,10 @@ pub struct Connection {
     folder: PathBuf,
     /// Keeps the login open. It ends by itself when the editor does, even after a crash.
     keeper: Mutex<Keeper>,
+    /// Asks the keeper, which is faster than a new command.
+    session: Mutex<Option<Session>>,
+    /// The keeper does not answer on this host.
+    is_mute: AtomicBool,
 }
 
 #[derive(Default)]
@@ -121,6 +130,8 @@ impl Connection {
             target,
             folder,
             keeper: Mutex::default(),
+            session: Mutex::default(),
+            is_mute: AtomicBool::new(false),
         })
     }
 
@@ -217,15 +228,19 @@ impl Connection {
     /// Makes sure that something holds the login open, also after it was lost and made again.
     fn keep(&self) {
         let mut keeper = self.keeper.lock().expect("not poisoned");
+        // While somebody asks it, it is there.
+        let Ok(mut session) = self.session.try_lock() else { return };
         let running = keeper.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)));
-        if !cfg!(unix) || keeper.closed || running {
+        let answers = session.is_some() || self.is_mute.load(Ordering::Relaxed);
+        if !cfg!(unix) || keeper.closed || running && answers {
             return;
         }
-        let mut command = self.quiet_command();
-        command.args(["-T", "--", &self.target.destination(), "cat"]);
-        // `cat` ends when this pipe closes, at the latest when this process ends.
-        command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
-        keeper.child = command.spawn().ok();
+        if let Some(mut child) = keeper.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let started = Session::start(self.program(Session::script(), &[]), PATIENCE).ok();
+        (keeper.child, *session) = started.unzip();
     }
 
     /// Ends the login and everything that uses it.
@@ -242,6 +257,26 @@ impl Connection {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+
+    /// Like `run` without input, but faster if the shell that stays on the host is free. Only for scripts
+    /// that change nothing and take no time, since they may run twice and others wait.
+    fn ask(&self, script: &str, args: &[&str]) -> Result<Vec<u8>> {
+        if let Ok(mut session) = self.session.try_lock()
+            && !self.is_mute.load(Ordering::Relaxed)
+            && let Some(shell) = session.as_mut()
+        {
+            let args: String = args.iter().map(|arg| format!(" {}", quote(arg))).collect();
+            match shell.ask(&format!("set --{args}; {script}")) {
+                Ok(answer) => return Ok(answer),
+                // The command below tells why.
+                Err(Silence::Failed) => {}
+                Err(Silence::Lost) => *session = None,
+                // It stays, since it still keeps the login.
+                Err(Silence::Mute) => self.is_mute.store(true, Ordering::Relaxed),
+            }
+        }
+        self.run(script, args, None)
     }
 
     /// Runs a script on the host without ever asking anything, and returns what it prints.
@@ -328,7 +363,7 @@ impl Connection {
     /// The real path of a folder and what is in it, folders ending in a slash.
     pub fn list(&self, folder: &str) -> Result<(String, Vec<String>)> {
         let script = format!("{EXPAND} cd -- \"$p\" && pwd -P && ls -1Ap");
-        let mut names = lines(self.run(&script, &[folder], None)?);
+        let mut names = lines(self.ask(&script, &[folder])?);
         if names.is_empty() {
             return Err(SshError::Failed("the host gave no answer".into()));
         }
@@ -340,7 +375,7 @@ impl Connection {
     /// Reads a file of any kind.
     pub fn read(&self, path: &str) -> Result<Vec<u8>> {
         let script = format!("{EXPAND} exec 3<\"$p\" || exit 1; cat <&3");
-        self.run(&script, &[path], None)
+        self.ask(&script, &[path])
     }
 
     /// Reads a file. One that does not exist yet is empty and gets created on saving.
@@ -353,7 +388,7 @@ impl Connection {
              if [ ! -f \"$p\" ]; then echo 'not an ordinary file' >&2; exit 1; fi; \
              exec 3<\"$p\" || exit 1; echo file; printf '%s\\n' \"$p\"; cat <&3"
         );
-        let answer = self.run(&script, &[path], None)?;
+        let answer = self.ask(&script, &[path])?;
         let mut parts = answer.splitn(3, |b| *b == b'\n');
         let mut line = || text_of(parts.next().unwrap_or_default().to_vec());
         let (kind, path) = (line()?, line()?);
@@ -793,6 +828,33 @@ mod tests {
         connection.list("/").unwrap();
         assert_eq!(process(&connection), None, "the user ended it");
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Prints how long a real host takes. `SPEED_SSH` is the program, `SPEED_FILE` a text on the host.
+    #[test]
+    #[ignore = "needs a host"]
+    fn how_fast_a_host_answers() {
+        let program = std::env::var_os("SPEED_SSH").expect("SPEED_SSH");
+        let file = std::env::var("SPEED_FILE").expect("SPEED_FILE");
+        let connection = Arc::new(Connection::new(Path::new(&program), Host::typed("box"), None).unwrap());
+        let time = |what: &str, work: &dyn Fn()| {
+            let mut times: Vec<_> = (0..9)
+                .map(|_| {
+                    let start = Instant::now();
+                    work();
+                    start.elapsed()
+                })
+                .collect();
+            let first = times[0];
+            times.sort();
+            println!("{what}: first {first:.0?}, median {:.0?}, worst {:.0?}", times[4], times[8]);
+        };
+        let start = Instant::now();
+        connection.connect().unwrap();
+        println!("login: {:.0?}", start.elapsed());
+        time("folder", &|| drop(connection.list(folder_of(&file)).unwrap()));
+        time("text", &|| drop(connection.open(&file).unwrap()));
+        time("bytes", &|| drop(connection.read(&file).unwrap()));
     }
 
     #[test]

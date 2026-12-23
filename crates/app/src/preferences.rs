@@ -89,6 +89,7 @@ enum Row {
     Theme(&'static Theme),
     LineNumbers,
     StatusBar,
+    HiddenFiles,
     TabSize,
     Extension(Listed),
     AddFromFolder,
@@ -181,7 +182,7 @@ impl Preferences {
                 rows.into_iter().chain(fonts.into_iter().map(Row::Font)).collect()
             }
             Section::Themes => theme::all().map(Row::Theme).collect(),
-            Section::Editor => vec![Row::LineNumbers, Row::StatusBar, Row::TabSize],
+            Section::Editor => vec![Row::LineNumbers, Row::StatusBar, Row::TabSize, Row::HiddenFiles],
             Section::Extensions => {
                 let extensions = self.extensions.iter().cloned().map(Row::Extension);
                 extensions.chain([Row::AddFromFolder]).collect()
@@ -216,7 +217,7 @@ impl Preferences {
 
     /// The name of a row, what it is about, and how it is changed.
     fn describe(&self, row: &Row) -> (SharedString, SharedString, Control) {
-        let Settings { fonts, line_numbers, status_bar, tab_size } = &self.settings;
+        let Settings { fonts, line_numbers, status_bar, hidden_files, tab_size } = &self.settings;
         let kind = |theme: &Theme| match (theme.high, theme.light) {
             (true, _) => "high contrast",
             (_, true) => "light",
@@ -240,6 +241,11 @@ impl Preferences {
             }
             Row::LineNumbers => ("Line numbers".into(), "".into(), Control::Switch(*line_numbers)),
             Row::StatusBar => ("Status bar".into(), "".into(), Control::Switch(*status_bar)),
+            Row::HiddenFiles => (
+                "Hidden files".into(),
+                "in the file tree, with names like .env".into(),
+                Control::Switch(*hidden_files),
+            ),
             Row::TabSize => (
                 "Tab size".into(),
                 "in spaces, also for indenting".into(),
@@ -282,6 +288,7 @@ impl Preferences {
             Row::Theme(theme) => return cx.emit(PreferencesEvent::ThemeChosen(theme)),
             Row::LineNumbers => self.settings.line_numbers ^= true,
             Row::StatusBar => self.settings.status_bar ^= true,
+            Row::HiddenFiles => self.settings.hidden_files ^= true,
             Row::Extension(listed) => return self.press_extension(listed, cx),
             Row::AddFromFolder => return cx.emit(PreferencesEvent::AddFromFolder),
             Row::Place(place) => return cx.emit(PreferencesEvent::Show(place)),
@@ -311,6 +318,7 @@ impl Preferences {
             Row::TabSize => settings.tab_size = settings.tab_size.saturating_add_signed(by as isize),
             Row::LineNumbers => settings.line_numbers = by > 0.,
             Row::StatusBar => settings.status_bar = by > 0.,
+            Row::HiddenFiles => settings.hidden_files = by > 0.,
             _ => return,
         }
         self.selected = index;
