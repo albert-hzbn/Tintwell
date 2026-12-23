@@ -188,7 +188,9 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/legacy.rs`: Files that end in `.vtk`: lines with keywords, and numbers as text or bytes after them.
 - `src/main.rs`: Shows what simulations write for VTK: finite elements, phase fields, flows and particles.
 - `src/mesh.rs`: What a file of a simulation has: points, cells between them, and numbers on both.
-- `src/scene.rs`: Puts together what is drawn: the surface or a cut, its colors, and how the points are moved.
+- `src/scene/drawing.rs`: Puts together what is drawn: the surface or a cut, its colors, and how the points are moved.
+- `src/scene/shape.rs`: The triangles of one part of a mesh, and what gives their colors.
+- `src/scene.rs`: What of a mesh is drawn: which numbers give its colors, in which style, and how far its points are moved.
 - `src/skin.rs`: What can be seen of a mesh: its outside, its edges, and cuts through it.
 - `src/tests.rs`: Reads files that VTK wrote, and compares them with what VTK itself says about them.
 - `src/xml.rs`: The newer files, in XML, with numbers inside of it or behind it.

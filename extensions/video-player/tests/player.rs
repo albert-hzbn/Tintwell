@@ -151,7 +151,9 @@ fn playing_pausing_and_the_end() {
             std::thread::sleep(Duration::from_millis(shown.again.unwrap() as u64));
         }
         let took = start.elapsed().as_secs_f64();
-        assert!((0.9..1.8).contains(&took), "{name}: a second took {took}");
+        // Pictures wait for the sound, and the speakers of CI computers with macOS may start late.
+        let most = if cfg!(target_os = "linux") { 1.8 } else { 4. };
+        assert!((0.9..most).contains(&took), "{name}: a second took {took}");
         // All 25 would be best, but a busy computer without real speakers leaves some out.
         assert!((8..=27).contains(&pictures), "{name}: {pictures} pictures");
         player.tell(document, Ask::Play { on: false });

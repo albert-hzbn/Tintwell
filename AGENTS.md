@@ -43,6 +43,7 @@ tools/extensions/new.sh ID NAME DESCRIPTION ENDING    # starts an extension that
   its topics, which have their own `impl X` blocks. What only they share is `pub(super)`.
 - Each file starts with a `//!` comment whose first sentence says what it is for. `docs/modules.md` is made
   from these: `UPDATE=1 cargo test -p testing --test structure`.
+- `crates/atomforge` is a translation. Keep its functions as they are, so that they can be compared with AtomForge.
 - Imports have names. `use super::*;` is only for test modules.
 - Versions of dependencies are in the `Cargo.toml` of the workspace, once.
 - Comments say why, in plain words. Names say what. Tests are named after what they show, such as
