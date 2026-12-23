@@ -1,14 +1,14 @@
 //! Drives the editor's real window with the real extension.
 #![cfg(target_os = "linux")]
 
-#[path = "../../../tools/extensions/testing.rs"]
-mod testing;
-
 use app::viewer::Viewer;
 use testing::*;
 
-const EXTENSION: (&str, &str, &str) =
-    ("image-viewer", env!("CARGO_BIN_EXE_image-viewer"), include_str!("../extension.json"));
+const EXTENSION: Extension = Extension {
+    id: "image-viewer",
+    program: env!("CARGO_BIN_EXE_image-viewer"),
+    manifest: include_str!("../extension.json"),
+};
 
 fn has(color: [u8; 3]) -> impl Fn([u8; 4]) -> bool {
     move |p| (0..3).all(|i| p[i].abs_diff(color[i]) < 15)
@@ -24,7 +24,7 @@ fn place(t: &mut Test) -> String {
 
 #[test]
 fn adding_it_and_looking_around() {
-    let mut t = Test::new("image");
+    let mut t = EXTENSION.offered("image");
     std::fs::write(t.folder.join("photo.png"), include_bytes!("fixtures/a.png")).unwrap();
     t.open("photo.png");
     assert_eq!(t.notices(), ["photo.png opens with the extension Image Viewer"]);
@@ -67,7 +67,7 @@ fn large_pictures_fit_the_window() {
     let large = image::RgbImage::from_pixel(3000, 1000, image::Rgb(RED));
     let mut content = std::io::Cursor::new(vec![]);
     large.write_to(&mut content, image::ImageFormat::Png).unwrap();
-    let mut t = Test::with("large", "large.png", content.get_ref());
+    let mut t = EXTENSION.with("large", "large.png", content.get_ref());
     t.wait_for_pages();
     assert_eq!(place(&mut t), "3000 × 1000  30%");
     let scale = t.screenshot().width() as f32 / 900.;
@@ -87,7 +87,7 @@ fn zooming_with_mouse_and_buttons() {
         image::RgbImage::from_fn(800, 500, |x, y| image::Rgb(if x >= 400 && y >= 250 { BLUE } else { RED }));
     let mut content = std::io::Cursor::new(vec![]);
     quarters.write_to(&mut content, image::ImageFormat::Png).unwrap();
-    let mut t = Test::with("zoom", "quarters.png", content.get_ref());
+    let mut t = EXTENSION.with("zoom", "quarters.png", content.get_ref());
     t.wait_for_pages();
     assert_eq!(place(&mut t), "800 × 500  100%");
     // What is under the mouse stays there, so only blue is left.
@@ -112,7 +112,7 @@ fn zooming_with_mouse_and_buttons() {
 
 #[test]
 fn moving_pictures_move_only_in_view() {
-    let mut t = Test::with("moving", "moving.gif", include_bytes!("fixtures/moving.gif"));
+    let mut t = EXTENSION.with("moving", "moving.gif", include_bytes!("fixtures/moving.gif"));
     t.wait_for_pages();
     for (frame, color) in [(1, GREEN), (2, BLUE), (0, RED), (1, GREEN)] {
         t.wait("the next frame", |t| t.view(Viewer::frame) == Some(frame));
@@ -133,7 +133,7 @@ fn moving_pictures_move_only_in_view() {
 
 #[test]
 fn drawings_are_texts_with_a_preview() {
-    let mut t = Test::new("drawing");
+    let mut t = EXTENSION.offered("drawing");
     let drawing = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><path d="M0 0h200v100H0z" fill="red"/></svg>"#;
     std::fs::write(t.folder.join("icon.svg"), drawing).unwrap();
     t.open("icon.svg");

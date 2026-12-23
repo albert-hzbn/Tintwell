@@ -5,33 +5,28 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-containr = { version = "0.1", features = ["mkv", "mp4"] }
-extension = { path = "../../crates/extension" }
-fast_image_resize = "6"
-re_mp4 = "0.6"
+containr = { workspace = true, features = ["mkv", "mp4"] }
+extension.workspace = true
+fast_image_resize.workspace = true
+re_mp4.workspace = true
 # Its parts in assembly would need another program to build.
-re_rav1d = { version = "0.1", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
-rusty_h264 = "0.19"
-rusty_h265 = "1"
-rusty-opus = "1.2"
-rusty_vp9 = "0.4"
-vp8-decoder = "0.1"
-
-[dependencies.symphonia]
-version = "0.6"
-default-features = false
-features = ["aac", "flac", "mp3", "vorbis"]
+re_rav1d = { workspace = true, features = ["bitdepth_8", "bitdepth_16"] }
+rusty_h264.workspace = true
+rusty_h265.workspace = true
+rusty-opus.workspace = true
+rusty_vp9.workspace = true
+vp8-decoder.workspace = true
+symphonia = { workspace = true, features = ["aac", "flac", "mp3", "vorbis"] }
 
 # Loaded when needed, so that building takes no system packages and playing works without sound.
 [target.'cfg(target_os = "linux")'.dependencies]
-libloading = "0.8"
+libloading.workspace = true
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
-cpal = "0.18"
+cpal.workspace = true
 
 [dev-dependencies]
-app = { path = "../../crates/app" }
-gpui = { version = "=0.3.0", default-features = false, features = ["test-support"] }
-gpui_platform = { version = "=0.3.0", default-features = false, features = ["test-support"] }
-gpui_renderer_wgpu = "=0.3.0"
-image = { version = "0.25", default-features = false, features = ["png"] }
+testing.workspace = true
+gpui.workspace = true
+image.workspace = true
+app.workspace = true

@@ -5,14 +5,13 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-atomforge = { path = "../../crates/atomforge" }
-extension = { path = "../../crates/extension" }
-glam = "0.30"
-space = { path = "../../crates/space" }
+atomforge.workspace = true
+extension.workspace = true
+glam.workspace = true
+space.workspace = true
 
 [dev-dependencies]
-app = { path = "../../crates/app" }
-gpui = { version = "=0.3.0", default-features = false, features = ["test-support"] }
-gpui_platform = { version = "=0.3.0", default-features = false, features = ["test-support"] }
-gpui_renderer_wgpu = "=0.3.0"
-image = { version = "0.25", default-features = false }
+testing.workspace = true
+gpui.workspace = true
+image.workspace = true
+app.workspace = true

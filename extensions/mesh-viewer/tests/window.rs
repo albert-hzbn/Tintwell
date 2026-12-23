@@ -1,22 +1,21 @@
 //! Drives the editor's real window with the real extension.
 #![cfg(target_os = "linux")]
 
-#[path = "../../../tools/extensions/testing.rs"]
-mod testing;
-
 use app::viewer::Viewer;
 use testing::*;
 
-const EXTENSION: (&str, &str, &str) =
-    ("mesh-viewer", env!("CARGO_BIN_EXE_mesh-viewer"), include_str!("../extension.json"));
+const EXTENSION: Extension = Extension {
+    id: "mesh-viewer",
+    program: env!("CARGO_BIN_EXE_mesh-viewer"),
+    manifest: include_str!("../extension.json"),
+};
 
 fn wait(t: &mut Test) {
     t.wait("the picture", |t| t.view(|v| v.is_shown() && v.is_sharp() && v.pictures() > 0) == Some(true));
 }
 
-fn open(name: &'static str, files: &[&str]) -> Test {
-    let mut t = Test::new(name);
-    t.store().add_shipped(EXTENSION.0).unwrap();
+fn open(name: &str, files: &[&str]) -> Test {
+    let mut t = EXTENSION.added(name);
     let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     for file in files {
         std::fs::copy(from.join(file), t.folder.join(file)).unwrap();
@@ -70,8 +69,7 @@ fn steps_of_a_simulation() {
 /// The parts of a file on a host are fetched when they are needed.
 #[test]
 fn a_simulation_on_a_host() {
-    let mut t = Test::new("host");
-    t.store().add_shipped(EXTENSION.0).unwrap();
+    let mut t = EXTENSION.added("host");
     let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let there = t.folder.join("there");
     std::fs::create_dir(&there).unwrap();
@@ -79,8 +77,7 @@ fn a_simulation_on_a_host() {
         std::fs::copy(from.join(file), there.join(file)).unwrap();
     }
     let ssh = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/app/tests/fixtures/ssh");
-    let workspace = t.workspace.clone();
-    t.cx.update(|cx| workspace.update(cx, |w, _| w.use_ssh(ssh, "/dev/null".into())));
+    t.change(|w, _, _| w.use_ssh(ssh, "/dev/null".into()));
     t.keys("ctrl-alt-o");
     t.type_text("box");
     t.keys("enter");
@@ -109,7 +106,7 @@ fn flat_things_are_seen_from_the_front() {
 
 #[test]
 fn a_broken_file_says_so() {
-    let mut t = Test::with("broken", "broken.vtu", b"<VTKFile type=\"UnstructuredGrid\">");
+    let mut t = EXTENSION.with("broken", "broken.vtu", b"<VTKFile type=\"UnstructuredGrid\">");
     t.wait("the message", |t| {
         t.view(Viewer::problem).flatten().is_some_and(|p| p.contains("nothing to show"))
     });

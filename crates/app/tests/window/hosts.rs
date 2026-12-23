@@ -1,0 +1,278 @@
+//! Files, terminals and saved logins on other computers, with a stand-in for `ssh`.
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+use testing::Test;
+
+#[cfg(unix)]
+#[test]
+fn working_on_another_computer() {
+    let mut t = Test::new("ssh", "local.txt", "local\n");
+    t.use_plain_shell();
+    let host = t.folder.canonicalize().unwrap().join("host");
+    std::fs::create_dir_all(host.join("src")).unwrap();
+    std::fs::write(host.join("src/main.rs"), "fn main() {}\n").unwrap();
+    let config = t.folder.join("ssh-config");
+    let login = t.folder.join("logged-in");
+    std::fs::write(&config, format!("Host locked:{} other *.example\n", login.display())).unwrap();
+    let program = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ssh");
+    t.change(|w, _, _| w.use_ssh(program, config));
+
+    // This host wants a password, which only ssh itself gets to see.
+    t.keys("ctrl-alt-o");
+    assert_eq!(t.offered().len(), 2);
+    t.keys("l o c k e d enter");
+    t.wait("the question", |t| t.screen().contains("password:"));
+    t.keys("s e c r e t enter");
+    t.wait("the captcha", |t| t.screen().contains("K7Q:"));
+    t.type_text("K7Q");
+    t.keys("enter");
+    t.wait("the second factor", |t| t.screen().contains("One-time code:"));
+    t.type_text("123456");
+    t.screenshot();
+    t.keys("enter");
+    t.wait("the home folder", |t| t.browsing());
+    let path = host.to_str().unwrap().to_owned();
+    t.type_text(&path);
+    t.keys("enter");
+    t.wait("the folder", |t| t.browsing() && t.offered().iter().any(|n| n == "src/"));
+    assert_eq!(t.offered(), ["Open this folder", "../", "src/"]);
+    t.keys("enter");
+    t.wait("its files", |t| t.tree() == ["src"]);
+    t.keys("down right");
+    t.wait("the files inside", |t| t.tree() == ["src", "  main.rs"]);
+    t.keys("ctrl-p");
+    t.wait("all files", |t| t.browsing() && t.offered() == ["src/main.rs"]);
+    t.keys("escape down enter");
+    t.wait("the file", |t| t.text() == "fn main() {}\n");
+
+    t.keys("x ctrl-s y");
+    t.wait("the save", |t| t.on_disk("host/src/main.rs") == "xfn main() {}\n");
+    assert!(t.titles().iter().any(|n| n == "main.rs •"), "what was typed since is not saved");
+    t.keys("ctrl-s");
+    t.wait("the second save", |t| t.titles().iter().any(|n| n == "main.rs"));
+    assert_eq!(t.on_disk("host/src/main.rs"), "xyfn main() {}\n");
+
+    // Opening it again goes to its tab, whatever is on the host.
+    t.keys("ctrl-n ctrl-shift-e enter");
+    assert_eq!(t.text(), "xyfn main() {}\n", "at once");
+    std::fs::write(host.join("src/main.rs"), "theirs\n").unwrap();
+    t.keys("z ctrl-s");
+    t.wait("the warning", |t| t.notices().iter().any(|n| n.contains("another program")));
+    assert_eq!(t.on_disk("host/src/main.rs"), "theirs\n");
+
+    // New texts and terminals belong to the host too.
+    t.keys("ctrl-n n e w ctrl-s");
+    t.type_text("new.txt");
+    t.keys("enter");
+    t.wait("the new file", |t| host.join("new.txt").exists() && t.titles().iter().any(|n| n == "new.txt"));
+    assert_eq!(t.on_disk("host/new.txt"), "new");
+    t.wait("the new file in the tree", |t| t.tree() == ["src", "  main.rs", "new.txt"]);
+    t.screenshot();
+    t.keys("ctrl-shift-`");
+    t.wait("the remote shell", |t| t.screen().contains("Welcome to locked"));
+    t.type_text("pwd");
+    t.keys("enter");
+    t.wait("the remote folder", |t| t.screen().contains(&path));
+
+    t.keys("ctrl-alt-d");
+    assert!(t.work(|w, _| w.remote_host().is_none()));
+    t.wait("this computer's files", |t| t.tree().iter().any(|n| n == "local.txt"));
+    t.keys("ctrl-alt-o");
+    t.type_text("unknown");
+    t.keys("enter");
+    t.wait("the failure", |t| t.notices().iter().any(|n| n.contains("Could not resolve")));
+}
+
+#[cfg(unix)]
+#[test]
+fn saved_hosts() {
+    let mut t = Test::new("hosts", "a.txt", "");
+    let host = t.folder.canonicalize().unwrap().join("host");
+    std::fs::create_dir_all(&host).unwrap();
+    std::fs::write(host.join("page.html"), "").unwrap();
+    let file = t.folder.join("ssh.json");
+    let ssh = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ssh");
+    let (workspace, saved) = (t.workspace.clone(), file.clone());
+    t.cx.update(|cx| {
+        workspace.update(cx, |w, _| {
+            w.use_ssh(ssh, "/dev/null".into());
+            w.use_hosts(saved, env!("CARGO_BIN_EXE_tintwell").into());
+        })
+    });
+
+    // The menu opens the file, with an example to change.
+    t.keys("ctrl-alt-h");
+    assert!(t.text().contains("\"name\": \"Example\""), "{}", t.text());
+    let login = t.folder.join("logged-in");
+    let content = serde_json::json!({ "hosts": [{
+        "name": "My server", "host": format!("vault:{}", login.display()), "user": "me",
+        "folder": host, "password": "pass word",
+    }] });
+    std::fs::write(&file, content.to_string()).unwrap();
+    t.keys("ctrl-k u ctrl-alt-o");
+    assert_eq!(t.offered(), ["My server", "Add a host…", "Edit all hosts"]);
+    t.screenshot();
+    // No question is asked, and the saved folder opens.
+    t.keys("enter");
+    t.wait("the host's folder", |t| t.tree() == ["page.html"]);
+    assert_eq!(t.notices(), [""; 0]);
+    assert!(login.exists());
+    t.keys("ctrl-alt-d");
+
+    // Another host can be saved after connecting to it.
+    t.keys("ctrl-alt-o");
+    t.type_text("me@box");
+    t.keys("enter");
+    t.wait("the offer", |t| t.notices().iter().any(|n| n == "Save me@box for the next time?"));
+    t.keys("escape");
+    t.click_button();
+    t.keys("ctrl-alt-o");
+    assert_eq!(t.offered(), ["My server", "me@box", "Add a host…", "Edit all hosts"]);
+    t.keys("escape");
+
+    // A wrong password leads to the usual question instead of trying again.
+    std::fs::remove_file(&login).unwrap();
+    std::fs::write(&file, content.to_string().replace("pass word", "wrong")).unwrap();
+    t.keys("ctrl-alt-d ctrl-alt-o enter");
+    t.wait("the terminal", |t| t.notices().iter().any(|n| n.contains("Answer in the terminal")));
+    // A mistake in the file is explained.
+    std::fs::write(&file, "{ \"hosts\": [ }").unwrap();
+    t.keys("ctrl-alt-o");
+    assert!(t.notices().iter().any(|n| n.contains("line 1 column 14")), "{:?}", t.notices());
+}
+
+#[cfg(unix)]
+#[test]
+fn all_hosts_are_in_one_file() {
+    let mut t = Test::new("one-file", "a.txt", "");
+    let (file, config) = (t.folder.join("ssh.json"), t.folder.join("config"));
+    let from_vs_code =
+        "Host prod\n  HostName 10.0.0.5\n  User root\n  ProxyJump gate\nHost gate\n  Port 2200\n";
+    std::fs::write(&config, from_vs_code).unwrap();
+    let ssh = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ssh");
+    let (workspace, saved, used) = (t.workspace.clone(), file.clone(), config.clone());
+    t.cx.update(|cx| {
+        workspace.update(cx, |w, _| {
+            w.use_ssh(ssh, used);
+            w.use_hosts(saved, env!("CARGO_BIN_EXE_tintwell").into());
+        })
+    });
+    let hosts = || -> serde_json::Value {
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&file).unwrap()).unwrap()["hosts"].take()
+    };
+    let line = |t: &mut Test| {
+        let line = t.position().0 as usize;
+        t.text().lines().nth(line).unwrap().trim().to_owned()
+    };
+
+    // Those from the ssh configuration are in the file as soon as they are in the list.
+    t.keys("ctrl-alt-o");
+    assert_eq!(t.offered(), ["prod", "gate", "Add a host…", "Edit all hosts"]);
+    let prod = serde_json::json!({ "name": "prod", "host": "10.0.0.5", "user": "root", "proxyJump": "gate" });
+    let gate = serde_json::json!({ "name": "gate", "host": "gate", "port": 2200 });
+    assert_eq!(hosts(), serde_json::json!([prod, gate]));
+    t.screenshot();
+    // Edit goes to the host in the file, and what is changed there counts.
+    t.keys("down ctrl-e");
+    assert_eq!(line(&mut t), "\"name\": \"gate\",");
+    t.keys("end shift-home");
+    t.type_text("\"name\": \"door\",");
+    // Nothing is added to a file with unsaved changes.
+    t.keys("ctrl-alt-a");
+    assert!(t.notices().iter().any(|n| n.contains("Save the changes")), "{:?}", t.notices());
+    assert_eq!(hosts().as_array().unwrap().len(), 2);
+    t.keys("ctrl-s ctrl-alt-o");
+    assert_eq!(t.offered(), ["prod", "door", "Add a host…", "Edit all hosts"], "gate does not come back");
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), from_vs_code);
+
+    // A new one is added to the same file, and the tab that is open already goes there.
+    t.keys("up up enter");
+    assert_eq!(line(&mut t), "\"name\": \"New host\",");
+    assert_eq!(hosts()[2]["name"], "New host");
+    t.keys("ctrl-alt-h");
+    assert_eq!(t.titles(), ["a.txt", "ssh.json"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_login_that_ends_says_why() {
+    let mut t = Test::new("ssh-ends", "a.txt", "");
+    let program = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ssh");
+    t.change(|w, _, _| w.use_ssh(program, "/dev/null".into()));
+    t.keys("ctrl-alt-o");
+    t.type_text("locked:/no/such/file");
+    t.keys("enter");
+    t.wait("the question", |t| t.screen().contains("password:"));
+    t.type_text("wrong");
+    t.keys("enter");
+    t.wait("the reason", |t| t.notices().iter().any(|n| n.contains("The login ended")));
+    assert!(!t.notices().iter().any(|n| n.contains("wrong")), "what was typed is not repeated");
+}
+
+/// With a server whose key ssh does not know yet: `SSH_PROGRAM=path SSH_HOST=name cargo test ...`.
+/// `SSH_PROGRAM` may be a script that adds options such as `-F`.
+#[cfg(unix)]
+#[test]
+#[ignore = "needs an SSH server"]
+fn a_real_ssh_server() {
+    let mut t = Test::new("real-ssh", "a.txt", "");
+    t.use_plain_shell();
+    let host = t.folder.canonicalize().unwrap().join("host");
+    std::fs::create_dir_all(&host).unwrap();
+    // Large, to go through ssh's buffers many times.
+    let content = "Grüße 👋 \\ ' \" $HOME\n".repeat(200_000);
+    std::fs::write(host.join("big file.txt"), &content).unwrap();
+    let program = PathBuf::from(std::env::var("SSH_PROGRAM").unwrap());
+    t.change(|w, _, _| w.use_ssh(program, "/dev/null".into()));
+    t.keys("ctrl-alt-o");
+    t.type_text(&std::env::var("SSH_HOST").unwrap());
+    t.keys("enter");
+    t.wait("the question about the new host", |t| t.screen().contains("(yes/no"));
+    t.type_text("yes");
+    t.keys("enter");
+    t.wait("the home folder", |t| t.browsing());
+    t.type_text(host.to_str().unwrap());
+    t.keys("enter");
+    t.wait("the folder", |t| t.browsing() && t.offered().iter().any(|n| n == "big file.txt"));
+    t.type_text("big");
+    let start = Instant::now();
+    t.keys("enter");
+    t.wait("the file", |t| t.text().len() == content.len());
+    println!("opened {} MB in {:.2?}", content.len() >> 20, start.elapsed());
+    assert!(t.text() == content);
+    t.screenshot();
+    let start = Instant::now();
+    t.keys("x ctrl-s");
+    t.wait("the save", |t| !t.titles().iter().any(|n| n.contains('•')));
+    println!("saved in {:.2?}", start.elapsed());
+    assert!(t.on_disk("host/big file.txt") == format!("x{content}"));
+    t.keys("ctrl-shift-`");
+    t.type_text("echo $SSH_CONNECTION");
+    t.keys("enter");
+    t.wait("the remote shell", |t| t.screen().contains("127.0.0.1 "));
+    t.keys("ctrl-alt-d");
+    t.wait("the remote shells to end", |t| t.terminals() == 0);
+}
+
+/// With a file of saved hosts, connects to the first one without any question:
+/// `SSH_PROGRAM=path SSH_HOSTS=file cargo test ...`.
+#[cfg(unix)]
+#[test]
+#[ignore = "needs an SSH server with a password"]
+fn a_real_saved_password() {
+    let mut t = Test::new("real-password", "a.txt", "");
+    let program = PathBuf::from(std::env::var("SSH_PROGRAM").unwrap());
+    let hosts = PathBuf::from(std::env::var("SSH_HOSTS").unwrap());
+    let workspace = t.workspace.clone();
+    t.cx.update(|cx| {
+        workspace.update(cx, |w, _| {
+            w.use_ssh(program, "/dev/null".into());
+            w.use_hosts(hosts, env!("CARGO_BIN_EXE_tintwell").into());
+        })
+    });
+    t.keys("ctrl-alt-o enter");
+    t.wait("an answer", |t| t.browsing() || !t.notices().is_empty());
+    assert_eq!(t.notices(), [""; 0]);
+}

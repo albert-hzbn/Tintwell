@@ -331,11 +331,11 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_platform",
- "gpui_renderer_wgpu",
  "ignore",
  "image",
  "serde_json",
  "syntax",
+ "testing",
  "text",
 ]
 
@@ -3416,12 +3416,11 @@ dependencies = [
  "extension",
  "fast_image_resize",
  "gpui",
- "gpui_platform",
- "gpui_renderer_wgpu",
  "heifer",
  "image",
  "jxl-oxide",
  "resvg",
+ "testing",
 ]
 
 [[package]]
@@ -4111,11 +4110,10 @@ dependencies = [
  "extension",
  "flate2",
  "gpui",
- "gpui_platform",
- "gpui_renderer_wgpu",
  "image",
  "lz4_flex",
  "space",
+ "testing",
 ]
 
 [[package]]
@@ -4324,12 +4322,11 @@ dependencies = [
  "base64 0.22.1",
  "extension",
  "gpui",
- "gpui_platform",
- "gpui_renderer_wgpu",
  "image",
  "pulldown-cmark",
  "serde",
  "serde_json",
+ "testing",
 ]
 
 [[package]]
@@ -5023,11 +5020,10 @@ dependencies = [
  "app",
  "extension",
  "gpui",
- "gpui_platform",
- "gpui_renderer_wgpu",
  "hayro",
  "image",
  "serde_json",
+ "testing",
 ]
 
 [[package]]
@@ -6728,10 +6724,9 @@ dependencies = [
  "extension",
  "glam",
  "gpui",
- "gpui_platform",
- "gpui_renderer_wgpu",
  "image",
  "space",
+ "testing",
 ]
 
 [[package]]
@@ -7071,6 +7066,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "testing"
+version = "0.1.0"
+dependencies = [
+ "app",
+ "extension",
+ "gpui",
+ "gpui_platform",
+ "gpui_renderer_wgpu",
+ "image",
+ "serde_json",
 ]
 
 [[package]]
@@ -7628,9 +7636,8 @@ dependencies = [
  "extension",
  "glam",
  "gpui",
- "gpui_platform",
- "gpui_renderer_wgpu",
  "image",
+ "testing",
 ]
 
 [[package]]
@@ -7681,8 +7688,6 @@ dependencies = [
  "extension",
  "fast_image_resize",
  "gpui",
- "gpui_platform",
- "gpui_renderer_wgpu",
  "image",
  "libloading",
  "re_mp4",
@@ -7692,6 +7697,7 @@ dependencies = [
  "rusty_h265",
  "rusty_vp9",
  "symphonia",
+ "testing",
  "vp8-decoder",
 ]
 

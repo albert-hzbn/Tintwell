@@ -2,17 +2,17 @@
 #![cfg(target_os = "linux")]
 
 mod common;
-#[path = "../../../tools/extensions/testing.rs"]
-mod testing;
-
 use std::{path::Path, time::Instant};
 
 use app::viewer::Viewer;
 use gpui::{PlatformInput, ScrollDelta, ScrollEvent, point, px};
 use testing::*;
 
-const EXTENSION: (&str, &str, &str) =
-    ("pdf-reader", env!("CARGO_BIN_EXE_pdf-reader"), include_str!("../extension.json"));
+const EXTENSION: Extension = Extension {
+    id: "pdf-reader",
+    program: env!("CARGO_BIN_EXE_pdf-reader"),
+    manifest: include_str!("../extension.json"),
+};
 
 fn is_red(p: [u8; 4]) -> bool {
     p[0] > 240 && p[1] < 20 && p[2] < 20
@@ -24,7 +24,7 @@ fn is_yellow(p: [u8; 4]) -> bool {
 
 #[test]
 fn adding_using_and_removing_it() {
-    let mut t = Test::new("life");
+    let mut t = EXTENSION.offered("life");
     std::fs::write(t.folder.join("file.pdf"), common::pdf(&[&["Hello"]])).unwrap();
     t.open("file.pdf");
     assert_eq!(t.notices(), ["file.pdf opens with the extension PDF Reader"]);
@@ -64,7 +64,7 @@ fn adding_using_and_removing_it() {
 #[test]
 fn moving_through_a_long_file() {
     let pages = vec![&["Page"][..]; 300];
-    let mut t = Test::with("long", "file.pdf", &common::pdf(&pages));
+    let mut t = EXTENSION.with("long", "file.pdf", &common::pdf(&pages));
     t.wait_for_pages();
     assert_eq!((t.page(), t.view(Viewer::page_count)), (1, Some(300)));
     t.keys("end");
@@ -94,7 +94,7 @@ fn moving_through_a_long_file() {
 
 #[test]
 fn finding_and_copying_text() {
-    let mut t = Test::with(
+    let mut t = EXTENSION.with(
         "text",
         "file.pdf",
         &common::pdf(&[&["Hello wide world", "world"], &["Nothing"], &["A world more"]]),
@@ -127,7 +127,7 @@ fn finding_and_copying_text() {
 #[test]
 fn nothing_changes_the_file() {
     let content = common::pdf(&[&["Hello world"]]);
-    let mut t = Test::with("read-only", "file.pdf", &content);
+    let mut t = EXTENSION.with("read-only", "file.pdf", &content);
     t.wait_for_pages();
     t.keys("ctrl-a");
     t.wait("the text", |t| t.view(Viewer::is_reading_text) == Some(false));
@@ -149,7 +149,7 @@ fn nothing_changes_the_file() {
 
 #[test]
 fn a_password_and_a_crash() {
-    let mut t = Test::with("password", "file.pdf", include_bytes!("fixtures/locked.pdf"));
+    let mut t = EXTENSION.with("password", "file.pdf", include_bytes!("fixtures/locked.pdf"));
     t.wait("the question", |t| t.view(|v| v.problem()).flatten().is_some());
     assert_eq!(t.view(|v| v.problem()).unwrap().unwrap(), "This file needs a password.");
     t.type_text("wrong");
@@ -173,7 +173,7 @@ fn a_password_and_a_crash() {
 
 #[test]
 fn a_file_that_is_no_pdf() {
-    let mut t = Test::with("broken", "file.pdf", b"hello");
+    let mut t = EXTENSION.with("broken", "file.pdf", b"hello");
     t.wait("the reason", |t| t.view(|v| v.problem()).flatten().is_some());
     let problem = t.view(|v| v.problem()).unwrap().unwrap();
     assert!(problem.contains("not a PDF file"), "{problem}");
@@ -185,12 +185,11 @@ fn a_file_that_is_no_pdf() {
 /// Files on a host are copied here to be shown, and the copy goes away with the tab.
 #[test]
 fn a_file_on_a_host() {
-    let mut t = Test::with("host", "file.pdf", &common::pdf(&[&["From afar"]]));
+    let mut t = EXTENSION.with("host", "file.pdf", &common::pdf(&[&["From afar"]]));
     t.wait_for_pages();
     t.keys("ctrl-w");
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/app/tests/fixtures/ssh");
-    let workspace = t.workspace.clone();
-    t.cx.update(|cx| workspace.update(cx, |w, _| w.use_ssh(fixture, "/dev/null".into())));
+    t.change(|w, _, _| w.use_ssh(fixture, "/dev/null".into()));
     t.keys("ctrl-alt-o");
     t.type_text("box");
     t.keys("enter");
@@ -211,7 +210,7 @@ fn a_file_on_a_host() {
 fn a_real_file() {
     let content = std::fs::read(std::env::var("PDF").unwrap()).unwrap();
     let start = Instant::now();
-    let mut t = Test::with("real", "file.pdf", &content);
+    let mut t = EXTENSION.with("real", "file.pdf", &content);
     t.wait_for_pages();
     println!("first page after {:?}", start.elapsed());
     t.keys("pagedown pagedown pagedown");

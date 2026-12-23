@@ -1,14 +1,14 @@
 //! Drives the editor's real window with the real extension.
 #![cfg(target_os = "linux")]
 
-#[path = "../../../tools/extensions/testing.rs"]
-mod testing;
-
 use app::viewer::Viewer;
 use testing::*;
 
-const EXTENSION: (&str, &str, &str) =
-    ("structure-viewer", env!("CARGO_BIN_EXE_structure-viewer"), include_str!("../extension.json"));
+const EXTENSION: Extension = Extension {
+    id: "structure-viewer",
+    program: env!("CARGO_BIN_EXE_structure-viewer"),
+    manifest: include_str!("../extension.json"),
+};
 
 const SALT: &str = "NaCl\n5.64\n1 0 0\n0 1 0\n0 0 1\nNa Cl\n4 4\nDirect\n0 0 0\n0.5 0.5 0\n0.5 0 0.5\n0 0.5 0.5\n0.5 0 0\n0 0.5 0\n0 0 0.5\n0.5 0.5 0.5\n";
 
@@ -32,7 +32,7 @@ fn picture(t: &mut Test) -> Vec<[u8; 4]> {
 
 #[test]
 fn a_structure_is_text_until_its_preview_is_wanted() {
-    let mut t = Test::with("structure", "POSCAR", SALT.as_bytes());
+    let mut t = EXTENSION.with("structure", "POSCAR", SALT.as_bytes());
     assert!(t.view(|_| ()).is_none(), "it should open as text, to edit it");
     t.keys("ctrl-shift-v");
     wait(&mut t);
@@ -80,7 +80,8 @@ fn a_structure_is_text_until_its_preview_is_wanted() {
 #[test]
 fn steps_and_choices() {
     let frame = |z: u32| format!("2\n\nC 0 0 0\nO 0 {}.2 0\n", 1 + z);
-    let mut t = Test::with("steps", "run.xyz", format!("{}{}{}", frame(0), frame(1), frame(2)).as_bytes());
+    let mut t =
+        EXTENSION.with("steps", "run.xyz", format!("{}{}{}", frame(0), frame(1), frame(2)).as_bytes());
     t.keys("ctrl-shift-v");
     wait(&mut t);
     assert_eq!(t.view(|v| (v.step(), v.steps())), Some((0, 3)));
@@ -102,7 +103,7 @@ fn steps_and_choices() {
 
 #[test]
 fn a_file_without_a_structure_says_so() {
-    let mut t = Test::with("none", "run.log", b"nothing here\n");
+    let mut t = EXTENSION.with("none", "run.log", b"nothing here\n");
     t.keys("ctrl-shift-v");
     t.wait("the message", |t| t.view(Viewer::problem).flatten().is_some_and(|p| p.contains("no structure")));
 }

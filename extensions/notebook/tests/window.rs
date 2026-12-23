@@ -1,15 +1,15 @@
 //! Drives the editor's real window with the real extension and a real Python.
 #![cfg(target_os = "linux")]
 
-#[path = "../../../tools/extensions/testing.rs"]
-mod testing;
-
 use app::notebook::NotebookView;
 use extension::notebook::{Kind, State};
 use testing::*;
 
-const EXTENSION: (&str, &str, &str) =
-    ("notebook", env!("CARGO_BIN_EXE_notebook"), include_str!("../extension.json"));
+const EXTENSION: Extension = Extension {
+    id: "notebook",
+    program: env!("CARGO_BIN_EXE_notebook"),
+    manifest: include_str!("../extension.json"),
+};
 const PHASE: &str = include_str!("fixtures/phase.ipynb");
 
 fn look<T>(t: &mut Test, look: impl FnOnce(&NotebookView, &gpui::App) -> T) -> Option<T> {
@@ -27,9 +27,8 @@ fn wait(t: &mut Test) {
     });
 }
 
-fn open(name: &'static str, content: &str) -> Test {
-    let mut t = Test::new(name);
-    t.store().add_shipped(EXTENSION.0).unwrap();
+fn open(name: &str, content: &str) -> Test {
+    let mut t = EXTENSION.added(name);
     std::fs::write(t.folder.join("a.ipynb"), content).unwrap();
     t.open("a.ipynb");
     wait(&mut t);
@@ -154,14 +153,12 @@ fn long_work_can_be_stopped() {
 
 #[test]
 fn a_notebook_on_a_host() {
-    let mut t = Test::new("host");
-    t.store().add_shipped(EXTENSION.0).unwrap();
+    let mut t = EXTENSION.added("host");
     let there = t.folder.join("there");
     std::fs::create_dir(&there).unwrap();
     std::fs::write(there.join("b.ipynb"), PHASE).unwrap();
     let ssh = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/app/tests/fixtures/ssh");
-    let workspace = t.workspace.clone();
-    t.cx.update(|cx| workspace.update(cx, |w, _| w.use_ssh(ssh, "/dev/null".into())));
+    t.change(|w, _, _| w.use_ssh(ssh, "/dev/null".into()));
     t.keys("ctrl-alt-o");
     t.type_text("box");
     t.keys("enter");
@@ -189,7 +186,7 @@ fn it_can_be_seen_as_text() {
     wait(&mut t);
     assert_eq!(look(&mut t, |n, _| n.cells().count()), Some(4));
     // One that is broken says so, and stays a text.
-    let mut t = Test::with("broken", "b.ipynb", b"{ \"cells\": ");
+    let mut t = EXTENSION.with("broken", "b.ipynb", b"{ \"cells\": ");
     t.wait("the message", |t| {
         t.view(|v| v.problem()).flatten().is_some_and(|p| p.contains("not valid JSON"))
     });
@@ -199,7 +196,7 @@ fn it_can_be_seen_as_text() {
 
 #[test]
 fn the_editor_starts_with_a_notebook() {
-    let mut t = Test::start("first", "a.ipynb", PHASE, true);
+    let mut t = EXTENSION.start("first", "a.ipynb", PHASE.as_bytes(), true);
     wait(&mut t);
     assert_eq!(titles(&mut t), ["a.ipynb"]);
     assert_eq!(look(&mut t, |n, _| n.cells().count()), Some(4));

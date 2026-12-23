@@ -1,14 +1,14 @@
 //! Drives the editor's real window with the real extension.
 #![cfg(target_os = "linux")]
 
-#[path = "../../../tools/extensions/testing.rs"]
-mod testing;
-
 use app::viewer::Viewer;
 use testing::*;
 
-const EXTENSION: (&str, &str, &str) =
-    ("video-player", env!("CARGO_BIN_EXE_video-player"), include_str!("../extension.json"));
+const EXTENSION: Extension = Extension {
+    id: "video-player",
+    program: env!("CARGO_BIN_EXE_video-player"),
+    manifest: include_str!("../extension.json"),
+};
 
 fn time(t: &mut Test) -> u32 {
     t.view(Viewer::time).flatten().expect("a video")
@@ -31,7 +31,7 @@ fn picture(t: &mut Test) -> Vec<u8> {
 
 #[test]
 fn adding_it_and_playing() {
-    let mut t = Test::new("video");
+    let mut t = EXTENSION.offered("video");
     std::fs::write(t.folder.join("clip.mp4"), include_bytes!("fixtures/h264.mp4")).unwrap();
     t.open("clip.mp4");
     assert_eq!(t.notices(), ["clip.mp4 opens with the extension Video Player"]);
@@ -76,7 +76,7 @@ fn adding_it_and_playing() {
 
 #[test]
 fn it_pauses_in_the_background() {
-    let mut t = Test::with("background", "clip.webm", include_bytes!("fixtures/vp8.webm"));
+    let mut t = EXTENSION.with("background", "clip.webm", include_bytes!("fixtures/vp8.webm"));
     t.wait_for_pages();
     t.keys("m space");
     t.wait("the time", |t| time(t) > 100);

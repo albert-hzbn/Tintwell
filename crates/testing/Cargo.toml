@@ -1,0 +1,16 @@
+[package]
+name = "testing"
+description = "Drives the editor's real window in tests, without a display"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+app.workspace = true
+extension.workspace = true
+gpui = { workspace = true, features = ["test-support"] }
+gpui_platform = { workspace = true, features = ["test-support"] }
+gpui_renderer_wgpu.workspace = true
+image = { workspace = true, features = ["png"] }
+serde_json.workspace = true

@@ -1,15 +1,15 @@
 //! Drives the editor's real window with the real extension.
 #![cfg(target_os = "linux")]
 
-#[path = "../../../tools/extensions/testing.rs"]
-mod testing;
-
 use app::form::FormView;
 use gpui::Entity;
 use testing::*;
 
-const EXTENSION: (&str, &str, &str) =
-    ("vasp-input", env!("CARGO_BIN_EXE_vasp-input"), include_str!("../extension.json"));
+const EXTENSION: Extension = Extension {
+    id: "vasp-input",
+    program: env!("CARGO_BIN_EXE_vasp-input"),
+    manifest: include_str!("../extension.json"),
+};
 
 const OXIDE: &str = "NiO\n1\n0 2.1 2.1\n2.1 0 2.1\n2.1 2.1 0\nNi O\n1 1\nDirect\n0 0 0\n.5 .5 .5\n";
 
@@ -35,9 +35,8 @@ fn set(t: &mut Test, id: &str, value: &str) {
     wait(t);
 }
 
-fn start(name: &'static str) -> Test {
-    let mut t = Test::new(name);
-    t.store().add_shipped(EXTENSION.0).unwrap();
+fn start(name: &str) -> Test {
+    let mut t = EXTENSION.added(name);
     std::fs::write(t.folder.join("POSCAR"), OXIDE).unwrap();
     t.keys("ctrl-k ctrl-n");
     assert_eq!(t.offered(), ["VASP calculation"]);
@@ -128,8 +127,7 @@ fn changes_by_hand_show_in_the_form() {
 /// On a host, everything comes from there and is saved there.
 #[test]
 fn a_calculation_on_a_host() {
-    let mut t = Test::new("host");
-    t.store().add_shipped(EXTENSION.0).unwrap();
+    let mut t = EXTENSION.added("host");
     let there = t.folder.join("there");
     std::fs::create_dir(&there).unwrap();
     std::fs::write(there.join("POSCAR"), OXIDE).unwrap();

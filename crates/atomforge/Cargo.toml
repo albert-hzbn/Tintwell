@@ -5,4 +5,4 @@ edition.workspace = true
 license = "MIT"
 
 [dependencies]
-glam = "0.30"
+glam.workspace = true
