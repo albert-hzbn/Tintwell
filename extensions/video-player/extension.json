@@ -1,0 +1,9 @@
+{
+  "id": "video-player",
+  "name": "Video Player",
+  "version": "1.0.0",
+  "description": "Plays videos",
+  "program": "video-player",
+  "protocol": 1,
+  "opens": ["mp4", "m4v", "mov", "mkv", "webm", "3gp"]
+}

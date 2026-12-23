@@ -40,7 +40,10 @@ fn pages_are_drawn_and_have_text() {
     let path = file("two.pdf", &common::pdf(&[&["Hello world", "Second line"], &["Office"]]));
     let reader = Reader::new();
     let page = Page { width: 400., height: 500. };
-    assert_eq!(reader.open(1, &path, ""), Answer::Opened { pages: vec![page; 2] });
+    assert_eq!(
+        reader.open(1, &path, ""),
+        Answer::Opened { pages: vec![page; 2], picture: false, frames: vec![], video: None }
+    );
     std::fs::remove_file(path).unwrap(); // It has been read.
 
     let Answer::Drawn { width, height, pixels } =
@@ -96,7 +99,7 @@ fn damaged_files_do_no_harm() {
         }
         content.truncate(content.len() - document as usize % 40 * 10);
         std::fs::write(&path, content).unwrap();
-        if let Answer::Opened { pages } = reader.open(document, &path, "") {
+        if let Answer::Opened { pages, .. } = reader.open(document, &path, "") {
             for page in 0..pages.len() {
                 reader.ask(document, Ask::Draw { page, width: 100, height: 100 });
                 reader.ask(document, Ask::Text { page });

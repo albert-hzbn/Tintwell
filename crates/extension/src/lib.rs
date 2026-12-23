@@ -12,7 +12,7 @@ mod serve;
 mod store;
 
 pub use manifest::{Manifest, PROTOCOL};
-pub use message::{Answer, Ask, Page, Text};
+pub use message::{Answer, Ask, Page, Text, Video};
 pub use process::Process;
 pub use serve::{Session, serve};
 pub use store::{Known, Store};

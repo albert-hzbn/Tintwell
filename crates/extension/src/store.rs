@@ -83,7 +83,16 @@ impl Store {
 
     /// The extension that shows such files, preferring one that was added.
     pub fn for_file(&self, file: &Path) -> Option<Known> {
-        let fits = |known: &Known| known.manifest().is_some_and(|m| m.opens(file));
+        self.find(|m| m.opens(file))
+    }
+
+    /// The same for a text that the user wants to see as a picture or pages.
+    pub fn for_preview(&self, file: &Path) -> Option<Known> {
+        self.find(|m| m.previews(file))
+    }
+
+    fn find(&self, fits: impl Fn(&Manifest) -> bool) -> Option<Known> {
+        let fits = |known: &Known| known.manifest().is_some_and(&fits);
         self.list().into_iter().filter(fits).max_by_key(Known::is_usable)
     }
 
@@ -187,6 +196,7 @@ mod tests {
         let known = store.for_file(Path::new("x/file.ABC")).unwrap();
         assert!(!known.is_usable() && !known.has_update());
         assert!(store.for_file(Path::new("abc")).is_none());
+        assert!(store.for_preview(Path::new("file.abc")).is_none(), "the manifest does not name previews");
 
         let manifest = store.add_shipped("one").unwrap();
         assert!(store.program(&manifest).is_file());

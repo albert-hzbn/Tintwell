@@ -43,15 +43,39 @@ pub enum Ask {
     Text {
         page: usize,
     },
+    /// Show what a video shows now, with this size in pixels.
+    Watch {
+        width: u32,
+        height: u32,
+    },
+    /// Let a video go on, or stop it where it is.
+    Play {
+        on: bool,
+    },
+    /// Go to a time in a video, in milliseconds.
+    Seek {
+        to: u32,
+    },
+    /// How loud a video is, from 0 to 100.
+    Volume {
+        percent: u32,
+    },
     /// Forget the file. This has no answer.
     Close,
 }
 
-/// The size of a page in points, which are 1/72 inch.
+/// The size of a page in points, which are 1/72 inch, or of a picture in pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Page {
     pub width: f32,
     pub height: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Video {
+    /// In milliseconds.
+    pub duration: u32,
+    pub has_sound: bool,
 }
 
 /// The text of a page in reading order, for finding and copying it.
@@ -87,6 +111,16 @@ impl Text {
 pub enum Answer {
     Opened {
         pages: Vec<Page>,
+        /// The only page is a picture, and its size is in pixels.
+        #[serde(default)]
+        picture: bool,
+        /// For a picture that moves, how long each of its frames stays, in milliseconds. The editor asks
+        /// for the frames as if they were pages.
+        #[serde(default)]
+        frames: Vec<u32>,
+        /// For a video. The editor then asks to watch it instead of asking for pages.
+        #[serde(default)]
+        video: Option<Video>,
     },
     /// The file needs a password, or another one.
     NeedsPassword,
@@ -98,6 +132,21 @@ pub enum Answer {
         pixels: Vec<u8>,
     },
     Text(Text),
+    /// What a video shows. The pixels follow as for `Drawn`. There are none, and no size, if the picture is
+    /// the same as in the answer before.
+    Shown {
+        width: u32,
+        height: u32,
+        /// The time in the video, in milliseconds.
+        at: u32,
+        playing: bool,
+        /// In how many milliseconds to ask again. None if nothing changes by itself.
+        again: Option<u32>,
+        #[serde(skip)]
+        pixels: Vec<u8>,
+    },
+    /// The video does what it was told.
+    Done,
     Failed {
         reason: String,
     },

@@ -44,6 +44,7 @@ actions!(
         ToggleFullScreen,
         ToggleFileTree,
         ShowExtensions,
+        OpenPreview,
         MinimizeWindow,
         MaximizeWindow,
         ToggleLineNumbers,
@@ -244,6 +245,9 @@ pub fn menus() -> Vec<Menu> {
                     "File Tree", "secondary-shift-e" => ToggleFileTree;
                     "Extensions…", "secondary-shift-x" => ShowExtensions;
                 }
+                OUTSIDE_TERMINAL {
+                    "Open Preview", "secondary-shift-v" => OpenPreview;
+                }
                 ANYWHERE {
                     "Zoom In", "secondary-=" => ZoomIn;
                     "Zoom Out", "secondary--" => ZoomOut;
@@ -392,6 +396,9 @@ pub fn bind_keys(cx: &mut App) {
     crate::bind(cx, "ctrl-tab", Box::new(NextTab), ANYWHERE);
     crate::bind(cx, "ctrl-shift-tab", Box::new(PreviousTab), ANYWHERE);
     crate::bind(cx, "secondary-+", Box::new(ZoomIn), ANYWHERE);
+    // The keys of the number pad have names on Linux.
+    crate::bind(cx, "secondary-add", Box::new(ZoomIn), ANYWHERE);
+    crate::bind(cx, "secondary-subtract", Box::new(ZoomOut), ANYWHERE);
     if !cfg!(target_os = "macos") {
         crate::bind(cx, "ctrl-f4", Box::new(CloseTab), OUTSIDE_TERMINAL);
         crate::bind(cx, "ctrl-alt-up", Box::new(AddCursorAbove), IN_DOCUMENT);

@@ -36,7 +36,9 @@ impl Process {
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         // The environment may hold keys and passwords, which are none of its business.
         command.env_clear();
-        for name in ["HOME", "LANG", "PATH", "TMPDIR", "SystemRoot", "TEMP", "USERPROFILE"] {
+        // The last one is where sound goes on Linux.
+        for name in ["HOME", "LANG", "PATH", "TMPDIR", "SystemRoot", "TEMP", "USERPROFILE", "XDG_RUNTIME_DIR"]
+        {
             if let Some(value) = std::env::var_os(name) {
                 command.env(name, value);
             }
@@ -123,19 +125,23 @@ fn spawn(command: &mut Command) -> io::Result<Child> {
 /// Answers come from another program, so nothing in them is taken for granted.
 fn checked(answer: Answer, bytes: Vec<u8>) -> Answer {
     let valid = match &answer {
-        Answer::Opened { pages } => {
+        Answer::Opened { pages, picture, .. } => {
             let fine = |size: f32| size.is_finite() && size > 0.;
-            pages.iter().all(|p| fine(p.width) && fine(p.height))
+            (!picture || pages.len() == 1) && pages.iter().all(|p| fine(p.width) && fine(p.height))
         }
         Answer::Drawn { width, height, .. } => {
             *width > 0 && *height > 0 && *width as usize * *height as usize * 4 == bytes.len()
         }
+        Answer::Shown { width, height, .. } => *width as usize * *height as usize * 4 == bytes.len(),
         Answer::Text(text) => text.is_valid(),
         _ => true,
     };
     match answer {
         _ if !valid => Answer::failed("the extension gave an answer that makes no sense"),
         Answer::Drawn { width, height, .. } => Answer::Drawn { width, height, pixels: bytes },
+        Answer::Shown { width, height, at, playing, again, .. } => {
+            Answer::Shown { width, height, at, playing, again, pixels: bytes }
+        }
         answer => answer,
     }
 }

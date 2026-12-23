@@ -1,222 +1,18 @@
 //! Drives the editor's real window with the real extension, from adding it to removing it.
-//! With `SCREENSHOTS=folder`, saves what each step shows. They press Linux shortcuts.
 #![cfg(target_os = "linux")]
 
 mod common;
+#[path = "../../../tools/extensions/testing.rs"]
+mod testing;
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{path::Path, time::Instant};
 
-use app::{file::FileOnDisk, viewer::Viewer, workspace::Workspace};
-use extension::Store;
-use gpui::{
-    AnyWindowHandle, AppContext, Entity, HeadlessAppContext, Keystroke, Modifiers, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent, point, px, size,
-};
+use app::viewer::Viewer;
+use gpui::{PlatformInput, ScrollDelta, ScrollEvent, point, px};
+use testing::*;
 
-/// The height of the menu bar and the tabs.
-const TOP: f32 = 56.;
-
-struct Test {
-    cx: HeadlessAppContext,
-    window: AnyWindowHandle,
-    workspace: Entity<Workspace>,
-    folder: PathBuf,
-    shots: usize,
-    name: &'static str,
-}
-
-impl Test {
-    /// A window on `a.txt`, with the extension on offer but not added.
-    fn new(name: &'static str) -> Test {
-        let folder = std::env::temp_dir().join(format!("texteditor-pdf-{}-{name}", std::process::id()));
-        let shipped = folder.join("shipped/pdf-reader");
-        std::fs::create_dir_all(&shipped).unwrap();
-        std::fs::write(folder.join("a.txt"), "text\n").unwrap();
-        let program = Path::new(env!("CARGO_BIN_EXE_pdf-reader"));
-        std::fs::copy(program, shipped.join("pdf-reader")).unwrap();
-        std::fs::write(shipped.join("extension.json"), include_str!("../extension.json")).unwrap();
-        let store = Store::new(folder.join("added"), folder.join("shipped"));
-        let opened = FileOnDisk::open(&folder.join("a.txt")).unwrap();
-        let root = folder.clone();
-
-        let fonts = Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new(app::theme::FONT));
-        let mut cx =
-            HeadlessAppContext::with_platform(fonts, Arc::new(()), gpui_platform::current_headless_renderer);
-        cx.update(app::bind_keys);
-        cx.allow_parking();
-        let window = cx
-            .open_window(size(px(900.), px(700.)), |window, cx| {
-                cx.new(|cx| {
-                    let mut workspace = Workspace::new(Some(opened), root, window, cx);
-                    workspace.use_extensions(store, cx);
-                    workspace
-                })
-            })
-            .unwrap();
-        let workspace = cx.update(|cx| window.entity(cx).unwrap());
-        let mut test = Test { cx, window: window.into(), workspace, folder, shots: 0, name };
-        test.draw();
-        test
-    }
-
-    /// The same, with the extension added and this file open.
-    fn with(name: &'static str, pdf: &[u8]) -> Test {
-        let mut t = Test::new(name);
-        t.store().add_shipped("pdf-reader").unwrap();
-        std::fs::write(t.folder.join("file.pdf"), pdf).unwrap();
-        t.open("file.pdf");
-        t
-    }
-
-    fn store(&self) -> Store {
-        Store::new(self.folder.join("added"), self.folder.join("shipped"))
-    }
-
-    fn draw(&mut self) {
-        self.cx.run_until_parked();
-        self.cx
-            .update_window(self.window, |_, window, cx| {
-                window.refresh();
-                window.draw(cx).clear(cx);
-            })
-            .unwrap();
-    }
-
-    fn wait(&mut self, what: &str, mut done: impl FnMut(&mut Test) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while !done(self) {
-            let problem = self.view(|v| v.problem());
-            assert!(Instant::now() < deadline, "timed out waiting for {what}: {problem:?}");
-            std::thread::sleep(Duration::from_millis(10));
-            self.cx.advance_clock(Duration::from_millis(10));
-            self.draw();
-        }
-    }
-
-    fn open(&mut self, name: &str) {
-        let (workspace, path) = (self.workspace.clone(), self.folder.join(name));
-        self.cx
-            .update_window(self.window, |_, window, cx| {
-                workspace.update(cx, |w, cx| w.open_path(&path, window, cx));
-            })
-            .unwrap();
-        self.draw();
-    }
-
-    fn keys(&mut self, keys: &'static str) {
-        for key in keys.split(' ') {
-            let key = Keystroke::parse(key).unwrap();
-            self.cx.update_window(self.window, |_, window, cx| window.dispatch_keystroke(key, cx)).unwrap();
-            self.draw();
-        }
-    }
-
-    fn type_text(&mut self, text: &str) {
-        for c in text.chars() {
-            let key = Keystroke { key: c.to_string(), key_char: Some(c.to_string()), ..Default::default() };
-            self.cx.update_window(self.window, |_, window, cx| window.dispatch_keystroke(key, cx)).unwrap();
-        }
-        self.draw();
-    }
-
-    fn event(&mut self, event: PlatformInput) {
-        let _ = self.cx.update_window(self.window, |_, window, cx| window.dispatch_event(event, cx)).unwrap();
-        self.draw();
-    }
-
-    fn drag(&mut self, from: (f32, f32), to: (f32, f32), click_count: usize) {
-        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
-        let position = point(px(from.0), px(from.1));
-        self.event(PlatformInput::MouseDown(MouseDownEvent {
-            button,
-            position,
-            modifiers,
-            click_count,
-            first_mouse: false,
-        }));
-        let position = point(px(to.0), px(to.1));
-        self.event(PlatformInput::MouseMove(MouseMoveEvent {
-            position,
-            pressed_button: Some(button),
-            modifiers,
-        }));
-        self.event(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count }));
-    }
-
-    /// Clicks the first button in the picture, found by its color.
-    fn click_button(&mut self) {
-        let image = self.screenshot();
-        let color = app::theme::button();
-        let wanted = [color.r, color.g, color.b].map(|v| (v * 255.).round() as i32);
-        let matches = |p: &image::Rgba<u8>| wanted.iter().zip(p.0).all(|(w, p)| (w - p as i32).abs() <= 2);
-        let (x, y, _) = image.enumerate_pixels().find(|(_, _, p)| matches(p)).expect("a button");
-        let scale = image.width() as f32 / 900.;
-        let at = (x as f32 / scale + 6., y as f32 / scale + 6.);
-        self.drag(at, at, 1);
-    }
-
-    fn work<T>(&mut self, look: impl FnOnce(&Workspace, &gpui::App) -> T) -> T {
-        let workspace = self.workspace.clone();
-        self.cx.update(|cx| look(workspace.read(cx), cx))
-    }
-
-    fn view<T>(&mut self, look: impl FnOnce(&Viewer) -> T) -> Option<T> {
-        self.work(|w, cx| w.viewer().map(|v| look(v.read(cx))))
-    }
-
-    fn page(&mut self) -> usize {
-        self.view(Viewer::page).expect("a viewer") + 1
-    }
-
-    fn wait_for_pages(&mut self) {
-        self.wait("the pages", |t| t.view(|v| v.is_shown() && v.pictures() > 0) == Some(true));
-    }
-
-    fn process(&mut self) -> u32 {
-        self.view(Viewer::process_id).flatten().expect("a process")
-    }
-
-    fn notices(&mut self) -> Vec<String> {
-        self.work(|w, _| w.notices().map(str::to_owned).collect())
-    }
-
-    fn offered(&mut self) -> Vec<String> {
-        self.work(|w, cx| w.picker().expect("a list").read(cx).labels().map(str::to_owned).collect())
-    }
-
-    fn copied(&mut self) -> String {
-        self.keys("ctrl-c");
-        self.cx.update(|cx| cx.read_from_clipboard()).and_then(|c| c.text()).unwrap_or_default()
-    }
-
-    fn screenshot(&mut self) -> image::RgbaImage {
-        self.draw();
-        let image = self.cx.capture_screenshot(self.window).unwrap();
-        if let Some(folder) = std::env::var_os("SCREENSHOTS") {
-            self.shots += 1;
-            image.save(PathBuf::from(folder).join(format!("{}-{}.png", self.name, self.shots))).unwrap();
-        }
-        image
-    }
-
-    fn count(&mut self, matches: impl Fn([u8; 4]) -> bool) -> usize {
-        self.screenshot().pixels().filter(|p| matches(p.0)).count()
-    }
-}
-
-impl Drop for Test {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.folder);
-    }
-}
-
-fn is_running(process: u32) -> bool {
-    Path::new(&format!("/proc/{process}")).exists()
-}
+const EXTENSION: (&str, &str, &str) =
+    ("pdf-reader", env!("CARGO_BIN_EXE_pdf-reader"), include_str!("../extension.json"));
 
 fn is_red(p: [u8; 4]) -> bool {
     p[0] > 240 && p[1] < 20 && p[2] < 20
@@ -268,7 +64,7 @@ fn adding_using_and_removing_it() {
 #[test]
 fn moving_through_a_long_file() {
     let pages = vec![&["Page"][..]; 300];
-    let mut t = Test::with("long", &common::pdf(&pages));
+    let mut t = Test::with("long", "file.pdf", &common::pdf(&pages));
     t.wait_for_pages();
     assert_eq!((t.page(), t.view(Viewer::page_count)), (1, Some(300)));
     t.keys("end");
@@ -298,8 +94,11 @@ fn moving_through_a_long_file() {
 
 #[test]
 fn finding_and_copying_text() {
-    let mut t =
-        Test::with("text", &common::pdf(&[&["Hello wide world", "world"], &["Nothing"], &["A world more"]]));
+    let mut t = Test::with(
+        "text",
+        "file.pdf",
+        &common::pdf(&[&["Hello wide world", "world"], &["Nothing"], &["A world more"]]),
+    );
     t.wait_for_pages();
     // The page fits its largest size, 5/3 pixels per point, in the middle of the window.
     let left = (900. - 400. * 5. / 3.) / 2.;
@@ -328,7 +127,7 @@ fn finding_and_copying_text() {
 #[test]
 fn nothing_changes_the_file() {
     let content = common::pdf(&[&["Hello world"]]);
-    let mut t = Test::with("read-only", &content);
+    let mut t = Test::with("read-only", "file.pdf", &content);
     t.wait_for_pages();
     t.keys("ctrl-a");
     t.wait("the text", |t| t.view(Viewer::is_reading_text) == Some(false));
@@ -350,7 +149,7 @@ fn nothing_changes_the_file() {
 
 #[test]
 fn a_password_and_a_crash() {
-    let mut t = Test::with("password", include_bytes!("fixtures/locked.pdf"));
+    let mut t = Test::with("password", "file.pdf", include_bytes!("fixtures/locked.pdf"));
     t.wait("the question", |t| t.view(|v| v.problem()).flatten().is_some());
     assert_eq!(t.view(|v| v.problem()).unwrap().unwrap(), "This file needs a password.");
     t.type_text("wrong");
@@ -374,7 +173,7 @@ fn a_password_and_a_crash() {
 
 #[test]
 fn a_file_that_is_no_pdf() {
-    let mut t = Test::with("broken", b"hello");
+    let mut t = Test::with("broken", "file.pdf", b"hello");
     t.wait("the reason", |t| t.view(|v| v.problem()).flatten().is_some());
     let problem = t.view(|v| v.problem()).unwrap().unwrap();
     assert!(problem.contains("not a PDF file"), "{problem}");
@@ -386,7 +185,7 @@ fn a_file_that_is_no_pdf() {
 /// Files on a host are copied here to be shown, and the copy goes away with the tab.
 #[test]
 fn a_file_on_a_host() {
-    let mut t = Test::with("host", &common::pdf(&[&["From afar"]]));
+    let mut t = Test::with("host", "file.pdf", &common::pdf(&[&["From afar"]]));
     t.wait_for_pages();
     t.keys("ctrl-w");
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/app/tests/fixtures/ssh");
@@ -412,7 +211,7 @@ fn a_file_on_a_host() {
 fn a_real_file() {
     let content = std::fs::read(std::env::var("PDF").unwrap()).unwrap();
     let start = Instant::now();
-    let mut t = Test::with("real", &content);
+    let mut t = Test::with("real", "file.pdf", &content);
     t.wait_for_pages();
     println!("first page after {:?}", start.elapsed());
     t.keys("pagedown pagedown pagedown");

@@ -350,6 +350,14 @@ impl Workspace {
         .detach();
     }
 
+    /// Shows a text on the host as an extension draws it.
+    pub(crate) fn preview_remote(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(connection) = self.remote.connection.clone() else { return };
+        if let Some(known) = self.preview_for(Path::new(&path), cx) {
+            self.view_remote(known, connection, path, window, cx);
+        }
+    }
+
     /// Copies a file from the host to show it with an extension.
     fn view_remote(
         &mut self,
@@ -360,7 +368,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if !known.is_usable() {
-            return self.offer_extension(&known, Path::new(&path), Then::OpenRemote(path.clone()), cx);
+            let opens = known.manifest().is_some_and(|m| m.opens(Path::new(&path)));
+            let then = if opens { Then::OpenRemote } else { Then::PreviewRemote };
+            return self.offer_extension(&known, Path::new(&path), then(path.clone()), cx);
         }
         let (host, wanted) = (connection.host.clone(), path.clone());
         let reading = cx.background_spawn(async move {

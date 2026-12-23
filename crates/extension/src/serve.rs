@@ -11,7 +11,7 @@ use std::{
     thread,
 };
 
-use crate::message::{self, Answer, Ask, Page, Reply, Request};
+use crate::message::{self, Answer, Ask, Page, Reply, Request, Video};
 
 /// One file that the editor shows. Every one has its own thread.
 pub struct Session<'a> {
@@ -42,13 +42,32 @@ impl Session<'_> {
 
     /// Says which pages the file has, and then answers what the editor asks about them, until it is
     /// closed. Pages that do not exist are never asked for.
-    pub fn show(self, pages: Vec<Page>, mut handle: impl FnMut(Ask) -> Answer) {
+    pub fn show(self, pages: Vec<Page>, handle: impl FnMut(Ask) -> Answer) {
         let count = pages.len();
-        self.answer(Answer::Opened { pages });
+        self.serve(count, Answer::Opened { pages, picture: false, frames: vec![], video: None }, handle);
+    }
+
+    /// The same for a picture. If it moves, `frames` says how long each frame stays, in milliseconds, and
+    /// the editor asks for frames instead of pages.
+    pub fn show_picture(self, size: Page, frames: Vec<u32>, handle: impl FnMut(Ask) -> Answer) {
+        let count = frames.len().max(1);
+        self.serve(count, Answer::Opened { pages: vec![size], picture: true, frames, video: None }, handle);
+    }
+
+    /// The same for a video, which the editor asks to watch, play and so on. No answer may take long, so
+    /// playing has to happen on other threads.
+    pub fn show_video(self, size: Page, video: Video, handle: impl FnMut(Ask) -> Answer) {
+        let opened = Answer::Opened { pages: vec![size], picture: true, frames: vec![], video: Some(video) };
+        self.serve(1, opened, handle);
+    }
+
+    fn serve(self, count: usize, opened: Answer, mut handle: impl FnMut(Ask) -> Answer) {
+        self.answer(opened);
         for (id, ask) in self.asked {
             self.current.set(Some(id));
             let exists = match ask {
                 Ask::Draw { page, .. } | Ask::Text { page } => page < count,
+                Ask::Watch { .. } | Ask::Play { .. } | Ask::Seek { .. } | Ask::Volume { .. } => true,
                 Ask::Close => return,
                 Ask::Open { .. } => false,
             };
@@ -59,7 +78,7 @@ impl Session<'_> {
 
 fn send(id: u64, mut answer: Answer) {
     let bytes = match &mut answer {
-        Answer::Drawn { pixels, .. } => std::mem::take(pixels),
+        Answer::Drawn { pixels, .. } | Answer::Shown { pixels, .. } => std::mem::take(pixels),
         _ => vec![],
     };
     // If the editor is gone, the input ends too, and that ends everything.

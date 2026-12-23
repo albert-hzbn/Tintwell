@@ -19,6 +19,14 @@ pub struct Manifest {
     pub protocol: u32,
     /// Endings of the names of files that it shows, such as `pdf`.
     pub opens: Vec<String>,
+    /// Endings of texts that it can show too, when the user asks for a preview, such as `svg`.
+    #[serde(default)]
+    pub previews: Vec<String>,
+}
+
+fn has_ending(file: &Path, endings: &[String]) -> bool {
+    let ending = file.extension().map(|e| e.to_string_lossy().to_lowercase());
+    ending.is_some_and(|ending| endings.contains(&ending))
 }
 
 fn invalid(text: impl Into<String>) -> io::Error {
@@ -66,7 +74,10 @@ impl Manifest {
     }
 
     pub fn opens(&self, file: &Path) -> bool {
-        let ending = file.extension().map(|e| e.to_string_lossy().to_lowercase());
-        ending.is_some_and(|ending| self.opens.contains(&ending))
+        has_ending(file, &self.opens)
+    }
+
+    pub fn previews(&self, file: &Path) -> bool {
+        has_ending(file, &self.previews)
     }
 }

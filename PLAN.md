@@ -140,8 +140,9 @@ when one fails, and simple to add, remove and write.
   JavaScript runtime. The UI thread never waits for it.
 - **Protocol:** small versioned messages over standard input and output, so any language works. Everything that
   an extension sends is checked.
-- **Done:** adding, removing and updating; showing files as pages; the PDF reader.
-- **Next, by demand:** more kinds of files (images, tables), commands, formatters, and problems and completions from
+- **Done:** adding, removing and updating; showing files as pages, pictures or videos; the PDF reader; the image viewer;
+  the video player.
+- **Next, by demand:** more kinds of files (tables), commands, formatters, and problems and completions from
   language servers.
 - **Before others publish extensions:** say what an extension may do and confine it to that, sign it, and
   provide a list to find it in. WebAssembly is an option for those that need no native code.

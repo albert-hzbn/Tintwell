@@ -37,6 +37,13 @@ Last checked 2026-12-23, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
   244 pages of 10 files were compared with Poppler's drawing by a program: brightness differed by less than 1%
   on average on every page. A page takes 10 to 30 ms. The first page of a 198-page file shows after about 0.3 s, and
   reading all of its text for a search takes about 2 s, once.
+- **Image Viewer,** the second extension: 15 kinds of images, moving ones, transparency, turned photos, and a preview
+  for SVG texts. Tested with files that other programs made. A photo with 12 million pixels takes about 0.1 s
+  (HEIC 0.2 s, JPEG XL 0.6 s) and 50 to 60 MB while it is open.
+- **Video Player,** the third extension: H.264, H.265, VP8, VP9 and AV1 with sound, jumps to exact pictures, and videos
+  that phones recorded upright. No FFmpeg: all decoders are written in Rust. In a sample file of each kind, every
+  checked picture was the same as FFmpeg's to the last bit. On an 8-core laptop, 1080p plays with 30 pictures a second,
+  one to one and a half cores (AV1 two and a half) and 60 to 150 MB. A jump takes 0.5 to 1.6 s at worst.
 
 ## Other systems
 
@@ -85,9 +92,17 @@ What to keep in mind:
 
 - No search across files, Git, word wrap or settings page.
 - Grammars and themes are built in; extensions cannot bring more. No file icon themes.
-- Extensions can only show files as pages. They cannot add commands, languages or problems yet, and nothing checks
+- Extensions can only show files as pages, pictures or videos. They cannot add commands, languages or problems yet, and nothing checks
   or confines them. Checking JSON for mistakes went away with VS Code's extension host, so Next Problem
   and Fix Problem have nothing to work on until the editor speaks to language servers itself.
+- Images: only the first page of a TIFF file and the first picture of moving AVIF and JPEG XL files. Color profiles
+  count for HEIC, AVIF and JPEG XL only, so some JPEG and PNG photos look a little pale. Above 16 million pixels,
+  the real size is not perfectly sharp. No camera RAW, PSD, EXR or HDR files.
+- HEIC uses the HEVC standard, which has patents. Anyone who distributes the Image Viewer should check that. The same
+  goes for H.264, H.265 and AAC in the Video Player.
+- Videos: decoding uses only the processor, not the graphics card, so 4K is likely to skip pictures. No AVI, WMV, MPEG-2,
+  subtitles, choice of sound tracks, speed, or HDR colors. AC-3 and similar sound stays silent. On macOS and Windows
+  nobody has tried the sound.
 - PDF: links, forms, notes and outlines do nothing. Scanned pages have no text to find.
 - SSH: captchas made of pictures need a link to a browser. Hosts whose
   shell offers only a menu can be used in the terminal, but not for files.

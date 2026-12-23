@@ -14,7 +14,7 @@ use extension::{Known, Manifest, Process, Store};
 use gpui::{AppContext, Context, Entity, Focusable, InteractiveElement, PathPromptOptions, Window};
 
 use crate::{
-    commands::ShowExtensions,
+    commands::{OpenPreview, ShowExtensions},
     picker::{Picker, PickerItem},
     problem::Severity,
     viewer::{Viewer, ViewerEvent},
@@ -85,6 +85,9 @@ pub(crate) enum Then {
     Nothing,
     Open(PathBuf),
     OpenRemote(String),
+    /// Shows it although it opens as text.
+    Preview(PathBuf),
+    PreviewRemote(String),
 }
 
 /// What can be done with an extension that was added.
@@ -117,6 +120,30 @@ impl Workspace {
         self.extensions.store.for_file(path)
     }
 
+    /// Shows the file of the active text as an extension draws it, in another tab.
+    fn open_preview(&mut self, _: &OpenPreview, window: &mut Window, cx: &mut Context<Self>) {
+        match self.active_place() {
+            Place::Local(file) => self.preview(&file.path.clone(), window, cx),
+            Place::Remote(file) => self.preview_remote(file.path.clone(), window, cx),
+            Place::New | Place::Viewed(_) => {}
+        }
+    }
+
+    pub(crate) fn preview_for(&mut self, path: &Path, cx: &mut Context<Self>) -> Option<Known> {
+        let known = self.extensions.store.for_preview(path);
+        if known.is_none() {
+            let text = format!("No extension has a preview for {}", name(path));
+            self.notify(Severity::Info, text, NoticeAction::None, cx);
+        }
+        known
+    }
+
+    fn preview(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(known) = self.preview_for(path, cx) {
+            self.view_file(&known, path, window, cx);
+        }
+    }
+
     /// Shows a file with an extension, or offers to add the extension.
     pub(crate) fn view_file(
         &mut self,
@@ -126,7 +153,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if !known.is_usable() {
-            return self.offer_extension(known, path, Then::Open(path.into()), cx);
+            let opens = known.manifest().is_some_and(|m| m.opens(path));
+            let then = if opens { Then::Open(path.into()) } else { Then::Preview(path.into()) };
+            return self.offer_extension(known, path, then, cx);
         }
         match path.canonicalize() {
             Ok(path) => self.show_viewed(known, path, None, window, cx),
@@ -357,6 +386,8 @@ impl Workspace {
         match then {
             Then::Open(path) => self.open_path(&path, window, cx),
             Then::OpenRemote(path) => self.open_remote(path, window, cx),
+            Then::Preview(path) => self.preview(&path, window, cx),
+            Then::PreviewRemote(path) => self.preview_remote(path, window, cx),
             Then::Nothing => {
                 let text = format!("{} was added", manifest.name);
                 self.notify(Severity::Info, text, NoticeAction::None, cx);
@@ -399,6 +430,6 @@ impl Workspace {
     }
 
     pub(crate) fn extension_actions(root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
-        root.on_action(cx.listener(Self::show_extensions))
+        root.on_action(cx.listener(Self::show_extensions)).on_action(cx.listener(Self::open_preview))
     }
 }

@@ -9,12 +9,12 @@ Needs [rustup](https://rustup.rs), which installs the right Rust by itself.
 On Linux also the development packages for `xkbcommon`, `wayland`, `xcb`, `fontconfig` and `freetype`.
 
 ```sh
-tools/extensions/build.sh              # builds the extensions that come with the editor
-cargo run --release -p app -- FILE     # or a folder
+tools/extensions/build.sh              # builds the editor and the extensions that come with it
+target/release/texteditor FILE         # or a folder
 ```
 
-Without the first step the editor works, but has no extensions to add. To ship it, build both with the `dist`
-profile and keep the `extensions` folder beside the program.
+`cargo run -p app` works too, but new extensions may need the editor that is built with them. To ship it, run
+`tools/extensions/build.sh dist` and keep the `extensions` folder beside the program.
 
 ## Menus and shortcuts
 
@@ -31,11 +31,21 @@ Enter work in it. Go to File and new terminals use the opened folder too.
 ## Extensions
 
 View > Extensions (`Ctrl+Shift+X`) lists them. Enter adds one, or offers to remove one that was added. Opening a
-file that one of them can show offers to add it. So far there is one:
+file that one of them can show offers to add it. So far there are three:
 
 - **PDF Reader** shows PDF files. The arrow keys, Page Up and Page Down, Space, and Home and End move; Ctrl+G
   goes to a page. Zoom, Find and copying work as in texts. It handles files with a password and files on
   SSH hosts, and never writes to them. Links and forms do not react to clicks.
+- **Image Viewer** shows PNG, JPEG, GIF, WebP, AVIF, HEIC, JPEG XL, BMP, ICO, CUR, TIFF, TGA, QOI, PNM and SVG.
+  GIF, WebP and PNG files can move. Images fit the window; a double click switches to their real size and back,
+  and the mouse drags them. SVG files open as text, and View > Open Preview (`Ctrl+Shift+V`) shows the drawing in
+  another tab, which follows each save.
+- **Video Player** plays MP4, M4V, MOV, MKV, WebM and 3GP files with H.264, H.265, VP8, VP9 or AV1 pictures and AAC,
+  MP3, Opus, Vorbis or FLAC sound. Space plays and pauses, the left and right arrow keys go 5 seconds back and
+  on, `M` turns the sound off and on, and the bar below goes to any place. It pauses while another tab is in front.
+
+All of them zoom with `Ctrl +`, `Ctrl -` and `Ctrl 0`, with Ctrl and the mouse wheel, and with the buttons at the lower
+right. What is under the mouse stays there. For images and videos the wheel zooms without Ctrl too.
 
 An extension is a folder with a program and an `extension.json`. "Add from a folder" takes any such folder:
 
@@ -46,10 +56,12 @@ An extension is a folder with a program and an `extension.json`. "Add from a fol
 }
 ```
 
+Endings in `"previews"` instead of `"opens"` are for files that stay texts and get a preview.
+
 The program starts when a file needs it, serves all tabs with such files, and ends with the last of them. It
 talks over its standard input and output, as described in `crates/extension/src/message.rs`, so it can be
 written in any language; Rust programs can use `extension::serve`. Today extensions can show files as pages,
-nothing else. They run with all rights of the user and are not checked, so only add those you trust.
+pictures or videos, nothing else. They run with all rights of the user and are not checked, so only add those you trust.
 
 ## Themes
 
@@ -136,7 +148,9 @@ Claude model's safety checks decline a request, the API may let another Claude m
 | `crates/extension` | Adding, removing and running extensions, and what is needed to write one |
 | `crates/app` | The window with menus, terminal, SSH and AI panel, built on GPUI |
 | `extensions/pdf-reader` | The PDF reader, an extension of its own |
-| `tools/extensions` | Builds the extensions and puts them beside the editor's program |
+| `extensions/image-viewer` | The image viewer, another one |
+| `extensions/video-player` | The video player, the third |
+| `tools/extensions` | Builds the editor and its extensions, and puts them side by side |
 | `tools/themes` | Generates `crates/app/src/themes.rs` from VS Code's themes |
 
 ## Test

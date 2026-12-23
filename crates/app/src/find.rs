@@ -85,6 +85,10 @@ impl Workspace {
     }
 
     fn open_find(&mut self, replacing: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // Pictures have no text.
+        if !self.is_enabled(&Find, cx) {
+            return;
+        }
         self.find.visible = true;
         self.find.replacing = replacing && self.active_viewer().is_none();
         if let Some(viewer) = self.active_viewer().cloned() {

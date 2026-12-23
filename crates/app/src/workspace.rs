@@ -418,6 +418,12 @@ impl Workspace {
         window.focus(&self.editor().focus_handle(cx), cx);
         self.refresh_matches(cx);
         self.mark_in_tree(cx);
+        // The text of a preview may have been saved meanwhile.
+        self.refresh_viewers(window, cx);
+    }
+
+    pub(crate) fn active_place(&self) -> &Place {
+        &self.tab().file
     }
 
     /// Opens a file in a new tab, or goes to the tab that has it. Opens folders too.
@@ -1275,6 +1281,9 @@ impl Workspace {
     }
 
     fn go_to_line(&mut self, _: &GoToLine, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_enabled(&GoToLine, cx) {
+            return;
+        }
         let count = self.editor().read(cx).editor().snapshot().rope().len_lines();
         let hint = match self.active_viewer() {
             Some(viewer) => format!("Page from 1 to {}", viewer.read(cx).page_count().max(1)),
@@ -1298,7 +1307,7 @@ impl Workspace {
     /// Whether a command would do anything now.
     pub fn is_enabled(&self, action: &dyn Action, cx: &App) -> bool {
         if let Some(viewer) = self.active_viewer()
-            && !works_in_viewer(action, viewer.read(cx).is_shown())
+            && !works_in_viewer(action, viewer.read(cx).is_shown() && !viewer.read(cx).is_picture())
         {
             return false;
         }
@@ -1312,6 +1321,8 @@ impl Workspace {
             editor.editor().buffer().can_redo()
         } else if action.is::<Revert>() || action.is::<CopyPath>() {
             !matches!(tab.file, Place::New)
+        } else if action.is::<OpenPreview>() {
+            matches!(tab.file, Place::Local(_) | Place::Remote(_))
         } else if action.is::<RevealFile>() {
             tab.path().is_some()
         } else if action.is::<BrowseHost>() {
@@ -1432,8 +1443,8 @@ impl Workspace {
         let (kind, place) = match (&self.tab().file, self.active_viewer()) {
             (Place::Viewed(viewed), Some(viewer)) => {
                 let viewer = viewer.read(cx);
-                let place = format!("Page {} of {}", viewer.page() + 1, viewer.page_count());
-                (viewed.extension_name.clone(), if viewer.is_shown() { place } else { String::new() })
+                let place = if viewer.is_shown() { viewer.place() } else { String::new() };
+                (viewed.extension_name.clone(), place)
             }
             _ => {
                 let place = format!("Ln {}, Col {}", position.line + 1, position.column + 1);
@@ -1479,6 +1490,28 @@ impl Workspace {
                 cx.listener(|this, _, window, cx| this.change_language(&ChangeLanguage, window, cx)),
             ))
             .child(place)
+            .children(self.render_zoom(cx))
+    }
+
+    /// Buttons that make what an extension shows smaller and larger.
+    fn render_zoom(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let viewer = self.active_viewer().filter(|viewer| viewer.read(cx).is_shown())?;
+        let percent = viewer.read(cx).percent();
+        let button = |id: &'static str, label: String, change: fn(&mut Viewer, &mut Context<Viewer>)| {
+            let viewer = viewer.clone();
+            let button = div().id(id).px_1().rounded_sm().cursor_pointer().hover(|d| d.bg(theme::hover()));
+            button.child(label).on_click(move |_, _, cx| viewer.update(cx, change))
+        };
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .child(button("smaller", "−".into(), |v, cx| v.zoom_by(1. / ZOOM_STEP as f64, cx)))
+                .child(
+                    button("fit", format!("{percent}%"), |v, cx| v.reset_zoom(cx)).w(px(48.)).text_center(),
+                )
+                .child(button("larger", "+".into(), |v, cx| v.zoom_by(ZOOM_STEP as f64, cx))),
+        )
     }
 
     fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1705,6 +1738,7 @@ fn works_in_viewer(action: &dyn Action, has_pages: bool) -> bool {
         || any.is::<ToggleLineNumbers>()
         || any.is::<EditWithAi>()
         || any.is::<FixProblem>()
+        || any.is::<OpenPreview>()
         || any.is::<RunInTerminal>();
     let on_pages = [Find.name(), FindNext.name(), FindPrevious.name(), GoToLine.name()];
     match name.strip_prefix("editor::") {

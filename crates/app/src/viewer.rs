@@ -1,18 +1,24 @@
 //! Shows a file that is not text, page by page, with an extension that can draw it. Only pages on screen
-//! and next to it are kept as pictures.
+//! and next to it are kept as pictures. A file can also be a single picture, which may move.
 //!
 //! The text of the pages goes into an `EditorView` that is never shown. So finding, copying and asking
 //! a model work on it as on any text, and this view marks the results on the pages.
 
-use std::{collections::HashMap, ops::Range, path::PathBuf, sync::Arc, time::SystemTime};
+use std::{
+    collections::HashMap,
+    ops::Range,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant, SystemTime},
+};
 
-use extension::{Answer, Ask, Page, Process, Text};
+use extension::{Answer, Ask, Page, Process, Text, Video};
 use futures::channel::oneshot;
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, Entity, EventEmitter, FocusHandle, Focusable,
     IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, RenderImage,
-    ScrollEvent, SharedString, Subscription, TextRun, Window, actions, canvas, div, fill, font, point,
-    prelude::*, px, rgb, rgba, size,
+    ScrollEvent, SharedString, Subscription, Task, TextRun, Window, actions, canvas, div, fill, font, point,
+    prelude::*, px, relative, rgb, rgba, size,
 };
 
 use crate::{
@@ -24,7 +30,7 @@ use crate::{
     theme,
 };
 
-actions!(viewer, [EnterPassword]);
+actions!(viewer, [EnterPassword, PlayOrPause, SoundOnOrOff]);
 
 /// Between pages, in points.
 const GAP: f64 = 12.;
@@ -33,6 +39,10 @@ const LARGEST_FIT: f64 = 5. / 3.;
 /// Larger pictures are stretched instead, because graphics cards and memory have limits.
 const LONGEST_SIDE: f64 = 4096.;
 const MOST_PIXELS: f64 = 16_000_000.;
+/// Videos have less time for each picture.
+const MOST_VIDEO_PIXELS: f64 = 3_700_000.;
+/// How far the arrow keys go in a video, in milliseconds.
+const JUMP: i64 = 5_000;
 
 pub fn bind_keys(cx: &mut App) {
     macro_rules! bind {
@@ -49,6 +59,8 @@ pub fn bind_keys(cx: &mut App) {
         "secondary-c" => Copy, "ctrl-insert" => Copy, "secondary-a" => SelectAll, "escape" => SingleCursor,
     }
     crate::bind(cx, "enter", Box::new(EnterPassword), "Password");
+    crate::bind(cx, "space", Box::new(PlayOrPause), "Video");
+    crate::bind(cx, "m", Box::new(SoundOnOrOff), "Video");
 }
 
 pub enum ViewerEvent {
@@ -84,6 +96,19 @@ struct Picture {
     size: (u32, u32),
 }
 
+/// A video as it plays.
+struct Playing {
+    about: Video,
+    /// The time in it, in milliseconds.
+    at: u32,
+    is_on: bool,
+    is_silent: bool,
+    /// The place on the bar that the mouse holds, and the last one that the extension was told.
+    dragged: Option<(u32, u32)>,
+    /// Where the bar for the time is.
+    bar: Bounds<Pixels>,
+}
+
 /// A place on a page, in points.
 #[derive(Clone, Copy)]
 struct Spot {
@@ -113,6 +138,18 @@ pub struct Viewer {
     opening: usize,
     password: Entity<EditorView>,
     pages: Vec<Page>,
+    /// Whether the only page is a picture, which fits the window and is dragged with the mouse.
+    is_picture: bool,
+    /// How long each frame of a moving picture stays, in milliseconds.
+    frames: Vec<u32>,
+    frame: usize,
+    /// Whether it is time for the next frame.
+    is_due: bool,
+    /// Waits for that. There is only one, so that the picture never moves at double speed.
+    clock: Option<Task<()>>,
+    video: Option<Playing>,
+    /// Where the mouse has dragged the picture to.
+    pan: Option<Point<Pixels>>,
     /// Where each page starts, in points from the top of the first.
     starts: Vec<f64>,
     height: f64,
@@ -142,6 +179,7 @@ struct Sheet {
     image: Option<Arc<RenderImage>>,
     marks: Vec<(Bounds<Pixels>, u32)>,
     message: Option<String>,
+    is_paper: bool,
 }
 
 impl EventEmitter<ViewerEvent> for Viewer {}
@@ -189,6 +227,13 @@ impl Viewer {
             opening: 0,
             password,
             pages: vec![],
+            is_picture: false,
+            frames: vec![],
+            frame: 0,
+            is_due: false,
+            clock: None,
+            video: None,
+            pan: None,
             starts: vec![],
             height: 0.,
             width: 1.,
@@ -224,7 +269,9 @@ impl Viewer {
                     return;
                 }
                 match answer {
-                    Ok(Answer::Opened { pages }) => this.show(pages),
+                    Ok(Answer::Opened { pages, picture, frames, video }) => {
+                        this.show(pages, picture, frames, video);
+                    }
                     Ok(Answer::NeedsPassword) => {
                         this.state = State::Password { again: !password.is_empty() };
                         this.process = None;
@@ -259,6 +306,8 @@ impl Viewer {
         self.drawing = false;
         self.texts = Texts::None;
         self.drag = None;
+        self.pan = None;
+        self.clock = None;
         cx.notify();
     }
 
@@ -267,13 +316,26 @@ impl Viewer {
         self.state = State::Failed(reason);
     }
 
-    fn show(&mut self, pages: Vec<Page>) {
+    fn show(&mut self, pages: Vec<Page>, is_picture: bool, frames: Vec<u32>, video: Option<Video>) {
         self.state = State::Shown;
+        self.is_picture = is_picture;
+        self.frames = frames;
+        self.frame = 0;
+        self.is_due = video.is_some();
+        self.video = video.map(|about| Playing {
+            about,
+            at: 0,
+            is_on: false,
+            is_silent: false,
+            dragged: None,
+            bar: Bounds::default(),
+        });
         self.starts.clear();
-        let mut at = GAP;
+        let gap = if is_picture { 0. } else { GAP };
+        let mut at = gap;
         for page in &pages {
             self.starts.push(at);
-            at += page.height as f64 + GAP;
+            at += page.height as f64 + gap;
         }
         self.height = at;
         self.width = pages.iter().map(|p| p.width as f64).fold(1., f64::max);
@@ -300,6 +362,9 @@ impl Viewer {
 
     /// Frees the pictures, for a tab that is not on screen any more.
     pub fn rest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_playing() {
+            self.play(false, cx);
+        }
         self.old.extend(self.pictures.drain().map(|(_, p)| p.image));
         self.old.drain(..).for_each(|image| cx.drop_image(image, Some(window)));
     }
@@ -326,6 +391,31 @@ impl Viewer {
 
     pub fn page_count(&self) -> usize {
         self.pages.len()
+    }
+
+    pub fn is_picture(&self) -> bool {
+        self.is_picture
+    }
+
+    /// The frame of a moving picture that is on screen, counting from 0.
+    pub fn frame(&self) -> usize {
+        self.frame
+    }
+
+    /// Where the user is in the file, for the status bar.
+    pub fn place(&self) -> String {
+        match self.pages.first() {
+            Some(picture) if self.is_picture => {
+                format!("{} × {}", picture.width, picture.height)
+            }
+            _ => format!("Page {} of {}", self.page() + 1, self.page_count()),
+        }
+    }
+
+    /// How large everything is, in percent: of the real size for pictures, of the width that fits for pages.
+    pub fn percent(&self) -> u32 {
+        let size = if self.is_picture { self.view.map_or(1., |(_, scale)| scale) } else { self.zoom };
+        (size * 100.).round() as u32
     }
 
     /// The page in the upper part of the view, counting from 0.
@@ -356,12 +446,22 @@ impl Viewer {
     }
 
     pub fn zoom_by(&mut self, factor: f64, cx: &mut Context<Self>) {
-        // What is in the middle stays there.
-        let middle = self.top + self.visible_height() / 2.;
-        let zoom = (self.zoom * factor).clamp(0.2, 8.);
-        self.top = middle - self.visible_height() / 2. * self.zoom / zoom;
+        let middle = self.view.map(|(bounds, _)| bounds.center());
+        self.zoom_at(factor, middle.unwrap_or_default(), cx);
+    }
+
+    /// Zooms around a point in the window, so that what is there stays there.
+    fn zoom_at(&mut self, factor: f64, point: Point<Pixels>, cx: &mut Context<Self>) {
+        // Small pictures can get much larger, to see their pixels.
+        let fit = self.view.map_or(1., |(_, scale)| scale / self.zoom);
+        let largest = if self.is_picture { (32. / fit).max(8.) } else { 8. };
+        let zoom = (self.zoom * factor).clamp(0.2, largest);
         if let Some((bounds, scale)) = self.view {
-            self.left += f32::from(bounds.size.width) as f64 / 2. * (1. / scale - self.zoom / zoom / scale);
+            // How much less there is to see between the edge and the point.
+            let less = 1. / scale - self.zoom / zoom / scale;
+            self.top += f32::from(point.y - bounds.top()) as f64 * less;
+            self.left += f32::from(point.x - bounds.left()) as f64 * less;
+            self.view = Some((bounds, scale * zoom / self.zoom));
         }
         self.zoom = zoom;
         cx.notify();
@@ -554,6 +654,15 @@ impl Viewer {
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        if self.is_picture {
+            self.pan = Some(event.position);
+            if let Some((_, scale)) = self.view.filter(|_| event.click_count == 2) {
+                // Between the whole picture and its real size.
+                let is_real = (scale - 1.).abs() < 0.001;
+                self.zoom_by(if is_real { 1. / self.zoom } else { 1. / scale }, cx);
+            }
+            return;
+        }
         let Some(spot) = self.spot_at(event.position) else { return };
         self.read_text(cx);
         self.drag = Some(Drag { from: spot, to: spot, clicks: event.click_count });
@@ -563,6 +672,14 @@ impl Viewer {
     fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         if event.pressed_button != Some(MouseButton::Left) {
             self.drag = None;
+            self.pan = None;
+        } else if self.video.as_ref().is_some_and(|video| video.dragged.is_some()) {
+            return self.drag_time(event.position.x, cx);
+        }
+        if let (Some(from), Some((_, scale))) = (self.pan, self.view) {
+            self.pan = Some(event.position);
+            let moved = |by: Pixels| -f32::from(by) as f64 / scale;
+            return self.move_by(moved(event.position.x - from.x), moved(event.position.y - from.y), cx);
         }
         let spot = self.spot_at(event.position);
         if let (Some(drag), Some(spot)) = (&mut self.drag, spot) {
@@ -574,8 +691,9 @@ impl Viewer {
     fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some((_, scale)) = self.view else { return };
         let delta = event.delta.pixel_delta(px(40.));
-        if event.modifiers.secondary(cx) {
-            return self.zoom_by((f32::from(delta.y) as f64 / 400.).exp(), cx);
+        // Pictures fit the window, so there is no other use for the wheel.
+        if event.modifiers.secondary(cx) || self.is_picture {
+            return self.zoom_at((f32::from(delta.y) as f64 / 600.).exp(), event.position, cx);
         }
         self.move_by(-f32::from(delta.x) as f64 / scale, -f32::from(delta.y) as f64 / scale, cx);
     }
@@ -608,11 +726,25 @@ impl Viewer {
             return vec![];
         }
         let (width, height) = (f32::from(bounds.size.width) as f64, f32::from(bounds.size.height) as f64);
-        let fit = ((width - 24.).max(50.) / self.width).min(LARGEST_FIT);
+        let fit = if self.is_picture {
+            (width / self.width).min(height / self.height).min(1.)
+        } else {
+            ((width - 24.).max(50.) / self.width).min(LARGEST_FIT)
+        };
         let scale = fit * self.zoom;
         self.view = Some((bounds, scale));
-        self.top = self.top.min(self.height - height / scale).max(0.);
-        self.left = self.left.min(self.width - width / scale).max(0.);
+        let keep = |at: f64, whole: f64, seen: f64, centered: bool| match whole - seen {
+            space if space <= 0. => {
+                if centered {
+                    space / 2.
+                } else {
+                    0.
+                }
+            }
+            most => at.clamp(0., most),
+        };
+        self.top = keep(self.top, self.height, height / scale, self.is_picture);
+        self.left = keep(self.left, self.width, width / scale, true);
 
         let first = self.starts.partition_point(|start| *start <= self.top).saturating_sub(1);
         let last = self.starts.partition_point(|start| *start < self.top + height / scale).max(first + 1);
@@ -628,7 +760,8 @@ impl Viewer {
         let wanted = |page: &Page| {
             let (width, height) = (page.width as f64 * scale * device, page.height as f64 * scale * device);
             let by_side = LONGEST_SIDE / width.max(height);
-            let by_area = (MOST_PIXELS / (width * height)).sqrt();
+            let most = if self.video.is_some() { MOST_VIDEO_PIXELS } else { MOST_PIXELS };
+            let by_area = (most / (width * height)).sqrt();
             let shrink = by_side.min(by_area).min(1.);
             let pixels = |size: f64| (size * shrink).round().max(1.) as u32;
             (pixels(width), pixels(height))
@@ -638,8 +771,20 @@ impl Viewer {
             let current = self.pictures.get(page).map(|p| p.size);
             !self.broken.contains_key(page) && current != Some(wanted(&self.pages[*page]))
         });
-        if let Some(page) = missing.next().filter(|_| !self.drawing) {
-            self.draw(page, wanted(&self.pages[page]), cx);
+        let missing = missing.next();
+        if self.video.is_some() {
+            if !self.drawing && !self.broken.contains_key(&0) && (self.is_due || missing.is_some()) {
+                self.watch(wanted(&self.pages[0]), cx);
+            }
+        } else if self.is_due
+            && !self.drawing
+            && !self.broken.contains_key(&0)
+            && missing.is_none_or(|_| self.pictures.contains_key(&0))
+        {
+            let frame = (self.frame + 1) % self.frames.len().max(1);
+            self.draw(0, frame, wanted(&self.pages[0]), cx);
+        } else if let Some(page) = missing.filter(|_| !self.drawing) {
+            self.draw(page, if self.is_picture { self.frame } else { page }, wanted(&self.pages[page]), cx);
         }
 
         let snap = |at: Pixels| px(((f32::from(at) as f64 * device).round() / device) as f32);
@@ -671,15 +816,19 @@ impl Viewer {
                 image: picture.map(|p| p.image.clone()),
                 marks,
                 message: self.broken.get(&index).cloned(),
+                is_paper: !self.is_picture,
             }
         });
         sheets.collect()
     }
 
-    fn draw(&mut self, page: usize, size: (u32, u32), cx: &mut Context<Self>) {
+    /// Asks for the picture of a page. For moving pictures, `part` is the frame, otherwise the same page.
+    fn draw(&mut self, page: usize, part: usize, size: (u32, u32), cx: &mut Context<Self>) {
         self.drawing = true;
+        let is_new = !self.pictures.contains_key(&page) || part != self.frame;
+        let start = Instant::now();
         let opening = self.opening;
-        let answer = self.ask(Ask::Draw { page, width: size.0, height: size.1 });
+        let answer = self.ask(Ask::Draw { page: part, width: size.0, height: size.1 });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
@@ -689,14 +838,14 @@ impl Viewer {
                 this.drawing = false;
                 match answer {
                     Ok(Answer::Drawn { width, height, pixels }) if width <= 8192 && height <= 8192 => {
-                        let buffer = image::ImageBuffer::from_raw(width, height, pixels);
-                        let frame = image::Frame::new(buffer.expect("the size was checked"));
-                        let image = Arc::new(RenderImage::new(vec![frame]));
-                        let before = this.pictures.insert(page, Picture { image, size });
-                        this.old.extend(before.map(|p| p.image));
+                        this.replace_picture(page, (width, height), size, pixels);
+                        if this.is_picture && is_new {
+                            this.frame = part;
+                            this.wait_for_next_frame(start.elapsed(), cx);
+                        }
                     }
                     Ok(Answer::Failed { reason }) => {
-                        if this.process.as_ref().is_some_and(|(p, _)| p.has_ended()) {
+                        if this.has_lost_process() {
                             this.fail(reason, cx);
                         } else {
                             this.broken.insert(page, reason);
@@ -710,6 +859,231 @@ impl Viewer {
             });
         })
         .detach();
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.video.as_ref().is_some_and(|video| video.is_on)
+    }
+
+    /// The time in a video, in milliseconds.
+    pub fn time(&self) -> Option<u32> {
+        self.video.as_ref().map(|video| video.at)
+    }
+
+    /// Tells the video something, and looks at once what comes of it.
+    fn tell(&mut self, ask: Ask, cx: &mut Context<Self>) {
+        drop(self.ask(ask));
+        self.is_due = true;
+        cx.notify();
+    }
+
+    pub fn play(&mut self, on: bool, cx: &mut Context<Self>) {
+        let Some(video) = &mut self.video else { return };
+        video.is_on = on;
+        self.tell(Ask::Play { on }, cx);
+    }
+
+    fn play_or_pause(&mut self, cx: &mut Context<Self>) {
+        self.play(!self.is_playing(), cx);
+    }
+
+    fn sound_on_or_off(&mut self, cx: &mut Context<Self>) {
+        let Some(video) = &mut self.video else { return };
+        video.is_silent = !video.is_silent;
+        let percent = if video.is_silent { 0 } else { 100 };
+        self.tell(Ask::Volume { percent }, cx);
+    }
+
+    /// Goes on or back in a video.
+    fn jump(&mut self, by: i64, cx: &mut Context<Self>) {
+        let Some(video) = &mut self.video else { return };
+        let to = (video.at as i64 + by).clamp(0, video.about.duration as i64) as u32;
+        video.at = to;
+        self.tell(Ask::Seek { to }, cx);
+    }
+
+    /// Goes to where the mouse is on the bar for the time.
+    fn drag_time(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let Some(video) = &mut self.video else { return };
+        let part = f32::from(x - video.bar.left()) / f32::from(video.bar.size.width).max(1.);
+        let to = (part.clamp(0., 1.) as f64 * video.about.duration as f64) as u32;
+        video.at = to;
+        let told = video.dragged.map(|(_, told)| told);
+        video.dragged = Some((to, told.unwrap_or(u32::MAX)));
+        self.is_due = true;
+        cx.notify();
+    }
+
+    /// Asks what a video shows now.
+    fn watch(&mut self, size: (u32, u32), cx: &mut Context<Self>) {
+        let Some(video) = &mut self.video else { return };
+        // While the mouse moves, each place waits until the one before is on screen.
+        if let Some((to, told)) = &mut video.dragged
+            && to != told
+        {
+            *told = *to;
+            let to = *to;
+            drop(self.ask(Ask::Seek { to }));
+        }
+        self.drawing = true;
+        self.is_due = false;
+        self.clock = None;
+        let opening = self.opening;
+        let (width, height) = size;
+        let answer = self.ask(Ask::Watch { width, height });
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.opening != opening {
+                    return;
+                }
+                this.drawing = false;
+                match answer {
+                    Ok(Answer::Shown { width, height, at, playing, again, pixels })
+                        if width <= 8192 && height <= 8192 =>
+                    {
+                        if width > 0 {
+                            this.replace_picture(0, (width, height), size, pixels);
+                        }
+                        // The answer may be older than what the user did since.
+                        if let Some(video) = this.video.as_mut().filter(|_| !this.is_due) {
+                            video.is_on = playing;
+                            video.at = video.dragged.map_or(at, |(to, _)| to);
+                        }
+                        if let Some(again) = again {
+                            this.wait(Duration::from_millis(again as u64), cx);
+                        }
+                    }
+                    Ok(Answer::Failed { reason }) if this.has_lost_process() => this.fail(reason, cx),
+                    Ok(Answer::Failed { reason }) => drop(this.broken.insert(0, reason)),
+                    _ => drop(this.broken.insert(0, "the extension gave no picture".into())),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn has_lost_process(&self) -> bool {
+        self.process.as_ref().is_some_and(|(process, _)| process.has_ended())
+    }
+
+    fn replace_picture(
+        &mut self,
+        page: usize,
+        (width, height): (u32, u32),
+        size: (u32, u32),
+        pixels: Vec<u8>,
+    ) {
+        let buffer = image::ImageBuffer::from_raw(width, height, pixels);
+        let frame = image::Frame::new(buffer.expect("the size was checked"));
+        let image = Arc::new(RenderImage::new(vec![frame]));
+        let before = self.pictures.insert(page, Picture { image, size });
+        self.old.extend(before.map(|p| p.image));
+    }
+
+    fn wait(&mut self, time: Duration, cx: &mut Context<Self>) {
+        let timer = cx.background_executor().timer(time);
+        self.clock = Some(cx.spawn(async move |this, cx| {
+            timer.await;
+            let _ = this.update(cx, |this, cx| {
+                this.is_due = true;
+                cx.notify();
+            });
+        }));
+    }
+
+    /// The next frame comes only if this one gets drawn, so a picture that nobody sees costs nothing.
+    fn wait_for_next_frame(&mut self, late: Duration, cx: &mut Context<Self>) {
+        self.is_due = false;
+        let Some(stays) = self.frames.get(self.frame).filter(|_| self.frames.len() > 1) else { return };
+        let stays = Duration::from_millis((*stays).max(10) as u64).saturating_sub(late);
+        self.wait(stays, cx);
+    }
+
+    /// The controls below a video.
+    fn render_controls(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let video = self.video.as_ref()?;
+        let button = |id: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .flex_none()
+                .w(px(56.))
+                .py_1()
+                .rounded_sm()
+                .text_center()
+                .cursor_pointer()
+                .hover(|d| d.bg(theme::hover()))
+                .child(label)
+        };
+        let time = |at: u32| {
+            let seconds = at / 1000;
+            let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+            if hours > 0 {
+                format!("{hours}:{minutes:02}:{seconds:02}")
+            } else {
+                format!("{minutes}:{seconds:02}")
+            }
+        };
+        let part = video.at as f32 / video.about.duration.max(1) as f32;
+        let view = cx.entity();
+        let bar = div()
+            .id("time")
+            .flex_1()
+            .h(px(24.))
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    window.focus(&this.focus, cx);
+                    this.drag_time(event.position.x, cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .h(px(6.))
+                    .rounded_sm()
+                    .bg(theme::border())
+                    .child(div().h_full().rounded_sm().bg(theme::button()).w(relative(part.clamp(0., 1.))))
+                    .child(
+                        canvas(
+                            move |bounds, _, cx| {
+                                view.update(cx, |view, _| {
+                                    view.video.iter_mut().for_each(|video| video.bar = bounds);
+                                });
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    ),
+            );
+        let row = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .border_t_1()
+            .border_color(theme::border())
+            .child(
+                button("play", if video.is_on { "Pause" } else { "Play" })
+                    .on_click(cx.listener(|this, _, _, cx| this.play_or_pause(cx))),
+            )
+            .child(bar)
+            .child(div().flex_none().child(format!("{} / {}", time(video.at), time(video.about.duration))));
+        Some(row.when(video.about.has_sound, |row| {
+            row.child(
+                button("sound", if video.is_silent { "Unmute" } else { "Mute" })
+                    .on_click(cx.listener(|this, _, _, cx| this.sound_on_or_off(cx))),
+            )
+        }))
     }
 
     fn render_message(&self, text: String, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -754,7 +1128,9 @@ impl Viewer {
 fn paint(sheets: Vec<Sheet>, view: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     window.with_content_mask(Some(gpui::ContentMask { bounds: view }), |window| {
         for sheet in sheets {
-            window.paint_quad(fill(sheet.bounds, rgb(0xffffff)));
+            if sheet.is_paper {
+                window.paint_quad(fill(sheet.bounds, rgb(0xffffff)));
+            }
             if let Some(image) = sheet.image {
                 let _ = window.paint_image(sheet.bounds, sheet.bounds, Default::default(), image, 0, false);
             }
@@ -762,7 +1138,7 @@ fn paint(sheets: Vec<Sheet>, view: Bounds<Pixels>, window: &mut Window, cx: &mut
                 window.paint_quad(fill(bounds, rgba(color)));
             }
             if let Some(message) = sheet.message {
-                let text = SharedString::from(format!("This page cannot be shown: {message}"));
+                let text = SharedString::from(format!("This cannot be shown: {message}"));
                 let run = TextRun {
                     len: text.len(),
                     font: font(theme::FONT),
@@ -789,9 +1165,19 @@ impl Render for Viewer {
         }
         let view = cx.entity();
         let line = 40. / LARGEST_FIT;
-        root.key_context("Viewer")
+        let controls = self.render_controls(cx);
+        let is_video = controls.is_some();
+        let sideways = move |this: &mut Self, by: f64, cx: &mut Context<Self>| match is_video {
+            true => this.jump(if by < 0. { -JUMP } else { JUMP }, cx),
+            false => this.move_by(by, 0., cx),
+        };
+        root.key_context(if is_video { "Viewer Video" } else { "Viewer" })
+            .flex()
+            .flex_col()
+            .on_action(cx.listener(|this, _: &PlayOrPause, _, cx| this.play_or_pause(cx)))
+            .on_action(cx.listener(|this, _: &SoundOnOrOff, _, cx| this.sound_on_or_off(cx)))
             .track_focus(&self.focus)
-            .cursor(CursorStyle::IBeam)
+            .cursor(if self.is_picture { CursorStyle::Arrow } else { CursorStyle::IBeam })
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(|this, _: &SingleCursor, _, cx| {
@@ -800,8 +1186,8 @@ impl Render for Viewer {
             }))
             .on_action(cx.listener(move |this, _: &Up, _, cx| this.move_by(0., -line, cx)))
             .on_action(cx.listener(move |this, _: &Down, _, cx| this.move_by(0., line, cx)))
-            .on_action(cx.listener(move |this, _: &Left, _, cx| this.move_by(-line, 0., cx)))
-            .on_action(cx.listener(move |this, _: &Right, _, cx| this.move_by(line, 0., cx)))
+            .on_action(cx.listener(move |this, _: &Left, _, cx| sideways(this, -line, cx)))
+            .on_action(cx.listener(move |this, _: &Right, _, cx| sideways(this, line, cx)))
             .on_action(
                 cx.listener(|this, _: &PageUp, _, cx| this.move_by(0., -this.visible_height() * 0.9, cx)),
             )
@@ -822,6 +1208,9 @@ impl Render for Viewer {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, _| {
+                    this.pan = None;
+                    this.video.iter_mut().for_each(|video| video.dragged = None);
+                    this.is_due |= this.video.is_some();
                     // While the text is still being read, this remembers what to select in it.
                     if matches!(this.texts, Texts::Ready(_)) {
                         this.drag = None;
@@ -834,8 +1223,10 @@ impl Render for Viewer {
                     move |bounds, window, cx| view.update(cx, |view, cx| view.lay_out(bounds, window, cx)),
                     move |bounds, sheets, window, cx| paint(sheets, bounds, window, cx),
                 )
-                .size_full(),
+                .w_full()
+                .flex_1(),
             )
+            .children(controls)
             .into_any_element()
     }
 }

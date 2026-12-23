@@ -1,0 +1,13 @@
+{
+  "id": "image-viewer",
+  "name": "Image Viewer",
+  "version": "1.0.0",
+  "description": "Shows images",
+  "program": "image-viewer",
+  "protocol": 1,
+  "opens": [
+    "png", "apng", "jpg", "jpeg", "jpe", "jfif", "gif", "webp", "avif", "heic", "heif", "hif", "jxl", "bmp", "dib",
+    "ico", "cur", "tif", "tiff", "tga", "qoi", "pbm", "pgm", "ppm", "pnm", "pam", "svgz"
+  ],
+  "previews": ["svg"]
+}
