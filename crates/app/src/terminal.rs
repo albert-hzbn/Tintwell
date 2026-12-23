@@ -1,7 +1,16 @@
 //! A terminal running the user's shell. Alacritty's library does the emulation; this file connects
 //! it to the window.
 
-use std::{collections::HashMap, ops::Range, path::PathBuf, sync::Arc};
+mod colors;
+mod element;
+mod keys;
+mod typing;
+
+use colors::{default_color, to_hsla};
+use element::TerminalElement;
+use keys::key_bytes;
+
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use alacritty_terminal::{
     Term,
@@ -11,18 +20,15 @@ use alacritty_terminal::{
     index::{Column, Line, Point as GridPoint, Side},
     selection::{Selection, SelectionType},
     sync::FairMutex,
-    term::{Config, TermMode, cell::Flags, color::Colors, viewport_to_point},
+    term::{Config, TermMode, viewport_to_point},
     tty::{self, Shell},
-    vte::ansi::{Color, CursorShape, NamedColor, Rgb},
+    vte::ansi::NamedColor,
 };
 use futures::{StreamExt, channel::mpsc};
 use gpui::{
-    App, Bounds, ClipboardItem, Context, Element, ElementId, ElementInputHandler, Entity, EntityInputHandler,
-    EventEmitter, FocusHandle, Focusable, FontStyle, FontWeight, GlobalElementId, Hsla, InspectorElementId,
-    InteractiveElement, IntoElement, KeyDownEvent, Keystroke, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement, Pixels, Point, Render, ScrollEvent, SharedString, StrikethroughStyle,
-    Style, Styled, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, div, fill, point, px,
-    relative, rgb, size,
+    App, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point,
+    Render, ScrollEvent, Styled, Window, div, px,
 };
 
 use crate::{
@@ -368,127 +374,6 @@ fn find_link(line: &str, at: usize) -> Option<String> {
     (word[..begin].chars().count() <= at - start).then(|| link.to_owned())
 }
 
-/// What xterm sends for keys that do not simply type text.
-fn key_bytes(key: &Keystroke, app_cursor: bool) -> Option<Vec<u8>> {
-    let m = key.modifiers;
-    if m.platform {
-        return None;
-    }
-    let modifier = 1 + m.shift as u8 + 2 * m.alt as u8 + 4 * m.control as u8;
-    let plain = modifier == 1;
-    let letter = |c: char| {
-        let start = if app_cursor && plain { "\x1bO" } else { "\x1b[" };
-        if plain { format!("{start}{c}") } else { format!("\x1b[1;{modifier}{c}") }
-    };
-    let number = |n: u8| if plain { format!("\x1b[{n}~") } else { format!("\x1b[{n};{modifier}~") };
-    let function = |c: char| if plain { format!("\x1bO{c}") } else { format!("\x1b[1;{modifier}{c}") };
-    let escape = if m.alt { "\x1b" } else { "" };
-    let text = match key.key.as_str() {
-        "up" => letter('A'),
-        "down" => letter('B'),
-        "right" => letter('C'),
-        "left" => letter('D'),
-        "home" => letter('H'),
-        "end" => letter('F'),
-        "insert" => number(2),
-        "delete" => number(3),
-        "pageup" => number(5),
-        "pagedown" => number(6),
-        "f1" => function('P'),
-        "f2" => function('Q'),
-        "f3" => function('R'),
-        "f4" => function('S'),
-        "f5" => number(15),
-        "f6" => number(17),
-        "f7" => number(18),
-        "f8" => number(19),
-        "f9" => number(20),
-        "f10" => number(21),
-        "f11" => number(23),
-        "f12" => number(24),
-        "enter" => format!("{escape}\r"),
-        "escape" => format!("{escape}\x1b"),
-        "tab" if m.shift => "\x1b[Z".into(),
-        "tab" => format!("{escape}\t"),
-        "backspace" if m.control => format!("{escape}\x08"),
-        "backspace" => format!("{escape}\x7f"),
-        "space" if m.control => format!("{escape}\0"),
-        "space" if m.alt => "\x1b ".into(),
-        other => {
-            let mut chars = other.chars();
-            let (Some(c), None) = (chars.next(), chars.next()) else { return None };
-            if m.control {
-                let code = match c.to_ascii_lowercase() {
-                    c @ 'a'..='z' => c as u8 - b'a' + 1,
-                    '@' | '2' => 0,
-                    '[' | '3' => 0x1b,
-                    '\\' | '4' => 0x1c,
-                    ']' | '5' => 0x1d,
-                    '^' | '6' => 0x1e,
-                    '_' | '-' | '/' | '7' => 0x1f,
-                    '8' => 0x7f,
-                    _ => return None,
-                };
-                format!("{escape}{}", code as char)
-            } else if m.alt {
-                let typed = key.key_char.clone().filter(|_| !cfg!(target_os = "macos"));
-                format!("\x1b{}", typed.unwrap_or_else(|| other.to_owned()))
-            } else {
-                // Ordinary text, which arrives through the input method.
-                return None;
-            }
-        }
-    };
-    Some(text.into_bytes())
-}
-
-/// Leaves out the opacity.
-fn from_theme(color: u32) -> Rgb {
-    let [r, g, b, _] = color.to_be_bytes();
-    Rgb { r, g, b }
-}
-
-const BACKGROUND: usize = NamedColor::Background as usize;
-
-/// The color with an index in alacritty's table: 256 colors, then foreground, background and cursor.
-fn default_color(index: usize) -> Rgb {
-    match index {
-        0..16 => from_theme(theme::current().terminal[index]),
-        16..232 => {
-            let level = |n: usize| if n == 0 { 0 } else { (55 + 40 * n) as u8 };
-            let index = index - 16;
-            Rgb { r: level(index / 36), g: level(index / 6 % 6), b: level(index % 6) }
-        }
-        232..=255 => {
-            let gray = (8 + 10 * (index - 232)) as u8;
-            Rgb { r: gray, g: gray, b: gray }
-        }
-        BACKGROUND => from_theme(theme::current().terminal_background),
-        // The dimmed versions of the first eight.
-        259..267 => {
-            let c = from_theme(theme::current().terminal[index - 259]);
-            let dim = |v: u8| (v as u16 * 2 / 3) as u8;
-            Rgb { r: dim(c.r), g: dim(c.g), b: dim(c.b) }
-        }
-        _ => from_theme(theme::current().terminal_text),
-    }
-}
-
-fn resolve(color: Color, bold: bool, table: &Colors) -> Hsla {
-    let index = match color {
-        Color::Spec(c) => return to_hsla(c),
-        Color::Indexed(i) => i as usize,
-        Color::Named(name) => name as usize,
-    };
-    // Programs expect bold to brighten the first eight colors.
-    let index = if bold && index < 8 { index + 8 } else { index };
-    to_hsla(table[index].unwrap_or_else(|| default_color(index)))
-}
-
-fn to_hsla(c: Rgb) -> Hsla {
-    rgb((c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32).into()
-}
-
 impl Render for TerminalView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -510,312 +395,9 @@ impl Render for TerminalView {
     }
 }
 
-impl EntityInputHandler for TerminalView {
-    fn text_for_range(
-        &mut self,
-        _: Range<usize>,
-        _: &mut Option<Range<usize>>,
-        _: &mut Window,
-        _: &mut Context<Self>,
-    ) -> Option<String> {
-        None
-    }
-
-    fn selected_text_range(
-        &mut self,
-        _: bool,
-        _: &mut Window,
-        _: &mut Context<Self>,
-    ) -> Option<UTF16Selection> {
-        Some(UTF16Selection { range: 0..0, reversed: false })
-    }
-
-    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        (!self.composing.is_empty()).then(|| 0..self.composing.encode_utf16().count())
-    }
-
-    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.composing.clear();
-        cx.notify();
-    }
-
-    fn replace_text_in_range(
-        &mut self,
-        _: Option<Range<usize>>,
-        text: &str,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.composing.clear();
-        self.type_bytes(text.as_bytes().to_vec(), cx);
-    }
-
-    fn replace_and_mark_text_in_range(
-        &mut self,
-        _: Option<Range<usize>>,
-        text: &str,
-        _: Option<Range<usize>>,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.composing = text.to_owned();
-        cx.notify();
-    }
-
-    fn bounds_for_range(
-        &mut self,
-        _: Range<usize>,
-        _: Bounds<Pixels>,
-        _: &mut Window,
-        _: &mut Context<Self>,
-    ) -> Option<Bounds<Pixels>> {
-        let cursor = self.term.lock().grid().cursor.point;
-        let cell = self.size.cell;
-        let at = point(cell.width * cursor.column.0 as f32, cell.height * cursor.line.0 as f32);
-        Some(Bounds::new(self.origin + at, cell))
-    }
-
-    fn character_index_for_point(
-        &mut self,
-        _: Point<Pixels>,
-        _: &mut Window,
-        _: &mut Context<Self>,
-    ) -> Option<usize> {
-        None
-    }
-}
-
-struct TerminalElement(Entity<TerminalView>);
-
-/// Text in one style, starting at a cell.
-struct Batch {
-    at: Point<Pixels>,
-    columns: usize,
-    text: String,
-    run: TextRun,
-    background: Option<Hsla>,
-}
-
-impl Element for TerminalElement {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        let mut style = Style::default();
-        style.size.width = relative(1.).into();
-        style.size.height = relative(1.).into();
-        (window.request_layout(style, [], cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut Window,
-        _: &mut App,
-    ) {
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let base = window.text_style().font();
-        let focus = self.0.read(cx).focus.clone();
-        window.handle_input(&focus, ElementInputHandler::new(bounds, self.0.clone()), cx);
-        let focused = focus.is_focused(window);
-        let zoom = self.0.read(cx).zoom;
-        let font_size = px(theme::font_size() * zoom);
-        let plain = |text: &str, color: Hsla| TextRun {
-            len: text.len(),
-            font: base.clone(),
-            color,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let shape = |window: &Window, text: String, run: TextRun, width| {
-            window.text_system().shape_line(SharedString::from(text), font_size, &[run], width)
-        };
-        let measured = shape(window, "0".into(), plain("0", theme::text().into()), None).width();
-        let cell = size(measured, px((theme::font_size() * 1.3 * zoom).round()));
-        let origin = bounds.origin + point(px(8.), px(4.));
-        let columns = ((bounds.size.width - px(12.)) / cell.width) as usize;
-        let lines = ((bounds.size.height - px(8.)) / cell.height) as usize;
-        self.0.update(cx, |view, _| {
-            view.origin = origin;
-            view.resize(GridSize { columns: columns.max(2), lines: lines.max(1), cell });
-        });
-
-        let view = self.0.read(cx);
-        let mut batches: Vec<Batch> = vec![];
-        let place =
-            |line: i32, column: usize| origin + point(cell.width * column as f32, cell.height * line as f32);
-        let cursor = {
-            let term = view.term.lock();
-            let content = term.renderable_content();
-            let offset = content.display_offset as i32;
-            // Extends the last batch only when the cell is its direct neighbour.
-            let mut next = None;
-            for item in content.display_iter {
-                let flags = item.flags;
-                if flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
-                    continue;
-                }
-                let bold = flags.contains(Flags::BOLD);
-                let mut color = resolve(item.fg, bold, content.colors);
-                let mut back = resolve(item.bg, false, content.colors);
-                let mut has_back = item.bg != Color::Named(NamedColor::Background);
-                if flags.contains(Flags::INVERSE) {
-                    std::mem::swap(&mut color, &mut back);
-                    has_back = true;
-                }
-                if flags.contains(Flags::DIM) {
-                    color.a *= 0.66;
-                }
-                if content.selection.is_some_and(|s| s.contains(item.point)) {
-                    (back, has_back) = (theme::selection().into(), true);
-                }
-                let hidden = flags.contains(Flags::HIDDEN) || item.c == '\t';
-                let mut text = String::from(if hidden { ' ' } else { item.c });
-                text.extend(item.zerowidth().into_iter().flatten());
-                let background = has_back.then_some(back);
-                let line = flags.intersects(Flags::ALL_UNDERLINES).then(|| UnderlineStyle {
-                    color: Some(color),
-                    thickness: px(1.),
-                    wavy: flags.contains(Flags::UNDERCURL),
-                });
-                if text == " " && background.is_none() && line.is_none() {
-                    next = None;
-                    continue;
-                }
-                let mut face = base.clone();
-                if bold {
-                    face.weight = FontWeight::BOLD;
-                }
-                if flags.contains(Flags::ITALIC) {
-                    face.style = FontStyle::Italic;
-                }
-                let strike = flags.contains(Flags::STRIKEOUT);
-                let run = TextRun {
-                    len: text.len(),
-                    font: face,
-                    color,
-                    background_color: None,
-                    underline: line,
-                    strikethrough: strike
-                        .then(|| StrikethroughStyle { color: Some(color), thickness: px(1.) }),
-                };
-                let wide = flags.contains(Flags::WIDE_CHAR);
-                let simple = !wide && item.c.is_ascii() && item.zerowidth().is_none();
-                match batches.last_mut() {
-                    Some(last)
-                        if simple
-                            && next == Some(item.point)
-                            && last.background == background
-                            && TextRun { len: run.len, ..last.run.clone() } == run =>
-                    {
-                        last.text.push_str(&text);
-                        last.run.len += text.len();
-                        last.columns += 1;
-                    }
-                    _ => batches.push(Batch {
-                        at: place(item.point.line.0 + offset, item.point.column.0),
-                        columns: if wide { 2 } else { 1 },
-                        text,
-                        run,
-                        background,
-                    }),
-                }
-                // Other scripts may not fit the grid, so each such character is placed by itself.
-                next = simple.then(|| GridPoint::new(item.point.line, item.point.column + 1usize));
-            }
-            let cursor = content.cursor;
-            (cursor.shape != CursorShape::Hidden)
-                .then(|| (place(cursor.point.line.0 + offset, cursor.point.column.0), cursor.shape))
-        };
-        let composing = view.composing.clone();
-
-        window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-            for batch in &batches {
-                if let Some(color) = batch.background {
-                    let area = size(cell.width * batch.columns as f32, cell.height);
-                    window.paint_quad(fill(Bounds::new(batch.at, area), color));
-                }
-            }
-            for batch in batches {
-                let width = (batch.columns == batch.text.len()).then_some(cell.width);
-                let line = shape(window, batch.text, batch.run, width);
-                let _ = line.paint(batch.at, cell.height, TextAlign::Left, None, window, cx);
-            }
-            let Some((at, shape_of_cursor)) = cursor else { return };
-            let color = theme::cursor();
-            if !composing.is_empty() {
-                let run = plain(&composing, theme::text().into());
-                let line = shape(window, composing, run, None);
-                window.paint_quad(fill(Bounds::new(at, size(line.width(), cell.height)), theme::panel()));
-                let _ = line.paint(at, cell.height, TextAlign::Left, None, window, cx);
-            } else if !focused {
-                window.paint_quad(gpui::outline(Bounds::new(at, cell), color, gpui::BorderStyle::Solid));
-            } else {
-                let area = match shape_of_cursor {
-                    CursorShape::Beam => Bounds::new(at, size(px(2.), cell.height)),
-                    CursorShape::Underline => {
-                        Bounds::new(at + point(px(0.), cell.height - px(2.)), size(cell.width, px(2.)))
-                    }
-                    _ => Bounds::new(at, cell),
-                };
-                let see_through = Hsla { a: 0.6, ..color.into() };
-                window.paint_quad(fill(area, if area.size == cell { see_through } else { color.into() }));
-            }
-        });
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn bytes(key: &'static str) -> Option<String> {
-        key_bytes(&Keystroke::parse(key).unwrap(), false).map(|b| String::from_utf8(b).unwrap())
-    }
-
-    #[test]
-    fn keys_are_sent_as_xterm_does() {
-        assert_eq!(bytes("ctrl-c").unwrap(), "\x03");
-        assert_eq!(bytes("ctrl-[").unwrap(), "\x1b");
-        assert_eq!(bytes("up").unwrap(), "\x1b[A");
-        assert_eq!(bytes("ctrl-left").unwrap(), "\x1b[1;5D");
-        assert_eq!(bytes("shift-tab").unwrap(), "\x1b[Z");
-        assert_eq!(bytes("delete").unwrap(), "\x1b[3~");
-        assert_eq!(bytes("ctrl-delete").unwrap(), "\x1b[3;5~");
-        assert_eq!(bytes("alt-b").unwrap(), "\x1bb");
-        assert_eq!(bytes("backspace").unwrap(), "\x7f");
-        assert_eq!(bytes("a"), None, "text comes from the input method");
-        assert_eq!(key_bytes(&Keystroke::parse("up").unwrap(), true).unwrap(), b"\x1bOA");
-    }
 
     #[test]
     fn links_are_found() {
@@ -826,13 +408,5 @@ mod tests {
         assert_eq!(find_link(line, 2), None);
         assert_eq!(find_link(line, 6), None, "before the address");
         assert_eq!(find_link("file:///etc/passwd", 9), None, "only web addresses");
-    }
-
-    #[test]
-    fn the_color_table_matches_xterm() {
-        assert_eq!(default_color(16), from_theme(0x000000ff));
-        assert_eq!(default_color(196), from_theme(0xff0000ff));
-        assert_eq!(default_color(231), from_theme(0xffffffff));
-        assert_eq!(default_color(255), from_theme(0xeeeeeeff));
     }
 }

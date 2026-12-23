@@ -15,9 +15,9 @@ use gpui::{
 
 use crate::{
     icons,
-    split::{self, DraggedFile},
     ssh::{self, Connection, SshError},
     theme,
+    workspace::split::{self, DraggedFile},
 };
 
 actions!(tree, [Next, Previous, First, Last, Expand, Collapse, Confirm, Leave]);

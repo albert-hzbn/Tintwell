@@ -7,12 +7,12 @@ use gpui::{AppContext, Context, Window};
 
 use crate::{
     commands::NewFromExtension,
-    extensions::Viewed,
     file::FileOnDisk,
     picker::{Picker, PickerItem},
     problem::Severity,
-    split::Side,
     ssh::{Opened, folder_of, join},
+    workspace::extensions::Viewed,
+    workspace::split::Side,
     workspace::{NoticeAction, Picking, Place, TabId, Workspace},
 };
 

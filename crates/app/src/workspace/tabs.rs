@@ -1,0 +1,380 @@
+//! Tabs: adding, showing, moving, and what is in each of them.
+
+use gpui::Focusable;
+use std::{
+    ops::Range,
+    path::{Path, PathBuf},
+};
+
+use editor::Editor;
+use gpui::{AnyElement, App, Context, Entity, IntoElement, MouseButton, Window, div, prelude::*, px};
+use text::Buffer;
+
+use super::{PREVIEW, Place, Tab, TabId, Workspace, name, split};
+use crate::{
+    editor_view::{EditorEvent, EditorView},
+    file::{self},
+    icons,
+    theme::{self},
+    viewer::Viewer,
+    workspace::extensions::Viewed,
+    workspace::split::DraggedTab,
+};
+
+impl Workspace {
+    pub(super) fn add_tab(&mut self, file: Place, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let id = TabId(self.next_id);
+        self.next_id += 1;
+        let editor = cx.new(|cx| EditorView::new(Editor::new(Buffer::new(text)), cx));
+        editor.update(cx, |e, cx| {
+            e.line_numbers = self.settings.line_numbers;
+            e.set_tab_size(self.settings.tab_size);
+            e.set_zoom(self.zoom, cx);
+        });
+        let changes = cx.subscribe_in(&editor, window, move |this, _, event, window, cx| match event {
+            EditorEvent::Changed(..) => {
+                let Some(index) = this.index(id) else { return };
+                this.tabs[index].update_dirty(cx);
+                this.text_changed(id, cx);
+                if index == this.active {
+                    this.refresh_matches(cx);
+                }
+                cx.notify();
+            }
+            EditorEvent::MenuWanted(at) => this.show_context_menu(*at, window, cx),
+            EditorEvent::Reveal(_) => {}
+        });
+        let title = match &file {
+            Place::Local(file) => name(&file.path),
+            Place::Remote(file) => name(Path::new(&file.path)),
+            Place::Viewed(viewed) => {
+                let path = viewed.remote.as_ref().map_or(&*viewed.path, |(_, path)| Path::new(path));
+                format!("{}{}", name(path), if viewed.is_preview { PREVIEW } else { "" })
+            }
+            Place::New => {
+                self.untitled += 1;
+                format!("Untitled-{}", self.untitled)
+            }
+        };
+        let saved = editor.read(cx).editor().snapshot();
+        let language = match &file {
+            Place::Local(file) => file::language_of(&file.path, text),
+            Place::Remote(file) => file::language_of(Path::new(&file.path), text),
+            Place::New | Place::Viewed(_) => "plaintext",
+        };
+        editor.update(cx, |e, cx| e.set_language(language, cx));
+        let dirty = (saved.version(), false);
+        let mut changes = vec![changes];
+        let viewer = if let Place::Viewed(viewed) = &file {
+            editor.update(cx, |e, _| e.read_only = true);
+            let (name, path) = (viewed.extension_name.clone(), viewed.path.clone());
+            let beside = viewed.beside.clone();
+            let viewer = cx.new(|cx| Viewer::new(name, path, editor.clone(), window, cx));
+            if let Some((names, fetch)) = beside {
+                viewer.update(cx, |viewer, _| viewer.set_beside(names, fetch));
+            }
+            changes.push(cx.subscribe_in(&viewer, window, move |this, _, event, window, cx| {
+                this.viewer_event(id, event, window, cx)
+            }));
+            Some(viewer)
+        } else {
+            None
+        };
+        self.tabs.push(Tab {
+            id,
+            file,
+            title,
+            language,
+            editor,
+            viewer,
+            helper: None,
+            saved,
+            dirty,
+            _changes: changes,
+        });
+        if let Some(path) = self.tabs[self.tabs.len() - 1].path().map(PathBuf::from) {
+            self.note_recent(path);
+        }
+        self.activate(self.tabs.len() - 1, window, cx);
+        self.start_viewer(id, window, cx);
+        self.find_helper(id, true, window, cx);
+    }
+
+    /// The tab of a text, by its file.
+    pub(crate) fn find_text(&self, is_it: impl Fn(&Place) -> bool) -> Option<TabId> {
+        self.tabs.iter().find(|tab| is_it(&tab.file)).map(|tab| tab.id)
+    }
+
+    pub(crate) fn text_of(&self, id: TabId, cx: &App) -> Option<String> {
+        self.index(id).map(|index| self.tabs[index].editor.read(cx).text())
+    }
+
+    /// Changes a part of a text, given in bytes, as if the user had done it.
+    pub(crate) fn replace_in(&mut self, id: TabId, range: Range<usize>, new: &str, cx: &mut Context<Self>) {
+        if let Some(index) = self.index(id) {
+            self.tabs[index].editor.update(cx, |view, cx| view.update(cx, |e| e.replace(range, new)));
+        }
+    }
+
+    pub(crate) fn go_to_start(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if let Some(index) = self.index(id) {
+            let start = vec![editor::Selection::cursor(0)];
+            self.tabs[index].editor.update(cx, |view, cx| {
+                view.update(cx, |e| {
+                    e.select(start);
+                    vec![]
+                })
+            });
+        }
+    }
+
+    /// Opens a file in a tab that is not on screen, unless it is already.
+    pub(crate) fn open_behind(
+        &mut self,
+        file: Place,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> TabId {
+        let (active, mut before) = (self.tab_id(), self.layout.clone());
+        self.show_opened_here(file, text, window, cx);
+        let new = self.tab_id();
+        // An unused empty file goes away when another is opened.
+        before.panes().into_iter().filter(|id| self.index(*id).is_none()).for_each(|id| before.remove(id));
+        if let Some(index) = self.index(active) {
+            self.layout = before;
+            self.active = index;
+        }
+        new
+    }
+
+    /// The file and view of a tab that an extension shows.
+    pub(crate) fn viewed(&self, id: TabId) -> Option<(&Viewed, &Entity<Viewer>)> {
+        let tab = &self.tabs[self.index(id)?];
+        if let Place::Viewed(viewed) = &tab.file { tab.viewer.as_ref().map(|v| (viewed, v)) } else { None }
+    }
+
+    /// The tabs that this extension shows files in, or any extension.
+    pub(crate) fn viewed_tabs(&self, extension: Option<&str>) -> Vec<TabId> {
+        let of = |tab: &Tab| match &tab.file {
+            Place::Viewed(viewed) => extension.is_none_or(|id| viewed.extension == id),
+            _ => tab.helper.as_deref().is_some_and(|helper| extension.is_some_and(|id| helper == id)),
+        };
+        self.tabs.iter().filter(|t| of(t)).map(|t| t.id).collect()
+    }
+
+    /// The extension and view of any tab that has one.
+    pub(crate) fn shown_with(&self, id: TabId) -> Option<(String, Entity<Viewer>)> {
+        let tab = &self.tabs[self.index(id)?];
+        let extension = match &tab.file {
+            Place::Viewed(viewed) => &viewed.extension,
+            _ => tab.helper.as_ref()?,
+        };
+        Some((extension.clone(), tab.viewer.clone()?))
+    }
+
+    /// The path of a text on this computer, or its connection and path there.
+    pub(crate) fn place_of(&self, id: TabId) -> Option<&Place> {
+        self.index(id).map(|index| &self.tabs[index].file)
+    }
+
+    pub(crate) fn text_tabs(&self) -> Vec<TabId> {
+        let is_text = |tab: &&Tab| matches!(tab.file, Place::Local(_) | Place::Remote(_));
+        self.tabs.iter().filter(is_text).map(|tab| tab.id).collect()
+    }
+
+    /// Shows a text with the help of an extension, or as it is.
+    pub(crate) fn set_helper(
+        &mut self,
+        id: TabId,
+        helper: Option<(String, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.index(id) else { return };
+        let tab = &mut self.tabs[index];
+        if let Some(viewer) = tab.viewer.take() {
+            viewer.update(cx, |viewer, cx| viewer.close(cx));
+        }
+        tab.helper = None;
+        if let Some((extension, name)) = helper {
+            let path = match &tab.file {
+                Place::Local(file) => file.path.clone(),
+                // It only counts what it is called.
+                Place::Remote(file) => PathBuf::from(&file.path),
+                Place::New | Place::Viewed(_) => return,
+            };
+            let is_remote = matches!(tab.file, Place::Remote(_));
+            let editor = tab.editor.clone();
+            let viewer = cx.new(|cx| Viewer::new(name, path, editor, window, cx));
+            if is_remote {
+                let fetch = std::sync::Arc::new(|_: &str| Err("it is on a host".to_owned()));
+                viewer.update(cx, |viewer, _| viewer.set_beside(vec![], fetch));
+            }
+            tab._changes.push(cx.subscribe_in(&viewer, window, move |this, _, event, window, cx| {
+                this.viewer_event(id, event, window, cx)
+            }));
+            tab.viewer = Some(viewer);
+            tab.helper = Some(extension);
+            self.start_viewer(id, window, cx);
+        }
+        if self.tab_id() == id {
+            window.focus(&self.editor().focus_handle(cx), cx);
+        }
+        cx.notify();
+    }
+
+    /// Which text commands change: that of the cell that is typed in, or that of the tab. None if no cell is.
+    pub(super) fn text_to_change(&self, window: &Window, cx: &App) -> Option<Entity<EditorView>> {
+        match self.active_viewer().and_then(|viewer| viewer.read(cx).notebook()) {
+            Some(notebook) => notebook.read(cx).typed_in(window, cx),
+            None => Some(self.editor().clone()),
+        }
+    }
+
+    pub(crate) fn active_viewer(&self) -> Option<&Entity<Viewer>> {
+        self.tab().viewer.as_ref()
+    }
+
+    pub(crate) fn title_of(&self, id: TabId) -> Option<String> {
+        self.index(id).map(|index| self.tabs[index].title.clone())
+    }
+
+    /// What shows a tab, which is an extension's view or the text.
+    pub(crate) fn view_of(&self, id: TabId) -> Option<AnyElement> {
+        let tab = &self.tabs[self.index(id)?];
+        Some(match &tab.viewer {
+            Some(viewer) => viewer.clone().into_any_element(),
+            None => tab.editor.clone().into_any_element(),
+        })
+    }
+
+    /// The next tab after the active one that is not on screen.
+    pub(crate) fn next_hidden(&self) -> Option<TabId> {
+        let after = self.tabs.iter().cycle().skip(self.active + 1).take(self.tabs.len());
+        after.map(|tab| tab.id).find(|id| !self.layout.has(*id))
+    }
+
+    pub(crate) fn activate_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = self.index(id) {
+            self.activate(index, window, cx);
+        }
+    }
+
+    /// Moves a tab in the row to where another one is.
+    fn move_tab(&mut self, id: TabId, to: TabId, cx: &mut Context<Self>) {
+        let active = self.tab_id();
+        if let (Some(from), Some(to)) = (self.index(id), self.index(to)) {
+            let tab = self.tabs.remove(from);
+            self.tabs.insert(to, tab);
+            self.active = self.index(active).unwrap_or(0);
+            cx.notify();
+        }
+    }
+
+    /// Goes to a tab. If it is not on screen, it replaces the active one there.
+    pub(super) fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.tabs[index].id;
+        if !self.layout.has(id) {
+            // The active one before may be gone from the screen already.
+            let before = self.tabs.get(self.active).map(|tab| tab.id).filter(|id| self.layout.has(*id));
+            let before = before.unwrap_or_else(|| self.layout.panes()[0]);
+            self.layout.replace(before, id);
+        }
+        self.active = index;
+        for tab in &self.tabs {
+            if let Some(viewer) = tab.viewer.as_ref().filter(|_| !self.layout.has(tab.id)) {
+                viewer.update(cx, |v, cx| v.rest(window, cx));
+            }
+        }
+        window.focus(&self.editor().focus_handle(cx), cx);
+        self.refresh_matches(cx);
+        self.mark_in_tree(cx);
+        // The text of a preview may have been saved meanwhile.
+        self.refresh_viewers(window, cx);
+    }
+
+    pub(crate) fn active_place(&self) -> &Place {
+        &self.tab().file
+    }
+
+    pub(super) fn step_tab(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let next = (self.active as isize + by).rem_euclid(self.tabs.len() as isize);
+        self.activate(next as usize, window, cx);
+    }
+
+    pub(super) fn set_language(&mut self, language: &'static str, cx: &mut Context<Self>) {
+        let tab = &mut self.tabs[self.active];
+        tab.set_language(language, cx);
+        cx.notify();
+    }
+
+    pub(super) fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let tabs = self.tabs.iter().enumerate().map(|(i, tab)| {
+            let id = tab.id;
+            let close = div()
+                .id(("close", id.0))
+                .p(px(2.))
+                .rounded_sm()
+                .hover(|b| b.bg(theme::hover_strong()))
+                .child(icons::close_icon())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.close_tabs(vec![id], window, cx);
+                }));
+            div()
+                .id(("tab", id.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .relative()
+                .gap_2()
+                .pl_3()
+                .pr_2()
+                .h_full()
+                .cursor_pointer()
+                .border_r_1()
+                .border_color(theme::border())
+                // The active one is open to the text below.
+                .when(i == self.active, |t| {
+                    let line = div().absolute().top_0().left_0().right_0().h(px(2.)).bg(theme::accent());
+                    t.bg(theme::background()).child(line)
+                })
+                .when(i != self.active, |t| {
+                    t.border_b_1().text_color(theme::muted()).hover(|t| t.bg(theme::hover()))
+                })
+                .child(icons::icon(
+                    icons::FILE,
+                    theme::scaled(15.),
+                    icons::file_color(Path::new(tab.title.trim_end_matches(PREVIEW))),
+                ))
+                .child(tab.title.clone())
+                .child(div().size(px(7.)).rounded_full().when(tab.dirty.1, |dot| dot.bg(theme::accent())))
+                .child(close)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(index) = this.index(id) {
+                        this.activate(index, window, cx);
+                    }
+                }))
+                .on_drag(DraggedTab { id, title: tab.title.clone().into() }, split::drawn)
+                .drag_over::<DraggedTab>(|tab, _, _, _| tab.bg(theme::selection()))
+                .on_drop(
+                    cx.listener(move |this, dragged: &DraggedTab, _, cx| this.move_tab(dragged.id, id, cx)),
+                )
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |this, _, window, cx| this.close_tabs(vec![id], window, cx)),
+                )
+        });
+        let tabs: Vec<_> = tabs.collect();
+        div()
+            .id("tabs")
+            .flex_none()
+            .h(theme::scaled(36.))
+            .flex()
+            .overflow_x_scroll()
+            .bg(theme::panel())
+            .children(tabs)
+            .child(div().flex_1().h_full().border_b_1().border_color(theme::border()))
+    }
+}

@@ -15,13 +15,13 @@ use gpui::{AppContext, AsyncWindowContext, Context, Task, WeakEntity, Window};
 
 use crate::{
     commands::*,
-    extensions::{Copy, Origin, Then},
     hosts::{self, Host, PasswordSource},
     picker::{Picker, PickerItem},
     problem::Severity,
     ssh::{self, Connection, Opened, RemoteFile, SshError, folder_of, join},
     tree::{Root, is_hidden},
     viewer::Fetch,
+    workspace::extensions::{Copy, Origin, Then},
     workspace::{NoticeAction, Picking, Place, TabId, Workspace, name},
 };
 

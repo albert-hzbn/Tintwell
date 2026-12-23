@@ -196,7 +196,14 @@ impl Workspace {
     }
 
     /// Shows a tab on one side of a pane.
-    fn place(&mut self, id: TabId, target: TabId, side: Side, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn place(
+        &mut self,
+        id: TabId,
+        target: TabId,
+        side: Side,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if id != target && self.layout.has(target) {
             self.layout.remove(id);
             self.layout.split(target, id, side);
