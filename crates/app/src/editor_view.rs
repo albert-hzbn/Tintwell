@@ -8,7 +8,7 @@ use gpui::{
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, FontStyle, FontWeight, GlobalElementId, Hsla,
     InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point,
     Render, ScrollEvent, ShapedLine, SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle,
-    Window, actions, div, fill, font, point, prelude::*, px, relative, size,
+    Window, actions, div, fill, point, prelude::*, px, relative, size,
 };
 use syntax::{Highlighter, Kind};
 use text::{Anchor, Author, Bias, Buffer, Change, Edit, EditError, Snapshot};
@@ -63,6 +63,9 @@ actions!(
 );
 
 /// Keys for moving and typing, the same as in VS Code. Menu items bring their own keys.
+/// Of the scroll bar.
+const BAR_WIDTH: f32 = 14.;
+
 pub fn bind_keys(cx: &mut App) {
     macro_rules! bind {
         ($context:literal; $($keys:literal => $action:expr),* $(,)?) => {
@@ -148,6 +151,8 @@ pub struct EditorView {
     placeholder: SharedString,
     pub line_numbers: bool,
     zoom: f32,
+    /// Where the scroll bar was grabbed, from its top.
+    grabbed: Option<Pixels>,
     drawn: Option<Drawn>,
     colors: Highlighter,
     /// Colors are being worked out in the background.
@@ -208,6 +213,7 @@ impl EditorView {
             placeholder: SharedString::default(),
             line_numbers: true,
             zoom: 1.,
+            grabbed: None,
             drawn: None,
             colors,
             coloring: false,
@@ -237,6 +243,10 @@ impl EditorView {
         self.marks.clear();
         self.mark_ranges.0 = u64::MAX;
         cx.notify();
+    }
+
+    pub fn set_tab_size(&mut self, size: usize) {
+        self.editor.tab_size = size;
     }
 
     /// The scale of the text, where 1 is normal.
@@ -275,8 +285,13 @@ impl EditorView {
         .detach();
     }
 
+    fn font_size(&self) -> f32 {
+        // Fields belong to what is around the text.
+        if self.single_line { theme::window_font_size() + 1. } else { theme::font_size() }
+    }
+
     fn line_height(&self) -> Pixels {
-        px((theme::LINE_HEIGHT * self.zoom).round())
+        px((self.font_size() * 22. / 15. * self.zoom).round())
     }
 
     pub fn text(&self) -> String {
@@ -498,6 +513,11 @@ impl EditorView {
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        if let Some(bar) = self.scroll_bar().filter(|bar| event.position.x >= bar.left()) {
+            let inside = bar.top() <= event.position.y && event.position.y <= bar.bottom();
+            self.grabbed = Some(if inside { event.position.y - bar.top() } else { bar.size.height / 2. });
+            return self.drag_bar(event.position.y, cx);
+        }
         let Some(at) = self.offset_at(event.position) else { return };
         let picked = match event.click_count {
             1 => at..at,
@@ -541,6 +561,10 @@ impl EditorView {
     fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         if event.pressed_button != Some(MouseButton::Left) {
             self.drag = None;
+            self.grabbed = None;
+        }
+        if self.grabbed.is_some() {
+            return self.drag_bar(event.position.y, cx);
         }
         let (Some(origin), Some(at)) = (self.drag.clone(), self.offset_at(event.position)) else { return };
         // Keep the word or line that was picked first inside the selection.
@@ -551,6 +575,29 @@ impl EditorView {
         };
         self.editor.select(vec![selection]);
         self.reveal = true;
+        cx.notify();
+    }
+
+    /// Where the part of the scroll bar is that can be moved, if not all lines fit.
+    fn scroll_bar(&self) -> Option<Bounds<Pixels>> {
+        let bounds = self.drawn.as_ref()?.bounds;
+        let last = self.editor.buffer().snapshot().rope().len_lines().saturating_sub(1) as f32;
+        let rows = bounds.size.height / self.line_height();
+        if self.single_line || last + 1. <= rows {
+            return None;
+        }
+        let height = (bounds.size.height * (rows / (last + rows))).max(px(28.));
+        let top = bounds.top() + (bounds.size.height - height) * (self.top as f32 / last).min(1.);
+        Some(Bounds::new(point(bounds.right() - px(BAR_WIDTH), top), size(px(BAR_WIDTH), height)))
+    }
+
+    fn drag_bar(&mut self, y: Pixels, cx: &mut Context<Self>) {
+        let (Some(bar), Some(grabbed), Some(drawn)) = (self.scroll_bar(), self.grabbed, &self.drawn) else {
+            return;
+        };
+        let last = self.editor.buffer().snapshot().rope().len_lines().saturating_sub(1) as f64;
+        let room = drawn.bounds.size.height - bar.size.height;
+        self.top = ((y - grabbed - drawn.bounds.top()) / room).clamp(0., 1.) as f64 * last;
         cx.notify();
     }
 
@@ -616,8 +663,8 @@ impl Render for EditorView {
             .cursor(CursorStyle::IBeam)
             .bg(theme::background())
             .text_color(theme::text())
-            .font(font(theme::FONT))
-            .text_size(px(theme::FONT_SIZE))
+            .font(theme::code_font())
+            .text_size(px(self.font_size()))
             .line_height(self.line_height())
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::cut))
@@ -909,7 +956,18 @@ impl Element for EditorElement {
 
         let (first, text_left) = (frame.first, frame.text_left);
         let lines = std::mem::take(&mut frame.lines);
-        self.0.update(cx, |view, _| view.drawn = Some(Drawn { bounds, text_left, first, lines }));
+        let bar = self.0.update(cx, |view, _| {
+            view.drawn = Some(Drawn { bounds, text_left, first, lines });
+            view.scroll_bar().map(|bar| (bar, view.grabbed.is_some()))
+        });
+        if let Some((bar, is_grabbed)) = bar {
+            let inner = Bounds::from_corners(
+                point(bar.left() + px(3.), bar.top() + px(2.)),
+                point(bar.right() - px(3.), bar.bottom() - px(2.)),
+            );
+            let color = if is_grabbed { theme::muted() } else { theme::hover_strong() };
+            window.paint_quad(fill(inner, color).corner_radii(px((BAR_WIDTH - 6.) / 2.)));
+        }
     }
 }
 
@@ -930,7 +988,7 @@ impl EditorView {
         self.top = self.top.clamp(0., (count - 1) as f64);
 
         let style = window.text_style();
-        let font_size = px(theme::FONT_SIZE * self.zoom);
+        let font_size = px(self.font_size() * self.zoom);
         let run = |len: usize, color: Hsla| TextRun {
             len,
             font: style.font(),

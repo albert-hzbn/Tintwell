@@ -14,14 +14,14 @@ import { fileURLToPath } from 'node:url';
 
 const runs = Number(process.argv[2] ?? 7);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const ours = join(root, 'target/dist/texteditor');
+const ours = join(root, 'target/dist/tintwell');
 const vscode = process.env.VSCODE ?? '/usr/share/code/code';
 const folder = mkdtempSync(join(tmpdir(), 'editor-bench-'));
 const PORT = 9339;
 const SETTLE = 40_000;
 const running = new Set();
 const sleep = ms => new Promise(done => setTimeout(done, ms));
-const env = { ...process.env, XDG_DATA_HOME: join(folder, 'data'), TEXTEDITOR_TRACE: '1' };
+const env = { ...process.env, XDG_DATA_HOME: join(folder, 'data'), TINTWELL_TRACE: '1' };
 for (const name of Object.keys(env)) if (/^(VSCODE|ELECTRON)_/.test(name)) delete env[name];
 
 const line = i => `const value${i} = compute(${i}, "some text"); // line ${i}\n`;

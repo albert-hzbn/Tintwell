@@ -17,8 +17,8 @@ use crate::ssh::is_valid_host;
 
 /// Lists the hosts in the file that came from the ssh configuration.
 const IMPORTED: &str = "importedFromSshConfig";
-const FILE_VARIABLE: &str = "TEXTEDITOR_SSH_FILE";
-const HOST_VARIABLE: &str = "TEXTEDITOR_SSH_HOST";
+const FILE_VARIABLE: &str = "TINTWELL_SSH_FILE";
+const HOST_VARIABLE: &str = "TINTWELL_SSH_HOST";
 
 /// How to reach a host.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -396,7 +396,7 @@ mod tests {
     use super::*;
 
     fn file(name: &str, content: &str) -> PathBuf {
-        let file = std::env::temp_dir().join(format!("texteditor-hosts-{}-{name}.json", std::process::id()));
+        let file = std::env::temp_dir().join(format!("tintwell-hosts-{}-{name}.json", std::process::id()));
         fs::write(&file, content).unwrap();
         file
     }

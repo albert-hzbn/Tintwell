@@ -8,6 +8,7 @@ use gpui::{
 
 use crate::{
     commands::{ClearTerminal, CloseTerminal, NewTerminal, NextTerminal, RunInTerminal, ToggleTerminal},
+    icons::{self, close_icon},
     terminal::{RunningShell, TerminalEvent, TerminalView},
     theme,
     workspace::{NoticeAction, Workspace},
@@ -162,6 +163,9 @@ impl Workspace {
                     .items_center()
                     .gap_1()
                     .px_2()
+                    .py(px(2.))
+                    .rounded_md()
+                    .when(i == self.panels.active, |t| t.bg(theme::hover()))
                     .cursor_pointer()
                     .when(i != self.panels.active, |t| t.text_color(theme::muted()))
                     .hover(|t| t.bg(theme::hover()))
@@ -177,27 +181,42 @@ impl Workspace {
                             this.show_terminal(i, window, cx);
                         }
                     }))
-                    .child(div().id("close").px_1().child("×").on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.remove_terminal(&closed, window, cx);
-                        },
-                    )))
+                    .child(
+                        div()
+                            .id("close")
+                            .p(px(2.))
+                            .rounded_sm()
+                            .hover(|b| b.bg(theme::hover_strong()))
+                            .child(close_icon())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.remove_terminal(&closed, window, cx);
+                            })),
+                    )
             })
             .collect();
-        let add = div().id("new-terminal").px_2().cursor_pointer().child("+").hover(|t| t.bg(theme::hover()));
+        let add = div()
+            .id("new-terminal")
+            .px_2()
+            .cursor_pointer()
+            .child(icons::icon(icons::PLUS, theme::scaled(14.), theme::muted()))
+            .hover(|t| t.bg(theme::hover()));
         let bar = div()
             .flex()
-            .h(px(24.))
+            .h(theme::scaled(28.))
+            .px_1()
             .flex_none()
             .items_center()
             .bg(theme::panel())
             .children(titles)
             .child(add.on_click(cx.listener(|this, _, window, cx| this.new_terminal(window, cx))));
         let edge = div()
-            .h(px(4.))
+            .h(px(5.))
             .flex_none()
-            .bg(theme::border())
+            .bg(theme::panel())
+            .border_t_1()
+            .border_color(theme::border())
+            .hover(|edge| edge.bg(theme::accent()))
             .cursor(CursorStyle::ResizeUpDown)
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.panels.resizing = true));
         Some(

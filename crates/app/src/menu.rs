@@ -8,7 +8,7 @@ use gpui::{
 
 use crate::{
     commands::{self, Entry, Menu, shortcut_text},
-    theme,
+    icons, theme,
     workspace::Workspace,
 };
 
@@ -19,8 +19,8 @@ actions!(menu, [OpenMenuBar, NextItem, PreviousItem, NextMenu, PreviousMenu, Run
 #[action(namespace = menu, no_json)]
 struct OpenMenuAt(usize);
 
-const BAR_HEIGHT: f32 = 26.;
-const WIDTH: f32 = 330.;
+const BAR_HEIGHT: f32 = 32.;
+const WIDTH: f32 = 370.;
 
 pub fn bind_keys(cx: &mut App) {
     crate::bind(cx, "f10", Box::new(OpenMenuBar), "Workspace && !Terminal");
@@ -181,12 +181,12 @@ impl Workspace {
                 div()
                     .id(menu.name)
                     .relative()
-                    .h_full()
+                    .h(theme::scaled(24.))
                     .px_2()
                     .flex()
                     .items_center()
                     .cursor_pointer()
-                    .rounded_sm()
+                    .rounded_md()
                     .hover(|title| title.bg(theme::hover()))
                     .when(is_open, |title| title.bg(theme::hover()))
                     .child(menu.name)
@@ -215,7 +215,7 @@ impl Workspace {
                             deferred(
                                 div()
                                     .absolute()
-                                    .top(px(BAR_HEIGHT))
+                                    .top(theme::scaled(BAR_HEIGHT - 4.))
                                     .left_0()
                                     .children(self.render_items(window, cx)),
                             )
@@ -227,13 +227,14 @@ impl Workspace {
         Some(
             div()
                 .flex_none()
-                .h(px(BAR_HEIGHT))
+                .h(theme::scaled(BAR_HEIGHT))
                 .px_1()
                 .flex()
                 .items_center()
                 .bg(theme::panel())
                 .border_b_1()
                 .border_color(theme::border())
+                .child(div().px_2().child(icons::icon(icons::MARK, theme::scaled(17.), theme::accent())))
                 .children(titles)
                 .children(self.render_window_controls(window, cx)),
         )
@@ -242,14 +243,14 @@ impl Workspace {
     /// Catches clicks next to an open menu, and draws right-click menus.
     pub(crate) fn render_menu_layer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.menu.as_ref()?;
-        let top = if matches!(menu.which, Which::Bar(_)) { BAR_HEIGHT } else { 0. };
+        let top = if matches!(menu.which, Which::Bar(_)) { theme::scaled(BAR_HEIGHT) } else { px(0.) };
         let close =
             |this: &mut Self, _: &gpui::MouseDownEvent, window: &mut Window, cx: &mut Context<Self>| {
                 this.close_menu(window, cx);
             };
         let layer = div()
             .absolute()
-            .top(px(top))
+            .top(top)
             .left_0()
             .right_0()
             .bottom_0()
@@ -261,8 +262,8 @@ impl Workspace {
             Which::Context(at) => {
                 // Keep all of it inside the window.
                 let size = window.viewport_size();
-                let height = px(entries(menu.which).len() as f32 * 24. + 10.);
-                let x = at.x.min(size.width - px(WIDTH)).max(px(0.));
+                let height = theme::scaled(entries(menu.which).len() as f32 * 28. + 10.);
+                let x = at.x.min(size.width - theme::scaled(WIDTH)).max(px(0.));
                 let y = at.y.min(size.height - height).max(px(0.));
                 layer.child(div().absolute().left(x).top(y).children(self.render_items(window, cx)))
             }
@@ -280,11 +281,11 @@ impl Workspace {
                 let is_selected = enabled && menu.selected == Some(i);
                 div()
                     .id(i)
-                    .h(px(24.))
+                    .h(theme::scaled(28.))
                     .px_2()
                     .flex()
                     .items_center()
-                    .rounded_sm()
+                    .rounded_md()
                     .when(!enabled, |row| row.text_color(theme::muted()).opacity(0.6))
                     .when(enabled, |row| row.cursor_pointer())
                     .when(is_selected, |row| row.bg(theme::button()).text_color(theme::button_text()))
@@ -311,7 +312,7 @@ impl Workspace {
             div()
                 .id("menu-items")
                 // Long menus scroll in small windows.
-                .max_h(window.viewport_size().height - px(BAR_HEIGHT + 8.))
+                .max_h(window.viewport_size().height - theme::scaled(BAR_HEIGHT + 8.))
                 .overflow_y_scroll()
                 .track_scroll(&menu.scroll)
                 .key_context("Menu")
@@ -319,12 +320,12 @@ impl Workspace {
                 .occlude()
                 // The title below would take the click as its own.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .w(px(WIDTH))
+                .w(theme::scaled(WIDTH))
                 .p_1()
                 .bg(theme::panel())
                 .border_1()
                 .border_color(theme::border())
-                .rounded_md()
+                .rounded_lg()
                 .shadow_lg()
                 .children(rows),
         )

@@ -72,6 +72,11 @@ actions!(
         StopAnswer,
         ChooseModel,
         OpenAiSettings,
+        ShowSettings,
+        SplitRight,
+        SplitDown,
+        NextPane,
+        ClosePane,
     ]
 );
 
@@ -128,6 +133,15 @@ fn keys(mac: &'static str, other: &'static str) -> &'static str {
     if cfg!(target_os = "macos") { mac } else { other }
 }
 
+/// How the shortcut of a command is written.
+pub fn shortcut_of(action: &dyn Action) -> Option<String> {
+    let entries = menus().into_iter().flat_map(|menu| menu.entries);
+    entries.into_iter().find_map(|entry| match entry {
+        Entry::Command { keys, action: other, .. } if other.partial_eq(action) => Some(shortcut_text(keys)),
+        _ => None,
+    })
+}
+
 macro_rules! entries {
     ($($context:ident { $($name:literal, $keys:expr => $action:expr;)* })*) => {
         vec![$($(Entry::Command {
@@ -165,6 +179,9 @@ pub fn menus() -> Vec<Menu> {
                     "Close Tab", "secondary-w" => CloseTab;
                     "Close All Tabs", "secondary-k secondary-w" => CloseAllTabs;
                     "Reopen Closed Tab", "secondary-shift-t" => ReopenClosedTab;
+                }
+                ANYWHERE {
+                    "Settings…", "secondary-," => ShowSettings;
                 }
                 OUTSIDE_TERMINAL {
                     "Exit", "secondary-q" => Quit;
@@ -254,6 +271,12 @@ pub fn menus() -> Vec<Menu> {
                     "Zoom Out", "secondary--" => ZoomOut;
                     "Reset Zoom", "secondary-0" => ZoomReset;
                     "Full Screen", keys("ctrl-cmd-f", "f11") => ToggleFullScreen;
+                }
+                OUTSIDE_TERMINAL {
+                    "Split Right", "secondary-\\" => SplitRight;
+                    "Split Down", "secondary-k secondary-\\" => SplitDown;
+                    "Next Split", "f6" => NextPane;
+                    "Close Split", "secondary-k x" => ClosePane;
                 }
                 OUTSIDE_TERMINAL {
                     "Minimize Window", "secondary-k down" => MinimizeWindow;

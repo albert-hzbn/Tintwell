@@ -16,6 +16,7 @@ use gpui::{AppContext, Context, Entity, Focusable, InteractiveElement, PathPromp
 use crate::{
     commands::{OpenPreview, ShowExtensions},
     picker::{Picker, PickerItem},
+    preferences::Listed,
     problem::Severity,
     viewer::{Viewer, ViewerEvent},
     workspace::{NoticeAction, Picking, Place, TabId, Workspace, name},
@@ -105,7 +106,28 @@ impl Workspace {
         self.count_extensions(cx);
     }
 
+    /// For the settings dialog.
+    pub(crate) fn listed_extensions(&self) -> Vec<Listed> {
+        let list = self.extensions.store.list().into_iter();
+        let list = list.map(|known| Listed {
+            id: known.id.clone(),
+            name: known.name().to_owned(),
+            about: match &known.added {
+                Some(Err(reason)) => format!("does not work: {reason}"),
+                _ => known.manifest().map(|m| m.description.clone()).unwrap_or_default(),
+            },
+            is_added: known.added.is_some(),
+            has_update: known.has_update(),
+            is_shipped: known.shipped.is_some(),
+        });
+        list.collect()
+    }
+
     fn count_extensions(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.preferences().cloned() {
+            let listed = self.listed_extensions();
+            view.update(cx, |view, cx| view.set_extensions(listed, cx));
+        }
         let all = self.extensions.store.list();
         self.extensions.count = all.iter().filter(|known| known.added.is_some()).count();
         cx.notify();
@@ -405,7 +427,7 @@ impl Workspace {
         self.extensions.running.remove(id);
     }
 
-    fn ask_for_extension(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn ask_for_extension(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let options = PathPromptOptions {
             files: false,
             directories: true,

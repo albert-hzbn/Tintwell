@@ -148,12 +148,19 @@ impl Workspace {
         }
     }
 
+    pub(crate) fn is_tree_local(&self, cx: &gpui::App) -> bool {
+        self.sidebar.tree.read(cx).is_local()
+    }
+
     pub(crate) fn render_tree(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let tree = self.file_tree()?.clone();
         let edge = div()
-            .w(px(4.))
+            .w(px(5.))
             .flex_none()
-            .bg(theme::border())
+            .bg(theme::panel())
+            .border_r_1()
+            .border_color(theme::border())
+            .hover(|edge| edge.bg(theme::accent()))
             .cursor(CursorStyle::ResizeLeftRight)
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.sidebar.resizing = true));
         let files = div().flex_1().min_w_0().child(tree);

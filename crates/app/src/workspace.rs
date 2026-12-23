@@ -22,20 +22,21 @@ use crate::{
     file::{self, FileError, FileOnDisk, LANGUAGES},
     find::FindBar,
     folder::Sidebar,
+    icons,
     menu::OpenMenu,
     panels::Panels,
     picker::{Picker, PickerEvent, PickerItem},
+    preferences::{self, Preferences, PreferencesEvent},
     problem::Severity,
     remote::Remote,
-    settings,
+    settings::{self, Settings},
+    split::{self, DraggedTab, Expected, Layout, Side},
     ssh::{Connection, Opened, RemoteFile, SshError},
     theme::{self, Theme},
     unsaved::{Answer, Unsaved, UnsavedFile},
     viewer::Viewer,
 };
 
-/// VS Code's name for it.
-const THEME_SETTING: &str = "workbench.colorTheme";
 const ZOOM_STEP: f32 = 1.1;
 const RECENT_LIMIT: usize = 50;
 /// Enough for large projects, while a home folder does not take forever.
@@ -66,6 +67,17 @@ pub(crate) enum NoticeAction {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TabId(usize);
+
+impl TabId {
+    #[cfg(test)]
+    pub(crate) fn new(number: usize) -> Self {
+        TabId(number)
+    }
+
+    pub(crate) fn number(self) -> usize {
+        self.0
+    }
+}
 
 /// Where a tab's text is saved.
 pub(crate) enum Place {
@@ -156,12 +168,20 @@ pub struct Workspace {
     /// Never empty.
     tabs: Vec<Tab>,
     active: usize,
+    /// The tabs on screen, which the active one always is among.
+    pub(crate) layout: Layout,
+    /// The pane and its side that something is dragged over.
+    pub(crate) drop_at: Option<(TabId, Side)>,
+    pub(crate) expected: Option<Expected>,
     next_id: usize,
     untitled: usize,
     closed: Vec<PathBuf>,
     recent: Vec<PathBuf>,
     recent_file: Option<PathBuf>,
     settings_file: Option<PathBuf>,
+    settings: Settings,
+    /// The settings dialog, and what had the focus before.
+    preferences: Option<(Entity<Preferences>, Option<FocusHandle>, Subscription)>,
     pub(crate) folder: PathBuf,
     pub(crate) find: FindBar,
     pub(crate) menu: Option<OpenMenu>,
@@ -171,8 +191,6 @@ pub struct Workspace {
     pub(crate) assistant: Assistant,
     pub(crate) remote: Remote,
     pub(crate) zoom: f32,
-    line_numbers: bool,
-    status_bar: bool,
     pub(crate) always_own_frame: bool,
     /// Questions about unsaved changes are being asked.
     closing: bool,
@@ -213,12 +231,17 @@ impl Workspace {
         let mut workspace = Workspace {
             tabs: vec![],
             active: 0,
+            layout: Layout::Pane(TabId(0)),
+            drop_at: None,
+            expected: None,
             next_id: 0,
             untitled: 0,
             closed: vec![],
             recent: vec![],
             recent_file: None,
             settings_file: None,
+            settings: Settings::default(),
+            preferences: None,
             folder,
             find,
             menu: None,
@@ -228,8 +251,6 @@ impl Workspace {
             assistant,
             remote: Remote::default(),
             zoom: 1.,
-            line_numbers: true,
-            status_bar: true,
             always_own_frame: false,
             closing: false,
             question: None,
@@ -337,7 +358,8 @@ impl Workspace {
         self.next_id += 1;
         let editor = cx.new(|cx| EditorView::new(Editor::new(Buffer::new(text)), cx));
         editor.update(cx, |e, cx| {
-            e.line_numbers = self.line_numbers;
+            e.line_numbers = self.settings.line_numbers;
+            e.set_tab_size(self.settings.tab_size);
             e.set_zoom(self.zoom, cx);
         });
         let changes = cx.subscribe_in(&editor, window, move |this, _, event, window, cx| match event {
@@ -408,10 +430,54 @@ impl Workspace {
         self.tab().viewer.as_ref()
     }
 
+    pub(crate) fn title_of(&self, id: TabId) -> Option<String> {
+        self.index(id).map(|index| self.tabs[index].title.clone())
+    }
+
+    /// What shows a tab, which is an extension's view or the text.
+    pub(crate) fn view_of(&self, id: TabId) -> Option<AnyElement> {
+        let tab = &self.tabs[self.index(id)?];
+        Some(match &tab.viewer {
+            Some(viewer) => viewer.clone().into_any_element(),
+            None => tab.editor.clone().into_any_element(),
+        })
+    }
+
+    /// The next tab after the active one that is not on screen.
+    pub(crate) fn next_hidden(&self) -> Option<TabId> {
+        let after = self.tabs.iter().cycle().skip(self.active + 1).take(self.tabs.len());
+        after.map(|tab| tab.id).find(|id| !self.layout.has(*id))
+    }
+
+    pub(crate) fn activate_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = self.index(id) {
+            self.activate(index, window, cx);
+        }
+    }
+
+    /// Moves a tab in the row to where another one is.
+    fn move_tab(&mut self, id: TabId, to: TabId, cx: &mut Context<Self>) {
+        let active = self.tab_id();
+        if let (Some(from), Some(to)) = (self.index(id), self.index(to)) {
+            let tab = self.tabs.remove(from);
+            self.tabs.insert(to, tab);
+            self.active = self.index(active).unwrap_or(0);
+            cx.notify();
+        }
+    }
+
+    /// Goes to a tab. If it is not on screen, it replaces the active one there.
     fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.tabs[index].id;
+        if !self.layout.has(id) {
+            // The active one before may be gone from the screen already.
+            let before = self.tabs.get(self.active).map(|tab| tab.id).filter(|id| self.layout.has(*id));
+            let before = before.unwrap_or_else(|| self.layout.panes()[0]);
+            self.layout.replace(before, id);
+        }
         self.active = index;
-        for (i, tab) in self.tabs.iter().enumerate() {
-            if let Some(viewer) = tab.viewer.as_ref().filter(|_| i != index) {
+        for tab in &self.tabs {
+            if let Some(viewer) = tab.viewer.as_ref().filter(|_| !self.layout.has(tab.id)) {
                 viewer.update(cx, |v, cx| v.rest(window, cx));
             }
         }
@@ -452,6 +518,25 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let path = match &file {
+            Place::Local(file) => Some(file.path.to_string_lossy().into_owned()),
+            Place::Remote(file) => Some(file.path.clone()),
+            Place::Viewed(Viewed { remote: Some((_, path)), .. }) => Some(path.clone()),
+            Place::Viewed(viewed) => Some(viewed.path.to_string_lossy().into_owned()),
+            Place::New => None,
+        };
+        let expected = self.expected.take_if(|(wanted, ..)| {
+            let real = Path::new(wanted).canonicalize().ok();
+            path.is_some_and(|path| path == *wanted || real.is_some_and(|real| real == Path::new(&path)))
+        });
+        let before = self.layout.clone();
+        self.show_opened_here(file, text, window, cx);
+        if let Some(expected) = expected {
+            self.place_expected(expected, before, window, cx);
+        }
+    }
+
+    fn show_opened_here(&mut self, file: Place, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let same = |tab: &Tab| match (&tab.file, &file) {
             (Place::Local(a), Place::Local(b)) => a.path == b.path,
             (Place::Remote(a), Place::Remote(b)) => a == b,
@@ -482,7 +567,7 @@ impl Workspace {
         }
     }
 
-    fn new_file(&mut self, _: &NewFile, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn new_file(&mut self, _: &NewFile, window: &mut Window, cx: &mut Context<Self>) {
         self.add_tab(Place::New, "", window, cx);
     }
 
@@ -648,6 +733,10 @@ impl Workspace {
         match result {
             Ok(()) => {
                 self.tabs[index].mark_saved(snapshot);
+                let settings = self.settings_file.clone();
+                if let Some(file) = settings.filter(|f| f.canonicalize().is_ok_and(|f| f == path)) {
+                    self.use_settings(file, cx);
+                }
                 cx.notify();
                 true
             }
@@ -831,6 +920,9 @@ impl Workspace {
         if self.tabs.len() == 1 {
             self.add_tab(Place::New, "", window, cx);
         }
+        let before = self.tab_id();
+        // In a split view, the neighbor gets the space.
+        self.layout.remove(id);
         let tab = self.tabs.remove(index);
         if let Some(viewer) = &tab.viewer {
             viewer.update(cx, |v, cx| {
@@ -839,10 +931,9 @@ impl Workspace {
             });
         }
         self.closed.extend(tab.path().map(PathBuf::from));
-        if index < self.active || self.active == self.tabs.len() {
-            self.active -= 1;
-        }
-        self.activate(self.active, window, cx);
+        let next = self.index(before).or_else(|| self.layout.panes().iter().find_map(|id| self.index(*id)));
+        self.active = index.min(self.tabs.len() - 1);
+        self.activate(next.unwrap_or(self.active), window, cx);
     }
 
     fn reopen_closed_tab(&mut self, _: &ReopenClosedTab, window: &mut Window, cx: &mut Context<Self>) {
@@ -1025,18 +1116,108 @@ impl Workspace {
     }
 
     fn toggle_line_numbers(&mut self, _: &ToggleLineNumbers, _: &mut Window, cx: &mut Context<Self>) {
-        self.line_numbers = !self.line_numbers;
+        let line_numbers = !self.settings.line_numbers;
+        self.change_settings(Settings { line_numbers, ..self.settings.clone() }, cx);
+    }
+
+    /// Uses other settings from now on, and remembers them.
+    fn change_settings(&mut self, new: Settings, cx: &mut Context<Self>) {
+        let changes = new.changes(&self.settings);
+        self.apply_settings(new, cx);
+        if !changes.is_empty() {
+            self.remember(changes, cx);
+        }
+    }
+
+    fn apply_settings(&mut self, new: Settings, cx: &mut Context<Self>) {
+        theme::set_fonts(new.fonts.clone());
         for tab in &self.tabs {
-            tab.editor.update(cx, |e, cx| {
-                e.line_numbers = self.line_numbers;
-                cx.notify();
+            tab.editor.update(cx, |e, _| {
+                e.line_numbers = new.line_numbers;
+                e.set_tab_size(new.tab_size);
             });
         }
+        self.settings = new;
+        cx.refresh_windows();
+    }
+
+    fn remember(&mut self, changes: Vec<(&str, serde_json::Value)>, cx: &mut Context<Self>) {
+        let Some(file) = &self.settings_file else { return };
+        if let Err(error) = settings::write(file, changes) {
+            let text = format!("The settings will not be remembered: {error}");
+            self.notify(Severity::Warning, text, NoticeAction::None, cx);
+        }
+    }
+
+    /// The settings dialog, while it is on screen.
+    pub fn preferences(&self) -> Option<&Entity<Preferences>> {
+        self.preferences.as_ref().map(|(view, ..)| view)
+    }
+
+    fn show_settings(&mut self, _: &ShowSettings, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preferences.is_some() {
+            return;
+        }
+        // A list that is still open is only trying something out.
+        if let Some(before) = self.take_picker(cx).and_then(|p| p.before) {
+            window.focus(&before, cx);
+        }
+        let (settings, extensions) = (self.settings.clone(), self.listed_extensions());
+        let view = cx.new(|cx| Preferences::new(settings, extensions, cx));
+        let before = window.focused(cx);
+        window.focus(&view.focus_handle(cx), cx);
+        let events = cx.subscribe_in(&view, window, |this, _, event: &PreferencesEvent, window, cx| {
+            this.preferences_event(event.clone(), window, cx)
+        });
+        self.preferences = Some((view, before, events));
         cx.notify();
     }
 
+    fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, before, _)) = self.preferences.take() {
+            window.focus(&before.unwrap_or_else(|| self.editor().focus_handle(cx)), cx);
+            cx.notify();
+        }
+    }
+
+    fn preferences_event(&mut self, event: PreferencesEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            PreferencesEvent::Changed(settings) => self.change_settings(settings, cx),
+            PreferencesEvent::ThemeChosen(theme) => self.choose_theme(Some(theme), cx),
+            PreferencesEvent::Add(id) => self.add_extension(id, Then::Nothing, window, cx),
+            PreferencesEvent::AddFromFolder => self.ask_for_extension(window, cx),
+            PreferencesEvent::Remove(id) => self.picked_step(id, Step::Remove, window, cx),
+            PreferencesEvent::Close => self.close_settings(window, cx),
+            PreferencesEvent::Show(place) => {
+                self.close_settings(window, cx);
+                match place {
+                    preferences::Place::Hosts => self.edit_hosts(None, window, cx),
+                    preferences::Place::Ai => self.open_ai_settings(&OpenAiSettings, window, cx),
+                    preferences::Place::Shortcuts => {
+                        self.pick_command("Search commands and shortcuts", window, cx)
+                    }
+                    preferences::Place::SettingsFile => self.open_settings_file(window, cx),
+                }
+            }
+        }
+    }
+
+    fn open_settings_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(file) = self.settings_file.clone() else { return };
+        if !file.exists() {
+            self.remember(vec![], cx);
+        }
+        self.open_path(&file, window, cx);
+        // A tab from before may not have what was changed since.
+        if self.tab().path().is_some_and(|path| Some(path) == file.canonicalize().ok().as_deref())
+            && !self.is_dirty()
+        {
+            self.revert(&Revert, window, cx);
+        }
+    }
+
     fn about(&mut self, _: &About, _: &mut Window, cx: &mut Context<Self>) {
-        let text = concat!("Text editor ", env!("CARGO_PKG_VERSION"));
+        let text = concat!("Tintwell ", env!("CARGO_PKG_VERSION"));
         self.notify(Severity::Info, text, NoticeAction::None, cx);
     }
 
@@ -1157,19 +1338,16 @@ impl Workspace {
     fn choose_theme(&mut self, theme: Option<&'static Theme>, cx: &mut Context<Self>) {
         let Some(theme) = theme else { return };
         self.show_theme(Some(theme), cx);
-        let Some(file) = &self.settings_file else { return };
-        if let Err(error) = settings::write(file, THEME_SETTING, theme.id) {
-            let text = format!("The theme will not be remembered: {error}");
-            self.notify(Severity::Warning, text, NoticeAction::None, cx);
-        }
+        self.remember(vec![(settings::THEME, theme.id.into())], cx);
     }
 
     /// Reads settings from this file, and keeps them there.
     pub fn use_settings(&mut self, file: PathBuf, cx: &mut Context<Self>) {
         match settings::read(&file) {
             Ok(settings) => {
-                let id = settings.get(THEME_SETTING).and_then(|v| v.as_str());
+                let id = settings.get(settings::THEME).and_then(|v| v.as_str());
                 self.show_theme(id.and_then(theme::find), cx);
+                self.apply_settings(Settings::from_json(&settings), cx);
             }
             Err(error) => {
                 let text = format!("Cannot read {}: {error}", file.display());
@@ -1362,8 +1540,8 @@ impl Workspace {
     /// Whether a setting in a menu is on.
     pub(crate) fn is_checked(&self, action: &dyn Action, _: &App) -> bool {
         let action = action.as_any();
-        action.is::<ToggleLineNumbers>() && self.line_numbers
-            || action.is::<ToggleStatusBar>() && self.status_bar
+        action.is::<ToggleLineNumbers>() && self.settings.line_numbers
+            || action.is::<ToggleStatusBar>() && self.settings.status_bar
             || action.is::<ToggleFileTree>() && self.sidebar.visible
             || action.is::<ToggleTerminal>() && self.panels.terminal_visible
             || action.is::<ToggleAssistant>() && self.assistant.visible
@@ -1394,17 +1572,19 @@ impl Workspace {
         };
         let button = |id: usize, label: SharedString| {
             let id = SharedString::from(format!("notice-{notice_id}-{id}"));
-            div().id(id).flex_none().px_2().rounded_sm().cursor_pointer().child(label)
+            div().id(id).flex_none().px_2().py(px(2.)).rounded_md().cursor_pointer().child(label)
         };
         div()
             .flex()
             .items_center()
             .gap_2()
-            .p_2()
+            .p_3()
             .bg(theme::panel())
             .border_1()
-            .border_color(theme::severity(notice.severity))
-            .rounded_md()
+            .border_color(theme::border())
+            .rounded_lg()
+            .shadow_lg()
+            .child(div().flex_none().size(px(8.)).rounded_full().bg(theme::severity(notice.severity)))
             // Clicks must not reach the text behind.
             .occlude()
             .child(div().flex_1().min_w_0().child(notice.text.clone()))
@@ -1462,7 +1642,7 @@ impl Workspace {
         div()
             .flex()
             .flex_none()
-            .h(px(24.))
+            .h(theme::scaled(26.))
             .px_3()
             .gap_4()
             .items_center()
@@ -1522,10 +1702,10 @@ impl Workspace {
             let id = tab.id;
             let close = div()
                 .id(("close", id.0))
-                .px_1()
+                .p(px(2.))
                 .rounded_sm()
-                .hover(|b| b.bg(theme::border()))
-                .child("×")
+                .hover(|b| b.bg(theme::hover_strong()))
+                .child(icons::close_icon())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.close_tabs(vec![id], window, cx);
@@ -1535,23 +1715,36 @@ impl Workspace {
                 .flex_none()
                 .flex()
                 .items_center()
+                .relative()
                 .gap_2()
                 .pl_3()
-                .pr_1()
+                .pr_2()
                 .h_full()
                 .cursor_pointer()
                 .border_r_1()
                 .border_color(theme::border())
-                .when(i == self.active, |t| t.bg(theme::background()))
-                .when(i != self.active, |t| t.text_color(theme::muted()).hover(|t| t.bg(theme::hover())))
+                // The active one is open to the text below.
+                .when(i == self.active, |t| {
+                    let line = div().absolute().top_0().left_0().right_0().h(px(2.)).bg(theme::accent());
+                    t.bg(theme::background()).child(line)
+                })
+                .when(i != self.active, |t| {
+                    t.border_b_1().text_color(theme::muted()).hover(|t| t.bg(theme::hover()))
+                })
+                .child(icons::icon(icons::FILE, theme::scaled(15.), icons::file_color(Path::new(&tab.title))))
                 .child(tab.title.clone())
-                .child(div().w(px(8.)).child(if tab.dirty.1 { "•" } else { "" }))
+                .child(div().size(px(7.)).rounded_full().when(tab.dirty.1, |dot| dot.bg(theme::accent())))
                 .child(close)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if let Some(index) = this.index(id) {
                         this.activate(index, window, cx);
                     }
                 }))
+                .on_drag(DraggedTab { id, title: tab.title.clone().into() }, split::drawn)
+                .drag_over::<DraggedTab>(|tab, _, _, _| tab.bg(theme::selection()))
+                .on_drop(
+                    cx.listener(move |this, dragged: &DraggedTab, _, cx| this.move_tab(dragged.id, id, cx)),
+                )
                 .on_mouse_down(
                     MouseButton::Middle,
                     cx.listener(move |this, _, window, cx| this.close_tabs(vec![id], window, cx)),
@@ -1561,13 +1754,12 @@ impl Workspace {
         div()
             .id("tabs")
             .flex_none()
-            .h(px(30.))
+            .h(theme::scaled(36.))
             .flex()
             .overflow_x_scroll()
             .bg(theme::panel())
-            .border_b_1()
-            .border_color(theme::border())
             .children(tabs)
+            .child(div().flex_1().h_full().border_b_1().border_color(theme::border()))
     }
 
     fn actions(root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
@@ -1595,6 +1787,7 @@ impl Workspace {
             .on_action(cx.listener(Self::change_language))
             .on_action(cx.listener(Self::pick_theme))
             .on_action(cx.listener(Self::toggle_line_numbers))
+            .on_action(cx.listener(Self::show_settings))
             .on_action(cx.listener(Self::about))
             .on_action(cx.listener(|this, _: &CommandPalette, window, cx| {
                 this.pick_command("Type a command", window, cx)
@@ -1616,8 +1809,8 @@ impl Workspace {
             }))
             .on_action(cx.listener(|_, _: &ToggleFullScreen, window, _| window.toggle_fullscreen()))
             .on_action(cx.listener(|this, _: &ToggleStatusBar, _, cx| {
-                this.status_bar = !this.status_bar;
-                cx.notify();
+                let status_bar = !this.settings.status_bar;
+                this.change_settings(Settings { status_bar, ..this.settings.clone() }, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleLineComment, _, cx| this.toggle_comment(false, cx)))
             .on_action(cx.listener(|this, _: &ToggleBlockComment, _, cx| this.toggle_comment(true, cx)));
@@ -1629,6 +1822,7 @@ impl Workspace {
             };
         }
         for_each_document_command!(handle);
+        let root = Self::split_actions(root, cx);
         let root = Self::folder_actions(Self::remote_actions(root, cx), cx);
         let root = Self::extension_actions(Self::frame_actions(root, cx), cx);
         Self::menu_actions(Self::assistant_actions(Self::panel_actions(root, cx), cx), cx)
@@ -1637,12 +1831,14 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown: AnyElement = match self.active_viewer() {
-            Some(viewer) => viewer.clone().into_any_element(),
-            None => self.editor().clone().into_any_element(),
-        };
+        let shown = self.render_panes(cx);
+        let is_unused = self.layout.panes().len() == 1
+            && matches!(self.tab().file, Place::New)
+            && self.active_viewer().is_none();
+        let is_unused = is_unused && self.editor().read(cx).editor().buffer().is_empty();
+        let start = is_unused.then(|| self.render_start(cx));
         let mark = if self.is_dirty() { "• " } else { "" };
-        window.set_window_title(&format!("{mark}{}", self.tab().title));
+        window.set_window_title(&format!("{mark}{} – Tintwell", self.tab().title));
         let notices: Vec<_> = self.notices.iter().map(|n| self.notice(n, cx)).collect();
         let picker = self.picker.as_ref().map(|open| {
             // Clicking elsewhere closes the list.
@@ -1674,10 +1870,24 @@ impl Render for Workspace {
                 .occlude()
                 .child(view.clone())
         });
-        // Commands must wait until the question is answered.
-        let root = match question {
-            Some(_) => div(),
-            None => Self::actions(div().key_context("Workspace"), cx),
+        let preferences = self.preferences().map(|view| {
+            let close =
+                cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| this.close_settings(window, cx));
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .justify_center()
+                .items_center()
+                .bg(theme::shade())
+                .occlude()
+                .child(div().absolute().inset_0().on_mouse_down(MouseButton::Left, close))
+                .child(view.clone())
+        });
+        // Commands must wait until the question is answered or the settings are closed.
+        let root = match question.is_some() || preferences.is_some() {
+            true => div(),
+            false => Self::actions(div().key_context("Workspace"), cx),
         };
         root.relative()
             .size_full()
@@ -1685,7 +1895,7 @@ impl Render for Workspace {
             .flex_col()
             .bg(theme::background())
             .text_color(theme::text())
-            .text_size(px(12.))
+            .text_size(px(theme::window_font_size()))
             .when(self.has_own_frame(window) && !window.is_maximized(), |root| {
                 root.border_1().border_color(theme::border())
             })
@@ -1704,18 +1914,18 @@ impl Render for Workspace {
                             .flex_col()
                             .child(self.render_tabs(cx))
                             .children(self.render_find(cx))
-                            .child(div().flex_1().min_h_0().child(shown))
+                            .child(div().relative().flex_1().min_h_0().child(shown).children(start))
                             .children(self.render_edit_bar(cx))
                             .children(self.render_terminals(cx)),
                     )
                     .children(self.render_assistant(cx)),
             )
-            .when(self.status_bar, |root| root.child(self.status(cx)))
+            .when(self.settings.status_bar, |root| root.child(self.status(cx)))
             .child(
                 div()
                     .absolute()
                     .right_4()
-                    .bottom(px(36.))
+                    .bottom(theme::scaled(36.))
                     .w(px(420.))
                     .flex()
                     .flex_col()
@@ -1724,6 +1934,7 @@ impl Render for Workspace {
             )
             .children(picker)
             .children(self.render_menu_layer(window, cx))
+            .children(preferences)
             .children(question)
             .children(self.render_window_edges(window))
     }
@@ -1773,5 +1984,38 @@ pub fn data_folder() -> PathBuf {
     } else {
         variable("XDG_DATA_HOME").or_else(|| variable("HOME").map(|h| h.join(".local/share")))
     };
-    base.unwrap_or_else(std::env::temp_dir).join("texteditor")
+    base.unwrap_or_else(std::env::temp_dir).join("tintwell")
+}
+
+/// Takes over settings, hosts and extensions from when the editor was called Text Editor.
+pub fn take_old_data() {
+    move_old_data(&data_folder());
+}
+
+fn move_old_data(new: &Path) {
+    let old = new.with_file_name("texteditor");
+    if !new.exists() && old.is_dir() {
+        // If this fails, the editor starts afresh, and nothing is lost.
+        let _ = std::fs::rename(old, new);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_data_is_taken_over_once() {
+        let folder = std::env::temp_dir().join(format!("tintwell-data-{}", std::process::id()));
+        let (old, new) = (folder.join("texteditor"), folder.join("tintwell"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("ssh.json"), "1").unwrap();
+        move_old_data(&new);
+        assert!(!old.exists() && new.join("ssh.json").exists());
+        // What is there already stays.
+        std::fs::create_dir_all(&old).unwrap();
+        move_old_data(&new);
+        assert!(old.exists() && new.join("ssh.json").exists());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 }

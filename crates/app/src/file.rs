@@ -376,7 +376,7 @@ mod tests {
     use text::Buffer;
 
     fn folder(name: &str) -> PathBuf {
-        let folder = std::env::temp_dir().join(format!("texteditor-file-{}-{name}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("tintwell-file-{}-{name}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         folder
     }

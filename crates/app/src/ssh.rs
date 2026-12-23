@@ -21,7 +21,7 @@ use crate::hosts::{Host, PasswordSource};
 
 const BOM: &str = "\u{feff}";
 /// Printed before every answer, because the user's shell may greet with other text.
-const MARKER: &str = "texteditor-answer-7c1f";
+const MARKER: &str = "tintwell-answer-7c1f";
 const FILE_LIMIT: usize = 50_000;
 /// How long a login without questions may take, before the user gets to see what it waits for.
 const QUIET_LOGIN: Duration = Duration::from_secs(8);
@@ -634,7 +634,7 @@ mod tests {
 
     /// A stand-in for ssh that runs the commands on this computer.
     fn host(name: &str) -> (PathBuf, Arc<Connection>) {
-        let folder = std::env::temp_dir().join(format!("texteditor-ssh-{}-{name}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("tintwell-ssh-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).unwrap();
         let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ssh");
@@ -657,7 +657,7 @@ mod tests {
 
     #[test]
     fn what_the_configuration_says_about_a_host() {
-        let folder = std::env::temp_dir().join(format!("texteditor-known-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("tintwell-known-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let config = folder.join("config");
         fs::write(
@@ -788,7 +788,7 @@ mod tests {
 
     #[test]
     fn hosts_come_from_the_configuration() {
-        let folder = std::env::temp_dir().join(format!("texteditor-ssh-config-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("tintwell-ssh-config-{}", std::process::id()));
         fs::create_dir_all(folder.join("conf.d")).unwrap();
         fs::write(
             folder.join("config"),

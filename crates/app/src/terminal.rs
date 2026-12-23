@@ -21,7 +21,7 @@ use gpui::{
     EventEmitter, FocusHandle, Focusable, FontStyle, FontWeight, GlobalElementId, Hsla, InspectorElementId,
     InteractiveElement, IntoElement, KeyDownEvent, Keystroke, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, ParentElement, Pixels, Point, Render, ScrollEvent, SharedString, StrikethroughStyle,
-    Style, Styled, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, div, fill, font, point, px,
+    Style, Styled, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, div, fill, point, px,
     relative, rgb, size,
 };
 
@@ -128,7 +128,7 @@ impl RunningShell {
             env: HashMap::from([
                 ("TERM".into(), "xterm-256color".into()),
                 ("COLORTERM".into(), "truecolor".into()),
-                ("TERM_PROGRAM".into(), "texteditor".into()),
+                ("TERM_PROGRAM".into(), "tintwell".into()),
             ]),
             ..Default::default()
         };
@@ -498,7 +498,7 @@ impl Render for TerminalView {
             .overflow_hidden()
             .cursor(gpui::CursorStyle::IBeam)
             .bg(to_hsla(default_color(NamedColor::Background as usize)))
-            .font(font(theme::FONT))
+            .font(theme::code_font())
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::paste))
             .on_key_down(cx.listener(Self::key_down))
@@ -647,7 +647,7 @@ impl Element for TerminalElement {
         window.handle_input(&focus, ElementInputHandler::new(bounds, self.0.clone()), cx);
         let focused = focus.is_focused(window);
         let zoom = self.0.read(cx).zoom;
-        let font_size = px(theme::FONT_SIZE * zoom);
+        let font_size = px(theme::font_size() * zoom);
         let plain = |text: &str, color: Hsla| TextRun {
             len: text.len(),
             font: base.clone(),
@@ -660,7 +660,7 @@ impl Element for TerminalElement {
             window.text_system().shape_line(SharedString::from(text), font_size, &[run], width)
         };
         let measured = shape(window, "0".into(), plain("0", theme::text().into()), None).width();
-        let cell = size(measured, px((theme::FONT_SIZE * 1.3 * zoom).round()));
+        let cell = size(measured, px((theme::font_size() * 1.3 * zoom).round()));
         let origin = bounds.origin + point(px(8.), px(4.));
         let columns = ((bounds.size.width - px(12.)) / cell.width) as usize;
         let lines = ((bounds.size.height - px(8.)) / cell.height) as usize;

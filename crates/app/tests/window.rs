@@ -10,11 +10,11 @@ use std::{
 use app::{commands::Entry, file::FileOnDisk, workspace::Workspace};
 use gpui::{
     AnyWindowHandle, Entity, HeadlessAppContext, KeyContext, Keystroke, Modifiers, MouseButton,
-    MouseDownEvent, MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent, point, px, size,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent, point, px, size,
 };
 
 /// The height of the menu bar and the tabs.
-const TOP: f32 = 56.;
+const TOP: f32 = 68.;
 
 struct Test {
     cx: HeadlessAppContext,
@@ -26,7 +26,7 @@ struct Test {
 
 impl Test {
     fn new(name: &'static str, file: &str, content: &str) -> Test {
-        let folder = std::env::temp_dir().join(format!("texteditor-window-{}-{name}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("tintwell-window-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let path = folder.join(file);
         std::fs::write(&path, content).unwrap();
@@ -422,19 +422,19 @@ fn menus_by_keyboard_and_mouse() {
     t.keys("f10 escape x");
     assert_eq!(t.text(), "xa\n", "the text has the focus back");
 
-    t.click(20., 12., 1, Modifiers::default());
+    t.click(52., 16., 1, Modifiers::default());
     assert_eq!(t.menu(), Some(("File", None)));
     t.event(PlatformInput::MouseMove(gpui::MouseMoveEvent {
-        position: point(px(60.), px(12.)),
+        position: point(px(92.), px(16.)),
         pressed_button: None,
         modifiers: Modifiers::default(),
     }));
     assert_eq!(t.menu().unwrap().0, "Edit");
     t.screenshot();
     // The first entry, Undo.
-    t.click(100., 26. + 15., 1, Modifiers::default());
+    t.click(120., 32. + 15., 1, Modifiers::default());
     assert_eq!((t.menu(), t.text().as_str()), (None, "b\na\n"));
-    t.click(20., 12., 1, Modifiers::default());
+    t.click(52., 16., 1, Modifiers::default());
     t.click(700., 300., 1, Modifiers::default());
     assert_eq!(t.menu(), None, "clicking elsewhere closes it");
 }
@@ -897,7 +897,7 @@ fn saved_hosts() {
     t.cx.update(|cx| {
         workspace.update(cx, |w, _| {
             w.use_ssh(ssh, "/dev/null".into());
-            w.use_hosts(saved, env!("CARGO_BIN_EXE_texteditor").into());
+            w.use_hosts(saved, env!("CARGO_BIN_EXE_tintwell").into());
         })
     });
 
@@ -955,7 +955,7 @@ fn all_hosts_are_in_one_file() {
     t.cx.update(|cx| {
         workspace.update(cx, |w, _| {
             w.use_ssh(ssh, used);
-            w.use_hosts(saved, env!("CARGO_BIN_EXE_texteditor").into());
+            w.use_hosts(saved, env!("CARGO_BIN_EXE_tintwell").into());
         })
     });
     let hosts = || -> serde_json::Value {
@@ -1201,10 +1201,192 @@ fn a_real_saved_password() {
     t.cx.update(|cx| {
         workspace.update(cx, |w, _| {
             w.use_ssh(program, "/dev/null".into());
-            w.use_hosts(hosts, env!("CARGO_BIN_EXE_texteditor").into());
+            w.use_hosts(hosts, env!("CARGO_BIN_EXE_tintwell").into());
         })
     });
     t.keys("ctrl-alt-o enter");
     t.wait("an answer", |t| t.browsing() || !t.notices().is_empty());
     assert_eq!(t.notices(), [""; 0]);
+}
+
+#[test]
+fn settings_in_a_dialog() {
+    let mut t = Test::new("settings", "a.txt", "\tone\n");
+    let settings = t.folder.join("settings.json");
+    std::fs::write(&settings, r#"{ "other": 1, "editor.fontSize": 16 }"#).unwrap();
+    // An extension to add, as if it came with the editor.
+    let shipped = t.folder.join("shipped/one");
+    std::fs::create_dir_all(&shipped).unwrap();
+    let manifest = serde_json::json!({
+        "id": "one", "name": "One", "version": "1", "description": "Opens abc", "program": "run",
+        "protocol": extension::PROTOCOL, "opens": ["abc"]
+    });
+    std::fs::write(shipped.join("extension.json"), manifest.to_string()).unwrap();
+    std::fs::write(shipped.join(format!("run{}", std::env::consts::EXE_SUFFIX)), "").unwrap();
+    let store = extension::Store::new(t.folder.join("added"), t.folder.join("shipped"));
+    let (workspace, used) = (t.workspace.clone(), store.clone());
+    t.cx.update(|cx| {
+        workspace.update(cx, |w, cx| {
+            w.use_settings(settings.clone(), cx);
+            w.use_extensions(used, cx);
+        })
+    });
+    let saved = |t: &Test, name: &str| -> serde_json::Value {
+        serde_json::from_str::<serde_json::Value>(&t.on_disk("settings.json")).unwrap()[name].take()
+    };
+    let labels = |t: &mut Test| {
+        let workspace = t.workspace.clone();
+        t.cx.update(|cx| workspace.read(cx).preferences().expect("the dialog is open").read(cx).labels())
+    };
+    assert_eq!(app::theme::font_size(), 16.);
+
+    // Fonts. What is chosen counts at once and is remembered.
+    t.keys("ctrl-,");
+    let fonts = labels(&mut t);
+    assert_eq!(fonts[..3], ["Text size", "Interface size", "Standard font and sizes"]);
+    assert!(fonts.iter().any(|name| name == app::theme::FONT), "{fonts:?}");
+    let before = t.screenshot();
+    t.keys("right right left down right right");
+    assert_eq!((app::theme::font_size(), app::theme::window_font_size()), (17., 16.));
+    assert_eq!((saved(&t, "editor.fontSize"), saved(&t, "window.fontSize")), (17.0.into(), 16.0.into()));
+    assert_eq!(saved(&t, "other"), 1);
+    assert_ne!(t.screenshot(), before);
+    t.keys("down enter");
+    assert_eq!((app::theme::font_size(), app::theme::window_font_size()), (15., 14.));
+
+    // Themes.
+    t.keys("tab");
+    assert_eq!(labels(&mut t).len(), 20);
+    t.keys("down enter");
+    assert_eq!(saved(&t, "workbench.colorTheme"), app::theme::current().id);
+
+    // Line numbers, the status bar and tabs.
+    t.keys("tab space down left down left left");
+    assert_eq!(saved(&t, "editor.lineNumbers"), "off");
+    assert_eq!(saved(&t, "workbench.statusBar.visible"), false);
+    assert_eq!(saved(&t, "editor.tabSize"), 2);
+    // Commands wait, and typing does not reach the text.
+    t.keys("ctrl-w x");
+    assert_eq!((t.titles(), t.text().as_str()), (vec!["a.txt".to_owned()], "\tone\n"));
+
+    // Extensions.
+    t.keys("tab");
+    assert_eq!(labels(&mut t), ["One", "Add from a folder…"]);
+    t.keys("enter");
+    t.wait("the extension", |_| store.get("one").unwrap().is_usable());
+    t.draw();
+    t.screenshot();
+    t.keys("enter");
+    assert!(!store.get("one").unwrap().is_usable());
+
+    // The rest is in files. One that is saved by hand counts at once too.
+    t.keys("tab down down down enter");
+    assert!(t.text().contains("editor.tabSize"), "{}", t.text());
+    t.keys("ctrl-a");
+    t.type_text(r#"{ "editor.fontSize": 20 }"#);
+    t.keys("ctrl-s");
+    assert_eq!(app::theme::font_size(), 20.);
+    // By mouse: a section, a plus button, and a click beside the dialog.
+    t.keys("ctrl-,");
+    t.click(733., 88., 1, Modifiers::default());
+    let size = app::theme::font_size();
+    t.click(799., 88., 1, Modifiers::default());
+    assert_eq!((size, app::theme::font_size()), (19., 20.), "less, then more");
+    t.click(120., 122., 1, Modifiers::default());
+    assert_eq!(labels(&mut t).len(), 20);
+    t.click(20., 480., 1, Modifiers::default());
+    let workspace = t.workspace.clone();
+    assert!(t.cx.update(|cx| workspace.read(cx).preferences().is_none()));
+    t.keys("ctrl-, escape");
+    let workspace = t.workspace.clone();
+    assert!(t.cx.update(|cx| workspace.read(cx).preferences().is_none()));
+    t.keys("ctrl-a x");
+    assert_eq!(t.text(), "x", "the text has the focus again");
+}
+
+#[test]
+fn several_files_at_once() {
+    let mut t = Test::new("split", "a.txt", "a\n");
+    let folder = t.folder.clone();
+    for name in ["b.txt", "c.txt"] {
+        std::fs::write(folder.join(name), name).unwrap();
+        let (window, workspace, path) = (t.window, t.workspace.clone(), folder.join(name));
+        t.cx.update_window(window, |_, window, cx| {
+            workspace.update(cx, |w, cx| w.open_path(&path, window, cx))
+        })
+        .unwrap();
+    }
+    t.draw();
+    let panes = |t: &mut Test| {
+        let workspace = t.workspace.clone();
+        t.cx.update(|cx| workspace.read(cx).panes())
+    };
+    let drag = |t: &mut Test, from: (f32, f32), to: (f32, f32)| {
+        let at = |(x, y): (f32, f32)| point(px(x), px(y));
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        t.event(PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position: at(from),
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        }));
+        let steps = [(from.0 + 8., from.1), ((from.0 + to.0) / 2., (from.1 + to.1) / 2.), to, to];
+        for step in steps {
+            t.event(PlatformInput::MouseMove(MouseMoveEvent {
+                position: at(step),
+                pressed_button: Some(button),
+                modifiers,
+            }));
+        }
+        if t.name == "split" && to.0 > 800. {
+            t.screenshot();
+        }
+        t.event(PlatformInput::MouseUp(MouseUpEvent { button, position: at(to), modifiers, click_count: 1 }));
+        t.draw();
+    };
+    assert_eq!(panes(&mut t), ["c.txt"]);
+    let row = TOP - 18.;
+    // The first tab to the right edge, and the second one to the bottom of that.
+    drag(&mut t, (40., row), (880., 250.));
+    assert_eq!(panes(&mut t), ["c.txt", "a.txt"]);
+    assert_eq!(t.text(), "a\n", "it is the active one");
+    drag(&mut t, (150., row), (700., 460.));
+    assert_eq!(panes(&mut t), ["c.txt", "a.txt", "b.txt"]);
+    t.screenshot();
+    // A click makes a pane the active one, and what is typed goes there.
+    t.click(200., 200., 1, Modifiers::default());
+    t.keys("ctrl-end x");
+    assert_eq!(t.text(), "c.txtx");
+    t.keys("f6 ctrl-end y");
+    assert_eq!(t.text(), "a\ny");
+    t.keys("ctrl-s");
+    assert_eq!(t.on_disk("a.txt"), "a\ny");
+    // The line between them moves.
+    let before = t.screenshot();
+    drag(&mut t, (450., 300.), (300., 300.));
+    assert_ne!(t.screenshot(), before);
+    assert_eq!(panes(&mut t).len(), 3);
+    // Closing a tab gives its space to the neighbor, and closing a split keeps the tab.
+    t.keys("ctrl-w");
+    assert_eq!(panes(&mut t), ["c.txt", "b.txt"]);
+    t.keys("ctrl-k x");
+    assert_eq!((panes(&mut t).len(), t.titles().len()), (1, 2));
+    // By keyboard: what is not on screen shows beside it, or a new file.
+    t.keys("ctrl-\\");
+    assert_eq!(panes(&mut t).len(), 2);
+    t.keys("ctrl-k ctrl-\\");
+    assert_eq!((panes(&mut t).len(), t.titles().len()), (3, 3));
+    // Files come from the tree too.
+    let (window, workspace) = (t.window, t.workspace.clone());
+    t.cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |w, cx| w.open_folder(&folder, window, cx))
+    })
+    .unwrap();
+    t.wait("the tree", |t| !t.tree().is_empty());
+    t.draw();
+    drag(&mut t, (60., 32. + 36. + 13.), (720., 75.));
+    // It took the place of the unused new file, but where it was dropped.
+    assert_eq!(panes(&mut t), ["b.txt", "a.txt", "c.txt"]);
+    assert_eq!(t.text(), "a\ny");
 }

@@ -84,6 +84,20 @@ impl State {
         self.set = to;
         self.since = Some(Instant::now());
     }
+
+    /// Sets the clock by the sound that is heard now.
+    fn follow(&mut self, heard: f64) {
+        let now = self.now();
+        let wrong = heard - now;
+        if wrong < -0.1 {
+            // Speakers may start late. The pictures wait for them instead of going back.
+            self.set = now;
+            self.since = Some(Instant::now() + Duration::from_secs_f64(-wrong));
+        } else {
+            // Small differences go away slowly, which nobody sees.
+            self.set_clock(if wrong > 0.1 { heard } else { now + wrong * 0.1 });
+        }
+    }
 }
 
 struct Shared {
@@ -388,10 +402,27 @@ fn make_sound(shared: &Shared, mut sound: Sound) {
         let heard = end - out.waiting() as f64 / rate as f64;
         let mut state = shared.lock();
         if state.playing && state.jump == jump && !state.waiting {
-            let now = state.now();
-            let wrong = heard - now;
-            // Small differences go away slowly, which nobody sees.
-            state.set_clock(if wrong.abs() > 0.1 { heard } else { now + wrong * 0.1 });
+            state.follow(heard);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pictures_wait_for_late_sound() {
+        let mut state = State { playing: true, ..State::default() };
+        state.set_clock(1.);
+        state.follow(0.7);
+        let at = state.now();
+        assert!((1. ..1.1).contains(&at), "{at}");
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(state.now(), at, "it waits");
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(state.now() > at + 0.1, "it goes on");
+        state.follow(5.);
+        assert!(state.now() >= 5.);
     }
 }

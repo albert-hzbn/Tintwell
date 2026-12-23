@@ -14,6 +14,8 @@ use gpui::{
 };
 
 use crate::{
+    icons,
+    split::{self, DraggedFile},
     ssh::{self, Connection, SshError},
     theme,
 };
@@ -321,24 +323,48 @@ impl FileTree {
         let Row { entry, depth } = &self.rows[index];
         let path = entry.path.clone();
         let selected = self.selected.as_ref() == Some(&entry.path);
-        let arrow = match (entry.is_folder, self.expanded.contains(&entry.path)) {
-            (false, _) => "",
-            (true, false) => "▸",
-            (true, true) => "▾",
+        let (icon, color) = match (entry.is_folder, self.expanded.contains(&entry.path)) {
+            (false, _) => (icons::FILE, icons::file_color(&entry.path)),
+            (true, false) => (icons::FOLDER, theme::accent()),
+            (true, true) => (icons::OPEN_FOLDER, theme::accent()),
         };
-        div()
-            .id(index)
-            .h(px(22.))
-            .w_full()
+        // Lines that lead from an open folder to what is in it.
+        let guides = (0..*depth).map(|level| {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(px(18. + 14. * level as f32))
+                .w(px(1.))
+                .bg(theme::border())
+        });
+        let guides: Vec<_> = guides.collect();
+        let row = div()
+            .size_full()
             .flex()
             .items_center()
-            .pl(px(8. + 12. * *depth as f32))
-            .cursor_pointer()
+            .gap(px(7.))
+            .pl(px(6. + 14. * *depth as f32))
+            .pr_1()
+            .rounded_md()
             .hover(|row| row.bg(theme::hover()))
             .when(self.current.as_ref() == Some(&entry.path), |row| row.bg(theme::hover()))
             .when(selected && focused, |row| row.bg(theme::selection()))
-            .child(div().flex_none().w(px(14.)).text_color(theme::muted()).child(arrow))
-            .child(div().flex_1().min_w_0().truncate().child(entry.name.clone()))
+            .child(icons::icon(icon, theme::scaled(16.), color))
+            .child(div().flex_1().min_w_0().truncate().child(entry.name.clone()));
+        div()
+            .id(index)
+            .relative()
+            .h(theme::scaled(26.))
+            .w_full()
+            .px(px(5.))
+            .cursor_pointer()
+            .child(row)
+            .children(guides)
+            .when(!entry.is_folder, |row| {
+                let dragged = DraggedFile { path: entry.path.clone(), title: entry.name.clone().into() };
+                row.on_drag(dragged, split::drawn)
+            })
             .on_click(cx.listener(move |this, _, window, cx| {
                 window.focus(&this.focus, cx);
                 this.selected = Some(path.clone());
@@ -383,23 +409,28 @@ impl Render for FileTree {
             .bg(theme::panel())
             .child(
                 div()
-                    .h(px(30.))
+                    .h(theme::scaled(36.))
                     .flex_none()
                     .flex()
                     .items_center()
-                    .px_2()
-                    .border_b_1()
-                    .border_color(theme::border())
-                    .child(div().flex_1().min_w_0().truncate().child(name))
+                    .pl_3()
+                    .pr_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(name),
+                    )
                     .child(
                         div()
                             .id("refresh")
-                            .px_1()
-                            .rounded_sm()
+                            .p_1()
+                            .rounded_md()
                             .cursor_pointer()
-                            .text_color(theme::muted())
-                            .hover(|b| b.bg(theme::border()))
-                            .child("↻")
+                            .hover(|b| b.bg(theme::hover()))
+                            .child(icons::icon(icons::REFRESH, theme::scaled(14.), theme::muted()))
                             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                     ),
             )

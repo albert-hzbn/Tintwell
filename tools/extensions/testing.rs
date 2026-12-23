@@ -17,7 +17,7 @@ use gpui::{
 };
 
 /// The height of the menu bar and the tabs.
-pub const TOP: f32 = 56.;
+pub const TOP: f32 = 68.;
 
 pub struct Test {
     pub cx: HeadlessAppContext,
@@ -33,7 +33,7 @@ impl Test {
     pub fn new(name: &'static str) -> Test {
         let (id, program, manifest) = crate::EXTENSION;
         let folder = std::env::temp_dir().join(format!(
-            "texteditor-{}-{}-{name}",
+            "tintwell-{}-{}-{name}",
             crate::EXTENSION.0,
             std::process::id()
         ));

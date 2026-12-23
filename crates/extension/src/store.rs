@@ -157,7 +157,7 @@ mod tests {
 
     impl Folder {
         fn new(name: &str) -> Folder {
-            let path = std::env::temp_dir().join(format!("texteditor-store-{}-{name}", std::process::id()));
+            let path = std::env::temp_dir().join(format!("tintwell-store-{}-{name}", std::process::id()));
             let _ = fs::remove_dir_all(&path);
             fs::create_dir_all(&path).unwrap();
             Folder(path)

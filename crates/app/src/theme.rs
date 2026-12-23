@@ -1,8 +1,8 @@
 //! Fonts, and the colors of the chosen theme.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
-use gpui::{Rgba, rgba};
+use gpui::{Font, Pixels, Rgba, font, px, rgba};
 use syntax::Kind;
 
 use crate::{problem::Severity, themes::THEMES};
@@ -14,8 +14,50 @@ pub const FONT: &str = if cfg!(target_os = "macos") {
 } else {
     "DejaVu Sans Mono"
 };
-pub const FONT_SIZE: f32 = 14.;
-pub const LINE_HEIGHT: f32 = 20.;
+
+/// The font for text, and the sizes of letters.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fonts {
+    pub family: String,
+    /// For files and terminals.
+    pub size: f32,
+    /// For everything around them.
+    pub window_size: f32,
+}
+
+const WINDOW_FONT_SIZE: f32 = 14.;
+
+impl Default for Fonts {
+    fn default() -> Self {
+        Fonts { family: FONT.into(), size: 15., window_size: WINDOW_FONT_SIZE }
+    }
+}
+
+pub fn set_fonts(fonts: Fonts) {
+    FONTS.set(Some(fonts));
+}
+
+fn fonts<T>(read: impl FnOnce(&Fonts) -> T) -> T {
+    FONTS.with_borrow_mut(|fonts| read(fonts.get_or_insert_default()))
+}
+
+/// The font for code.
+pub fn code_font() -> Font {
+    font(fonts(|f| f.family.clone()))
+}
+
+pub fn font_size() -> f32 {
+    fonts(|f| f.size)
+}
+
+pub fn window_font_size() -> f32 {
+    fonts(|f| f.window_size)
+}
+
+/// A length that suits the standard size of letters around the text, for the size that is used.
+pub fn scaled(length: f32) -> Pixels {
+    px((length * window_font_size() / WINDOW_FONT_SIZE).round())
+}
 
 /// Colors are red, green, blue and opacity, in two hexadecimal digits each.
 #[derive(Debug)]
@@ -64,57 +106,57 @@ pub struct Style {
 
 /// This editor's own theme, for as long as no other is chosen.
 static OWN: Theme = Theme {
-    id: "Text Editor Dark",
-    label: "Text Editor Dark",
+    id: "Tintwell Dark",
+    label: "Tintwell Dark",
     light: false,
     high: false,
-    background: 0x1e1f22ff,
-    panel: 0x2b2d30ff,
-    border: 0x3c3f44ff,
-    text: 0xd4d6daff,
-    muted: 0x7d828bff,
-    selection: 0x3d6fb880,
-    current_line: 0xffffff0a,
-    cursor: 0xe8eaedff,
-    line_number: 0x7d828bff,
-    button: 0x3a5f95ff,
+    background: 0x161922ff,
+    panel: 0x1c202bff,
+    border: 0x2b303eff,
+    text: 0xd5dae6ff,
+    muted: 0x8a93a8ff,
+    selection: 0x4a6bf066,
+    current_line: 0xffffff09,
+    cursor: 0xa9c1ffff,
+    line_number: 0x697288ff,
+    button: 0x4460d8ff,
     button_text: 0xffffffff,
-    button_hover: 0x4672b3ff,
-    search_match: 0xc08a2e66,
-    hover: 0x3a3d42ff,
-    hover_strong: 0x4b4f56ff,
-    input: 0x18191bff,
-    accent: 0x5b9bf0ff,
+    button_hover: 0x5672ebff,
+    search_match: 0xd0983866,
+    hover: 0x282d3bff,
+    hover_strong: 0x363d4fff,
+    input: 0x12151dff,
+    accent: 0x86a5ffff,
     error: 0xf26d6dff,
     warning: 0xe5b454ff,
     info: 0x5fa8f5ff,
     hint: 0x8a919cff,
-    terminal_background: 0x18191bff,
-    terminal_text: 0xd4d6daff,
+    terminal_background: 0x12151dff,
+    terminal_text: 0xd5dae6ff,
     syntax: [
-        Style { color: 0xd4d6daff, bold: false, italic: false },
-        Style { color: 0x6f9f60ff, bold: false, italic: false },
-        Style { color: 0xce9178ff, bold: false, italic: false },
-        Style { color: 0xd7ba7dff, bold: false, italic: false },
-        Style { color: 0xd97a7aff, bold: false, italic: false },
-        Style { color: 0xb5cea8ff, bold: false, italic: false },
-        Style { color: 0x4fc1ffff, bold: false, italic: false },
-        Style { color: 0xc98ac4ff, bold: false, italic: false },
-        Style { color: 0x64a5deff, bold: false, italic: false },
-        Style { color: 0xdcdcaaff, bold: false, italic: false },
-        Style { color: 0x4ec9b0ff, bold: false, italic: false },
-        Style { color: 0x9cdcfeff, bold: false, italic: false },
-        Style { color: 0x64a5deff, bold: false, italic: false },
-        Style { color: 0x9cdcfeff, bold: false, italic: false },
-        Style { color: 0x64a5deff, bold: true, italic: false },
-        Style { color: 0x64a5deff, bold: true, italic: false },
-        Style { color: 0xd4d6daff, bold: false, italic: true },
-        Style { color: 0x5b9bf0ff, bold: false, italic: false },
-        Style { color: 0xb5cea8ff, bold: false, italic: false },
-        Style { color: 0xe08a7aff, bold: false, italic: false },
+        Style { color: 0xd5dae6ff, bold: false, italic: false },
+        Style { color: 0x76809aff, bold: false, italic: false },
+        Style { color: 0xa5d6a0ff, bold: false, italic: false },
+        Style { color: 0xe0b878ff, bold: false, italic: false },
+        Style { color: 0xef9a9aff, bold: false, italic: false },
+        Style { color: 0xf0b27aff, bold: false, italic: false },
+        Style { color: 0xf0b27aff, bold: false, italic: false },
+        Style { color: 0xc4a0f5ff, bold: false, italic: false },
+        Style { color: 0x86a5ffff, bold: false, italic: false },
+        Style { color: 0x7cc7f0ff, bold: false, italic: false },
+        Style { color: 0x74d3c4ff, bold: false, italic: false },
+        Style { color: 0xd5dae6ff, bold: false, italic: false },
+        Style { color: 0x86a5ffff, bold: false, italic: false },
+        Style { color: 0xa9c1ffff, bold: false, italic: false },
+        Style { color: 0x86a5ffff, bold: true, italic: false },
+        Style { color: 0xe6eaf4ff, bold: true, italic: false },
+        Style { color: 0xd5dae6ff, bold: false, italic: true },
+        Style { color: 0x86a5ffff, bold: false, italic: false },
+        Style { color: 0xa5d6a0ff, bold: false, italic: false },
+        Style { color: 0xef8a8aff, bold: false, italic: false },
     ],
     terminal: [
-        0x2b2d30ff, 0xf26d6dff, 0x7fc77fff, 0xe5b454ff, 0x5fa8f5ff, 0xc58af0ff, 0x56c2c9ff, 0xc9ccd1ff,
+        0x2b303eff, 0xf26d6dff, 0x7fc77fff, 0xe5b454ff, 0x5fa8f5ff, 0xc58af0ff, 0x56c2c9ff, 0xc9ccd1ff,
         0x6b7079ff, 0xff8a8aff, 0x9be09bff, 0xf5cd78ff, 0x86c1ffff, 0xd9a8ffff, 0x7bdde3ff, 0xf2f3f5ff,
     ],
 };
@@ -122,6 +164,7 @@ static OWN: Theme = Theme {
 thread_local! {
     /// Windows are only drawn on one thread.
     static CURRENT: Cell<&'static Theme> = const { Cell::new(&OWN) };
+    static FONTS: RefCell<Option<Fonts>> = const { RefCell::new(None) };
 }
 
 pub fn current() -> &'static Theme {
@@ -139,6 +182,8 @@ pub fn all() -> impl Iterator<Item = &'static Theme> {
 
 /// Finds a theme by VS Code's name for it.
 pub fn find(id: &str) -> Option<&'static Theme> {
+    // The editor's own had another name once.
+    let id = if id == "Text Editor Dark" { OWN.id } else { id };
     all().find(|t| t.id == id)
 }
 

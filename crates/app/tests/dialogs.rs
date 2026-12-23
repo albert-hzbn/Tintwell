@@ -9,7 +9,7 @@ struct Folder(PathBuf);
 
 impl Folder {
     fn new(name: &str) -> Folder {
-        let path = std::env::temp_dir().join(format!("texteditor-dialogs-{}-{name}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("tintwell-dialogs-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap();
         Folder(path.canonicalize().unwrap())
     }

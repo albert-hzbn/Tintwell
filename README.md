@@ -1,4 +1,6 @@
-# Text editor
+# Tintwell
+
+<img src="crates/app/icons/tintwell.svg" width="96" alt="">
 
 A native editor in Rust with its own extensions, which cost nothing while they are not used. See [PLAN.md](PLAN.md) for the goals and
 [STATUS.md](STATUS.md) for what works today.
@@ -10,17 +12,27 @@ On Linux also the development packages for `xkbcommon`, `wayland`, `xcb`, `fontc
 
 ```sh
 tools/extensions/build.sh              # builds the editor and the extensions that come with it
-target/release/texteditor FILE         # or a folder
+target/release/tintwell FILE         # or a folder
 ```
 
 `cargo run -p app` works too, but new extensions may need the editor that is built with them. To ship it, run
 `tools/extensions/build.sh dist` and keep the `extensions` folder beside the program.
+
+On Linux, `tools/linux/install.sh` adds the program with its icon to the desktop's list, for you only. It takes the same
+profile as the build.
 
 ## Menus and shortcuts
 
 Every command is in the menu bar with its shortcut, and in the command palette (Ctrl+Shift+P, or
 Cmd+Shift+P on macOS). `F10` or `Alt` with a menu's first letter opens the menus from the keyboard;
 Selection is `Alt+S`. Help > Keyboard Shortcuts searches all of them.
+
+## Several files at once
+
+Drag a tab, or a file from the tree, to the left, right, top or bottom of the text. A highlight shows where it will go. In the
+middle it takes the place of what is there. The lines between the files can be dragged, and tabs can be dragged into another
+order. View > Split Right (`Ctrl+\`), Split Down (`Ctrl+K Ctrl+\`), Next Split (`F6`) and Close Split (`Ctrl+K X`) do it by
+keyboard. A file can be on screen only once.
 
 ## Folders
 
@@ -63,11 +75,17 @@ talks over its standard input and output, as described in `crates/extension/src/
 written in any language; Rust programs can use `extension::serve`. Today extensions can show files as pages,
 pictures or videos, nothing else. They run with all rights of the user and are not checked, so only add those you trust.
 
+## Settings
+
+File > Settings (`Ctrl+,`) has the font and its size, the size of menus and lists, themes, line numbers, the status bar, the
+tab size and extensions, and opens the files for SSH hosts and AI models. Changes count at once. They are kept in
+`settings.json` in the editor's data folder, which can be edited too, under VS Code's names where it has the same setting.
+
 ## Themes
 
 View > Color Theme (`Ctrl+K Ctrl+T`) offers all color themes that come with VS Code, and shows each one while
 you move through the list. The choice is kept in `settings.json` in the editor's data folder
-(`~/.local/share/texteditor` on Linux), under VS Code's name for it, `workbench.colorTheme`.
+(`~/.local/share/tintwell` on Linux), under VS Code's name for it, `workbench.colorTheme`.
 [THEME_LICENSES.md](THEME_LICENSES.md) has their licenses.
 
 ## Languages

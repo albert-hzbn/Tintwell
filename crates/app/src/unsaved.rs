@@ -110,7 +110,7 @@ impl Unsaved {
             .flex()
             .items_center()
             .gap_2()
-            .h(px(30.))
+            .h(theme::scaled(30.))
             .px_3()
             .rounded_md()
             .border_1()
@@ -124,7 +124,7 @@ impl Unsaved {
             .cursor_pointer()
             .child(label)
             .when(!keys.is_empty(), |b| {
-                b.child(div().text_size(px(10.)).text_color(theme::muted()).child(keys))
+                b.child(div().text_size(theme::scaled(12.)).text_color(theme::muted()).child(keys))
             })
             .on_click(cx.listener(move |this, _, _, _| this.give(answer)))
     }
@@ -144,7 +144,7 @@ impl Render for Unsaved {
                 .flex()
                 .items_center()
                 .gap_2()
-                .h(px(26.))
+                .h(theme::scaled(26.))
                 .px_2()
                 .rounded_sm()
                 .cursor_pointer()
@@ -179,8 +179,8 @@ impl Render for Unsaved {
             .shadow_lg()
             .child(
                 div()
-                    .text_size(px(16.))
-                    .line_height(px(22.))
+                    .text_size(theme::scaled(18.))
+                    .line_height(theme::scaled(24.))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(self.question()),
             )

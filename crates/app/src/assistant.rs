@@ -309,7 +309,12 @@ impl Workspace {
         std::fs::write(path, text + "\n").map_err(|e| e.to_string())
     }
 
-    fn open_ai_settings(&mut self, _: &OpenAiSettings, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_ai_settings(
+        &mut self,
+        _: &OpenAiSettings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(path) = self.assistant.settings.clone() else { return };
         if !path.exists() {
             let example = json!({ "name": "My server", "url": "http://localhost:9000/v1", "key_variable": "MY_SERVER_KEY" });
@@ -768,9 +773,12 @@ impl Workspace {
                 div().flex().items_center().gap_1().child(field(&self.assistant.input).flex_1()).child(send),
             );
         let edge = div()
-            .w(px(4.))
+            .w(px(5.))
             .flex_none()
-            .bg(theme::border())
+            .bg(theme::panel())
+            .border_l_1()
+            .border_color(theme::border())
+            .hover(|edge| edge.bg(theme::accent()))
             .cursor(CursorStyle::ResizeLeftRight)
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.assistant.resizing = true));
         let empty = turns.is_empty().then(|| {
@@ -838,7 +846,7 @@ impl Workspace {
                                     cx.listener(move |t, _, w, cx| t.insert_code(&inserted, w, cx)),
                                 )),
                         )
-                        .child(div().font_family(theme::FONT).child(text.to_string()))
+                        .child(div().font(theme::code_font()).child(text.to_string()))
                         .into_any_element()
                 })
                 .collect();

@@ -17,7 +17,7 @@ use futures::channel::oneshot;
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, Entity, EventEmitter, FocusHandle, Focusable,
     IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, RenderImage,
-    ScrollEvent, SharedString, Subscription, Task, TextRun, Window, actions, canvas, div, fill, font, point,
+    ScrollEvent, SharedString, Subscription, Task, TextRun, Window, actions, canvas, div, fill, point,
     prelude::*, px, relative, rgb, rgba, size,
 };
 
@@ -1030,7 +1030,7 @@ impl Viewer {
         let bar = div()
             .id("time")
             .flex_1()
-            .h(px(24.))
+            .h(theme::scaled(24.))
             .flex()
             .items_center()
             .cursor_pointer()
@@ -1141,7 +1141,7 @@ fn paint(sheets: Vec<Sheet>, view: Bounds<Pixels>, window: &mut Window, cx: &mut
                 let text = SharedString::from(format!("This cannot be shown: {message}"));
                 let run = TextRun {
                     len: text.len(),
-                    font: font(theme::FONT),
+                    font: theme::code_font(),
                     color: rgb(0xb00020).into(),
                     background_color: None,
                     underline: None,

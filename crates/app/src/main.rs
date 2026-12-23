@@ -5,17 +5,18 @@ use std::{
 
 use app::{
     file::FileOnDisk,
-    workspace::{Workspace, data_folder},
+    workspace::{Workspace, data_folder, take_old_data},
 };
 use extension::Store;
 use gpui::{App, AppContext, Bounds, WindowBounds, WindowOptions, px, size};
 
-const USAGE: &str = "usage: texteditor [FILE or FOLDER]";
+const USAGE: &str = "usage: tintwell [FILE or FOLDER]";
 
 fn main() -> ExitCode {
     if let Some(done) = app::hosts::answer_ssh() {
         return done;
     }
+    take_old_data();
     let mut path = None;
     for arg in std::env::args_os().skip(1) {
         match arg.to_str() {
@@ -46,9 +47,13 @@ fn main() -> ExitCode {
         app::bind_keys(cx);
         cx.set_menus(app::menu::native_menus());
         cx.on_window_closed(|cx, _| cx.quit()).detach();
-        let bounds = Bounds::centered(None, size(px(1000.), px(700.)), cx);
-        let options =
-            WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() };
+        let bounds = Bounds::centered(None, size(px(1100.), px(760.)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            // Desktops find the icon by it.
+            app_id: Some("tintwell".into()),
+            ..Default::default()
+        };
         let opened = cx.open_window(options, move |window, cx| {
             let workspace = cx.new(|cx| {
                 let mut workspace = Workspace::new(opened, folder, window, cx);
@@ -66,7 +71,7 @@ fn main() -> ExitCode {
                 workspace
             });
             window.on_next_frame(move |window, _| {
-                if std::env::var_os("TEXTEDITOR_TRACE").is_some() {
+                if std::env::var_os("TINTWELL_TRACE").is_some() {
                     eprintln!("frame drawn by: {:?}", window.window_decorations());
                     eprintln!("first frame");
                 }

@@ -15,8 +15,10 @@ Last checked 2026-12-23, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
 - **Colors for 79 languages,** recognized by file name or a script's first line, or chosen by
   clicking the language in the status bar. Work happens beside typing, and only up to what is on screen.
   Files over 20 MB or 300,000 lines stay plain, like in VS Code, and so do lines over 5,000 characters.
+- **Several files at once:** tabs and files from the tree snap to the sides of the text when they are dragged there. A file can
+  be on screen only once, and the division is not remembered for the next start.
 - **Folders:** a file tree for a folder here or on an SSH host. It is read again when the window gets the
-  focus (local folders), when a folder in it is opened, and with its ↻ button. Creating, renaming and
+  focus (local folders), when a folder in it is opened, and with its refresh button. Creating, renaming and
   deleting files is not possible in it yet.
 - **Themes:** the 19 color themes of VS Code and this editor's own, with a preview while choosing. Code is
   colored by 20 kinds of text, so details can differ from VS Code, which has finer rules.
@@ -31,6 +33,7 @@ Last checked 2026-12-23, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
 - **Saved SSH hosts:** one JSON file, which also gets those in `~/.ssh/config`, with name, address, user, port, key, jump host, folder and, if wanted, a
   password. Passwords were tried with the real `ssh` against a test server, with both kinds of password login,
   a wrong password, and a jump host, which did not get the password.
+- **Settings:** a dialog for fonts, sizes, themes, line numbers, the status bar, tabs and extensions, kept in `settings.json`.
 - **Extensions:** the editor's own. They are added and removed in a list, run as separate native programs only
   while a file needs them, and can crash without harm. VS Code extensions are not supported any more.
 - **PDF Reader,** the first extension: drawing, zoom, search, selection, copying, passwords, files on SSH hosts.
@@ -90,8 +93,8 @@ What to keep in mind:
 
 ## Known gaps
 
-- No search across files, Git, word wrap or settings page.
-- Grammars and themes are built in; extensions cannot bring more. No file icon themes.
+- No search across files, Git, or word wrap.
+- Grammars and themes are built in; extensions cannot bring more. One icon for all files, and no icon themes.
 - Extensions can only show files as pages, pictures or videos. They cannot add commands, languages or problems yet, and nothing checks
   or confines them. Checking JSON for mistakes went away with VS Code's extension host, so Next Problem
   and Fix Problem have nothing to work on until the editor speaks to language servers itself.
