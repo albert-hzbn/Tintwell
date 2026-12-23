@@ -902,7 +902,7 @@ fn saved_hosts() {
     });
 
     // The menu opens the file, with an example to change.
-    t.keys("ctrl-alt-h");
+    t.keys("ctrl-alt-j");
     assert!(t.text().contains("\"name\": \"Example\""), "{}", t.text());
     let login = t.folder.join("logged-in");
     let content = serde_json::json!({ "hosts": [{
@@ -911,7 +911,7 @@ fn saved_hosts() {
     }] });
     std::fs::write(&file, content.to_string()).unwrap();
     t.keys("ctrl-k u ctrl-alt-o");
-    assert_eq!(t.offered(), ["My server", "Edit saved hosts…"]);
+    assert_eq!(t.offered(), ["My server", "Add a host…", "Edit saved hosts as JSON"]);
     t.screenshot();
     // No question is asked, and the saved folder opens.
     t.keys("enter");
@@ -928,7 +928,7 @@ fn saved_hosts() {
     t.keys("escape");
     t.click_button();
     t.keys("ctrl-alt-o");
-    assert_eq!(t.offered(), ["My server", "me@box", "Edit saved hosts…"]);
+    assert_eq!(t.offered(), ["My server", "me@box", "Add a host…", "Edit saved hosts as JSON"]);
     t.keys("escape");
 
     // A wrong password leads to the usual question instead of trying again.
@@ -940,6 +940,93 @@ fn saved_hosts() {
     std::fs::write(&file, "{ \"hosts\": [ }").unwrap();
     t.keys("ctrl-alt-o");
     assert!(t.notices().iter().any(|n| n.contains("line 1 column 14")), "{:?}", t.notices());
+}
+
+#[cfg(unix)]
+#[test]
+fn hosts_in_a_form() {
+    let mut t = Test::new("host-form", "a.txt", "");
+    let (file, config) = (t.folder.join("ssh.json"), t.folder.join("config"));
+    let from_vs_code = "Host prod\n  HostName 10.0.0.5\n  User root\n  ProxyJump gate\n";
+    std::fs::write(&config, from_vs_code).unwrap();
+    let ssh = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ssh");
+    let (workspace, saved, used) = (t.workspace.clone(), file.clone(), config.clone());
+    t.cx.update(|cx| {
+        workspace.update(cx, |w, _| {
+            w.use_ssh(ssh, used);
+            w.use_hosts(saved, env!("CARGO_BIN_EXE_texteditor").into());
+        })
+    });
+    let hosts = || -> serde_json::Value {
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&file).unwrap()).unwrap()["hosts"].take()
+    };
+    let form = |t: &mut Test| {
+        let workspace = t.workspace.clone();
+        t.cx.update(|cx| {
+            let form = workspace.read(cx).host_form()?.read(cx);
+            Some((form.title().to_owned(), form.problem().unwrap_or_default().to_owned()))
+        })
+    };
+
+    // A host from the ssh configuration, with what is known about it. Its port is added.
+    t.keys("ctrl-alt-o");
+    assert_eq!(t.offered(), ["prod", "Add a host…", "Edit saved hosts as JSON"]);
+    t.screenshot();
+    t.keys("ctrl-e");
+    assert_eq!(form(&mut t), Some(("Edit prod".into(), "".into())));
+    t.screenshot();
+    t.keys("tab tab");
+    t.type_text("99999");
+    t.keys("enter");
+    assert!(form(&mut t).unwrap().1.contains("65535"));
+    t.keys("ctrl-a");
+    t.type_text("2222");
+    t.click_button();
+    assert_eq!(form(&mut t), None);
+    let expected = serde_json::json!([
+        { "name": "prod", "host": "10.0.0.5", "user": "root", "port": 2222, "proxyJump": "gate" }
+    ]);
+    assert_eq!(hosts(), expected);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), from_vs_code);
+    t.keys("x");
+    assert_eq!(t.text(), "x", "the text has the focus back");
+
+    // It is in the list once, and changes again. The other list goes to the form with Enter.
+    t.keys("ctrl-alt-h");
+    assert_eq!(t.offered(), ["prod", "Add a host…", "Edit saved hosts as JSON"]);
+    t.keys("enter ctrl-a");
+    t.type_text("1.2.3.4");
+    // Escape forgets it.
+    t.keys("escape");
+    assert_eq!(hosts(), expected);
+
+    // A new one, with everything typed into one field. Names are taken once.
+    t.keys("ctrl-alt-a");
+    t.type_text("prod");
+    t.keys("tab");
+    t.type_text("me@box");
+    t.keys("enter");
+    assert!(form(&mut t).unwrap().1.contains("another host has the name"));
+    t.keys("shift-tab ctrl-a");
+    t.type_text("Box");
+    t.keys("enter");
+    assert_eq!(
+        hosts()[1],
+        serde_json::json!({ "name": "Box", "host": "me@box".strip_prefix("me@"), "user": "me" })
+    );
+
+    // Deleting needs a second press. The host from the configuration is still there afterwards.
+    t.keys("ctrl-alt-h enter shift-tab shift-tab shift-tab shift-tab shift-tab space");
+    assert_eq!(hosts().as_array().unwrap().len(), 2);
+    t.keys("space");
+    assert_eq!(form(&mut t), None);
+    assert_eq!(hosts().as_array().unwrap().len(), 1);
+    t.keys("ctrl-alt-o");
+    assert_eq!(t.offered(), ["Box", "prod", "Add a host…", "Edit saved hosts as JSON"]);
+    // Save and Connect.
+    t.keys("ctrl-e shift-tab shift-tab shift-tab enter");
+    assert_eq!(form(&mut t), None);
+    t.wait("the connection", |t| t.browsing());
 }
 
 #[cfg(unix)]

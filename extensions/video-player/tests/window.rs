@@ -86,6 +86,11 @@ fn it_pauses_in_the_background() {
     t.keys("ctrl-pagedown");
     t.wait_for_pages();
     assert!(!is_playing(&mut t));
+    // It shows up again every time, although nothing has changed.
+    for _ in 0..3 {
+        t.keys("ctrl-pagedown ctrl-pagedown");
+        t.wait_for_pages();
+    }
     let process = t.process();
     t.keys("ctrl-w");
     t.wait("the program to end", |_| !is_running(process));

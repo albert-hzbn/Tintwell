@@ -46,8 +46,12 @@ impl Player {
         }
     }
 
-    fn watch(&self, document: u64, (width, height): (u32, u32)) -> Shown {
-        match self.ask(document, Ask::Watch { width, height }) {
+    fn watch(&self, document: u64, size: (u32, u32)) -> Shown {
+        self.look(document, size, false)
+    }
+
+    fn look(&self, document: u64, (width, height): (u32, u32), again: bool) -> Shown {
+        match self.ask(document, Ask::Watch { width, height, again }) {
             Answer::Shown { width, height, at, playing, again, pixels } => {
                 Shown { size: (width, height), at, playing, again, pixels }
             }
@@ -114,6 +118,7 @@ fn every_kind_of_video() {
         let start = difference(&first.pixels, &expected);
         // The same picture is not sent twice, but in another size it is.
         assert!(player.watch(document, size).pixels.is_empty());
+        assert_eq!(player.look(document, size, true).pixels, first.pixels);
         assert_eq!(player.watch(document, (80, 60)).pixels.len(), 80 * 60 * 4);
         // Forward and back, between two pictures that need none before them.
         for from in [1960, 0] {

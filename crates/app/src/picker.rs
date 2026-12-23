@@ -11,7 +11,7 @@ use crate::{
     theme,
 };
 
-actions!(picker, [Next, Previous, NextPage, PreviousPage, Confirm, Dismiss]);
+actions!(picker, [Next, Previous, NextPage, PreviousPage, Confirm, Edit, Dismiss]);
 
 const ROWS: usize = 12;
 
@@ -21,23 +21,32 @@ pub fn bind_keys(cx: &mut App) {
     crate::bind(cx, "pagedown", Box::new(NextPage), "Picker");
     crate::bind(cx, "pageup", Box::new(PreviousPage), "Picker");
     crate::bind(cx, "enter", Box::new(Confirm), "Picker");
+    crate::bind(cx, "secondary-e", Box::new(Edit), "Picker");
     crate::bind(cx, "escape", Box::new(Dismiss), "Picker");
 }
 
 pub struct PickerItem {
     pub label: SharedString,
     pub detail: SharedString,
+    /// Shows a button for changing it.
+    pub is_editable: bool,
 }
 
 impl PickerItem {
     pub fn new(label: impl Into<SharedString>, detail: impl Into<SharedString>) -> Self {
-        PickerItem { label: label.into(), detail: detail.into() }
+        PickerItem { label: label.into(), detail: detail.into(), is_editable: false }
+    }
+
+    pub fn editable(self) -> Self {
+        PickerItem { is_editable: true, ..self }
     }
 }
 
 pub enum PickerEvent {
     /// The index of the chosen item, if there is one, and what was typed.
     Confirmed(Option<usize>, String),
+    /// The item should be changed instead of being chosen.
+    Edited(usize),
     Dismissed,
     /// Another item is selected, but not chosen yet.
     Selected(usize),
@@ -119,6 +128,13 @@ impl Picker {
         }
     }
 
+    fn edit(&mut self, cx: &mut Context<Self>) {
+        let index = self.shown.get(self.selected).filter(|index| self.items[**index].is_editable);
+        if let Some(index) = index {
+            cx.emit(PickerEvent::Edited(*index));
+        }
+    }
+
     fn confirm(&mut self, cx: &mut Context<Self>) {
         let text = self.input.read(cx).text();
         cx.emit(PickerEvent::Confirmed(self.shown.get(self.selected).copied(), text));
@@ -154,6 +170,21 @@ impl Render for Picker {
         let first = self.selected.saturating_sub(ROWS - 1);
         let rows = self.shown.iter().enumerate().skip(first).take(ROWS).map(|(at, i)| {
             let item = &self.items[*i];
+            let edit = item.is_editable.then(|| {
+                let keys = if cfg!(target_os = "macos") { "⌘E" } else { "Ctrl+E" };
+                div()
+                    .id(("edit", at))
+                    .px_1()
+                    .rounded_sm()
+                    .text_color(theme::accent())
+                    .hover(|button| button.bg(theme::hover_strong()))
+                    .child(if at == self.selected { format!("Edit  {keys}") } else { "Edit".to_owned() })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.selected = at;
+                        this.edit(cx);
+                    }))
+            });
             div()
                 .id(at)
                 .flex()
@@ -166,7 +197,14 @@ impl Render for Picker {
                 .when(at == self.selected, |row| row.bg(theme::selection()))
                 .hover(|row| row.bg(theme::hover()))
                 .child(div().min_w_0().overflow_hidden().whitespace_nowrap().child(item.label.clone()))
-                .child(div().flex_none().text_color(theme::muted()).child(item.detail.clone()))
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .gap_3()
+                        .child(div().text_color(theme::muted()).child(item.detail.clone()))
+                        .children(edit),
+                )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.selected = at;
                     this.confirm(cx);
@@ -181,6 +219,7 @@ impl Render for Picker {
             .on_action(cx.listener(|this, _: &NextPage, _, cx| this.step(ROWS as isize, false, cx)))
             .on_action(cx.listener(|this, _: &PreviousPage, _, cx| this.step(-(ROWS as isize), false, cx)))
             .on_action(cx.listener(|this, _: &Confirm, _, cx| this.confirm(cx)))
+            .on_action(cx.listener(|this, _: &Edit, _, cx| this.edit(cx)))
             .on_action(cx.listener(|_, _: &Dismiss, _, cx| cx.emit(PickerEvent::Dismissed)))
             .w(px(600.))
             .p_2()

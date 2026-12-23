@@ -9,6 +9,7 @@ use image::{
     codecs::{gif::GifDecoder, ico::IcoDecoder, png::PngDecoder, webp::WebPDecoder},
 };
 use jxl_oxide::{EnumColourEncoding, JxlImage, RenderingIntent};
+use resvg::usvg::fontdb::Database;
 use resvg::usvg::{self, ImageHrefResolver, Tree};
 
 /// A picture of this size takes half a gigabyte of memory.
@@ -139,9 +140,28 @@ fn drawing(data: &[u8]) -> Result<Content> {
     // Looking for fonts takes a while, so only drawings with text wait for it. Compressed ones may have it.
     if data.starts_with(&[0x1f, 0x8b]) || data.windows(5).any(|w| w == b"<text" || w == b":text") {
         options.fontdb_mut().load_system_fonts();
+        choose_fonts(options.fontdb_mut());
     }
     let tree = Tree::from_data(data, &options).map_err(|error| error.to_string())?;
     Ok(Content::Drawing(Box::new(tree)))
+}
+
+/// Says which installed fonts to use where a drawing wants just any font of a kind, or one that is missing.
+/// Otherwise its text would not show on computers without the fonts of Windows.
+fn choose_fonts(fonts: &mut Database) {
+    let names: Vec<_> = fonts.faces().filter_map(|face| Some(face.families.first()?.0.clone())).collect();
+    let choose = |wanted: &[&str]| {
+        let installed = wanted.iter().find(|name| names.iter().any(|n| n == *name));
+        installed.map(|name| name.to_string()).or(names.first().cloned()).unwrap_or_default()
+    };
+    let sans = ["Arial", "Helvetica", "Liberation Sans", "Noto Sans", "DejaVu Sans", "Ubuntu", "Cantarell"];
+    let serif = ["Times New Roman", "Times", "Liberation Serif", "Noto Serif", "DejaVu Serif"];
+    let mono = ["Courier New", "Menlo", "Liberation Mono", "Noto Sans Mono", "DejaVu Sans Mono"];
+    fonts.set_sans_serif_family(choose(&sans));
+    fonts.set_serif_family(choose(&[&serif[..], &sans].concat()));
+    fonts.set_monospace_family(choose(&[&mono[..], &sans].concat()));
+    fonts.set_cursive_family(choose(&[&["Comic Sans MS"], &sans[..]].concat()));
+    fonts.set_fantasy_family(choose(&[&["Impact"], &sans[..]].concat()));
 }
 
 /// A picture that moves. Only one frame is in memory at a time. They depend on those before, so going
@@ -220,5 +240,27 @@ impl Movie {
             self.current = Some((next, frame.into_buffer()));
         }
         self.current.as_ref().map(|(_, frame)| frame).ok_or_else(damaged)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use resvg::usvg::fontdb::{Family, Query};
+
+    #[test]
+    fn any_installed_font_will_do() {
+        let mut all = Database::new();
+        all.load_system_fonts();
+        // With only one font, all kinds are that one.
+        let Some(id) = all.faces().next().map(|face| face.id) else { return };
+        let mut fonts = Database::new();
+        all.with_face_data(id, |data, _| fonts.load_font_data(data.to_vec()));
+        choose_fonts(&mut fonts);
+        use Family::*;
+        for family in [Serif, SansSerif, Monospace, Cursive, Fantasy] {
+            let found = fonts.query(&Query { families: &[family], ..Default::default() });
+            assert!(found.is_some(), "{family:?}");
+        }
     }
 }

@@ -153,14 +153,14 @@ mod elsewhere {
             let step = self.rates.0 as f64 / self.rates.1.max(1) as f64;
             let (at, last) = &mut self.between;
             let mut changed = vec![];
-            for sample in samples.chunks_exact(2) {
+            for sample in samples.as_chunks::<2>().0 {
                 while *at < 1. {
                     let mix = |i: usize| last[i] + (sample[i] - last[i]) * *at as f32;
                     changed.extend([mix(0), mix(1)]);
                     *at += step;
                 }
                 *at -= 1.;
-                *last = [sample[0], sample[1]];
+                *last = *sample;
             }
             let most = (self.rates.1 as u64 * WAITING as u64 / 1_000_000) as usize * 2;
             let mut waiting = self.queue.0.lock().expect("not poisoned");

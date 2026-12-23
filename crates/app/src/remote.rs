@@ -8,11 +8,12 @@ use std::{
 
 use extension::Known;
 use futures::channel::oneshot;
-use gpui::{AppContext, Context, Task, Window};
+use gpui::{AppContext, Context, Entity, FocusHandle, Focusable, Subscription, Task, Window};
 
 use crate::{
     commands::*,
     extensions::{Copy, Then},
+    host_form::{HostForm, HostFormEvent},
     hosts::{self, Host, PasswordSource},
     picker::{Picker, PickerItem},
     problem::Severity,
@@ -32,6 +33,8 @@ pub(crate) struct Remote {
     config: Option<PathBuf>,
     /// The file with saved hosts, and the program that gets passwords from it.
     saved: Option<PasswordSource>,
+    /// The form for a host on screen, and what had the focus before.
+    form: Option<(Entity<HostForm>, Option<FocusHandle>, Subscription)>,
 }
 
 impl Default for Remote {
@@ -44,6 +47,7 @@ impl Default for Remote {
             program: "ssh".into(),
             config: home.map(|h| PathBuf::from(h).join(".ssh/config")),
             saved: None,
+            form: None,
         }
     }
 }
@@ -71,7 +75,7 @@ impl Workspace {
     }
 
     /// Opens the file with the saved hosts.
-    fn edit_hosts(&mut self, _: &EditHosts, window: &mut Window, cx: &mut Context<Self>) {
+    fn edit_hosts_file(&mut self, _: &EditHostsFile, window: &mut Window, cx: &mut Context<Self>) {
         let Some(PasswordSource { file, .. }) = self.remote.saved.clone() else { return };
         match hosts::create(&file) {
             Ok(()) => self.open_path(&file, window, cx),
@@ -121,21 +125,122 @@ impl Workspace {
     }
 
     pub(crate) fn choose_host(&mut self, _: &ConnectToHost, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick_host(false, window, cx);
+    }
+
+    /// Shows all hosts, to connect to one or to edit it.
+    fn pick_host(&mut self, editing: bool, window: &mut Window, cx: &mut Context<Self>) {
         let saved = self.saved_hosts(cx);
         let mut hosts: Vec<_> = saved.iter().map(|h| h.name.clone()).collect();
-        let mut items: Vec<_> = saved.iter().map(|h| PickerItem::new(h.name.clone(), h.detail())).collect();
-        for host in self.remote.config.as_deref().map(ssh::known_hosts).unwrap_or_default() {
+        let mut items: Vec<_> =
+            saved.iter().map(|h| PickerItem::new(h.name.clone(), h.detail()).editable()).collect();
+        let config = self.remote.config.clone();
+        for host in config.as_deref().map(ssh::known_hosts).unwrap_or_default() {
             if !hosts.contains(&host) {
-                items.push(PickerItem::new(host.clone(), ""));
+                let known = config.as_deref().map(|config| ssh::known_host(config, &host).detail());
+                let detail = known.filter(|detail| *detail != host).unwrap_or_default();
+                let item = PickerItem::new(host.clone(), detail);
+                items.push(if self.remote.saved.is_some() { item.editable() } else { item });
                 hosts.push(host);
             }
         }
         if let Some(PasswordSource { file, .. }) = &self.remote.saved {
-            items.push(PickerItem::new("Edit saved hosts…", file.display().to_string()));
+            items.push(PickerItem::new("Add a host…", ""));
+            items.push(PickerItem::new("Edit saved hosts as JSON", file.display().to_string()));
         }
-        let hint = "Connect to a host, such as user@example.com";
-        let view = cx.new(|cx| Picker::new(hint, "Press Enter to connect", items, cx));
-        self.pick(view, Picking::Host(hosts), window, cx);
+        let (hint, empty) = match editing {
+            true => ("Edit a host", "No such host"),
+            false => ("Connect to a host, such as user@example.com", "Press Enter to connect"),
+        };
+        let view = cx.new(|cx| Picker::new(hint, empty, items, cx));
+        self.pick(view, Picking::Host { hosts, editing }, window, cx);
+    }
+
+    /// Something in the list of hosts was chosen, by its index or by typing.
+    pub(crate) fn picked_host(
+        &mut self,
+        hosts: Vec<String>,
+        index: Option<usize>,
+        typed: &str,
+        editing: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match index {
+            Some(index) => match hosts.get(index) {
+                Some(host) if editing => self.edit_host(Some(host), window, cx),
+                Some(host) => self.connect(host, window, cx),
+                None if index == hosts.len() => self.edit_host(None, window, cx),
+                None => self.edit_hosts_file(&EditHostsFile, window, cx),
+            },
+            None if editing => {}
+            None => self.connect(typed, window, cx),
+        }
+    }
+
+    /// The form for a host, while it is on screen.
+    pub fn host_form(&self) -> Option<&Entity<HostForm>> {
+        self.remote.form.as_ref().map(|(form, ..)| form)
+    }
+
+    /// Shows the form for a host that was saved or is in the ssh configuration, or for a new one.
+    pub(crate) fn edit_host(&mut self, name: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(PasswordSource { file, .. }) = self.remote.saved.clone() else { return };
+        if self.remote.form.is_some() {
+            return;
+        }
+        let saved = name.and_then(|name| self.saved_hosts(cx).into_iter().find(|h| h.name == name));
+        let password = saved.as_ref().map(|h| hosts::password(&file, &h.name)).unwrap_or_default();
+        let saved_as = saved.as_ref().map(|h| h.name.clone());
+        let config = self.remote.config.as_deref();
+        let known = name.filter(|_| saved.is_none()).zip(config).map(|(name, c)| ssh::known_host(c, name));
+        let note = known.as_ref().map(|_| {
+            "This host comes from your ssh configuration, which stays as it is. \
+             The editor will use what you save here instead."
+                .to_owned()
+        });
+        let host = saved.or(known).unwrap_or_default();
+        let form = cx.new(|cx| HostForm::new(saved_as, &host, &password, note, cx));
+        let before = window.focused(cx);
+        window.focus(&form.focus_handle(cx), cx);
+        let events = cx.subscribe_in(&form, window, move |this, form, event, window, cx| {
+            this.form_answered(form.clone(), &file, *event, window, cx);
+        });
+        self.remote.form = Some((form, before, events));
+        cx.notify();
+    }
+
+    fn form_answered(
+        &mut self,
+        form: Entity<HostForm>,
+        file: &Path,
+        event: HostFormEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let old = form.read(cx).saved_as.clone();
+        let result = match (event, &old) {
+            (HostFormEvent::Cancel, _) => Ok(None),
+            (HostFormEvent::Delete, Some(old)) => {
+                hosts::remove(file, old).map(|()| None).map_err(|error| error.to_string())
+            }
+            _ => form.read(cx).host(cx).and_then(|(host, password)| {
+                let saved = hosts::save(file, old.as_deref(), &host, &password);
+                saved.map(|()| Some(host.name)).map_err(|error| error.to_string())
+            }),
+        };
+        let name = match result {
+            Ok(name) => name,
+            // What was typed stays on screen.
+            Err(problem) => return form.update(cx, |form, cx| form.fail(problem, cx)),
+        };
+        if let Some((_, before, _)) = self.remote.form.take() {
+            window.focus(&before.unwrap_or_else(|| self.editor().focus_handle(cx)), cx);
+        }
+        if let Some(name) = name.filter(|_| event == HostFormEvent::SaveAndConnect) {
+            self.connect(&name, window, cx);
+        }
+        cx.notify();
     }
 
     pub(crate) fn connect(&mut self, host: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -456,7 +561,9 @@ impl Workspace {
     pub(crate) fn remote_actions(root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         use gpui::InteractiveElement;
         root.on_action(cx.listener(Self::choose_host))
-            .on_action(cx.listener(Self::edit_hosts))
+            .on_action(cx.listener(|this, _: &AddHost, window, cx| this.edit_host(None, window, cx)))
+            .on_action(cx.listener(|this, _: &EditHosts, window, cx| this.pick_host(true, window, cx)))
+            .on_action(cx.listener(Self::edit_hosts_file))
             .on_action(cx.listener(Self::browse_host))
             .on_action(cx.listener(Self::disconnect))
     }

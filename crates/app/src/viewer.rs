@@ -930,7 +930,7 @@ impl Viewer {
         self.clock = None;
         let opening = self.opening;
         let (width, height) = size;
-        let answer = self.ask(Ask::Watch { width, height });
+        let answer = self.ask(Ask::Watch { width, height, again: !self.pictures.contains_key(&0) });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {

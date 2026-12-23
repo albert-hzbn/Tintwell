@@ -59,7 +59,9 @@ actions!(
         RunInTerminal,
         ConnectToHost,
         BrowseHost,
+        AddHost,
         EditHosts,
+        EditHostsFile,
         Disconnect,
         ToggleAssistant,
         NewChat,
@@ -315,7 +317,9 @@ pub fn menus() -> Vec<Menu> {
                     "Disconnect", "secondary-alt-d" => Disconnect;
                 }
                 ANYWHERE {
-                    "Edit SSH Hosts", "secondary-alt-h" => EditHosts;
+                    "Add SSH Host…", "secondary-alt-a" => AddHost;
+                    "Edit SSH Hosts…", "secondary-alt-h" => EditHosts;
+                    "Edit SSH Hosts as JSON", "secondary-alt-j" => EditHostsFile;
                 }
             },
         },

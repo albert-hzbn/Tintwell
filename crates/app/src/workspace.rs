@@ -137,8 +137,12 @@ pub(crate) enum Picking {
     ExtensionStep(String, Vec<Step>),
     /// What a model should do with the selection.
     Instruction,
-    /// Hosts that were saved or are in the ssh configuration. The item after them edits those saved.
-    Host(Vec<String>),
+    /// Hosts that were saved or are in the ssh configuration. The items after them add one, and open the
+    /// file with those saved.
+    Host {
+        hosts: Vec<String>,
+        editing: bool,
+    },
     /// A folder on the host and names or paths in it.
     RemoteFolder(String, Vec<String>),
     /// Where to save a text on the host.
@@ -1075,6 +1079,8 @@ impl Workspace {
             cx.notify();
             if let PickerEvent::Confirmed(index, text) = event {
                 this.picked(open.picking, *index, text, window, cx);
+            } else if let (PickerEvent::Edited(index), Picking::Host { hosts, .. }) = (event, open.picking) {
+                this.edit_host(hosts.get(*index).map(String::as_str), window, cx);
             }
         });
         self.picker = Some(OpenPicker { view, picking, before, _events: events });
@@ -1099,11 +1105,9 @@ impl Workspace {
                 self.picked_step(id, steps[index], window, cx)
             }
             (Picking::Model(mut models), Some(index)) => self.picked_model(models.swap_remove(index), cx),
-            (Picking::Host(hosts), Some(index)) => match hosts.get(index) {
-                Some(host) => self.connect(host, window, cx),
-                None => self.run(Box::new(EditHosts), window, cx),
-            },
-            (Picking::Host(_), None) => self.connect(text, window, cx),
+            (Picking::Host { hosts, editing }, index) => {
+                self.picked_host(hosts, index, text, editing, window, cx);
+            }
             (Picking::RemoteFolder(folder, mut names), index) => {
                 let name = index.map(|i| names.swap_remove(i));
                 self.picked_in_folder(folder, name, text, window, cx);
@@ -1660,7 +1664,9 @@ impl Render for Workspace {
                 .on_mouse_down(MouseButton::Left, dismiss)
                 .child(open.view.clone())
         });
-        let question = self.question().map(|view| {
+        let question = self.question().map(|view| view.clone().into_any_element());
+        let form = self.host_form().map(|view| view.clone().into_any_element());
+        let question = question.or(form).map(|view| {
             div()
                 .absolute()
                 .inset_0()
@@ -1669,9 +1675,9 @@ impl Render for Workspace {
                 .items_center()
                 .bg(theme::shade())
                 .occlude()
-                .child(view.clone())
+                .child(view)
         });
-        // Commands must wait until the question is answered.
+        // Commands must wait until the question is answered or the form is closed.
         let root = match question {
             Some(_) => div(),
             None => Self::actions(div().key_context("Workspace"), cx),

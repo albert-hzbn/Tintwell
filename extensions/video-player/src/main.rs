@@ -28,7 +28,10 @@ fn view(session: Session) {
     let mut last = None;
     session.show_video(size, video, |ask| {
         match ask {
-            Ask::Watch { width, height } => {
+            Ask::Watch { width, height, again } => {
+                if again {
+                    last = None;
+                }
                 let size = (width.clamp(1, 8192), height.clamp(1, 8192));
                 let view = player.look(size);
                 let Some(picture) = view.picture else { return Answer::failed("there is no picture") };

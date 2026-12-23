@@ -45,6 +45,23 @@ impl Host {
         Host { name: text.into(), address: text.into(), ..Host::default() }
     }
 
+    /// The same with its parts taken apart.
+    pub fn parse(typed: &str) -> Host {
+        let rest = typed.strip_prefix("ssh://").unwrap_or(typed).trim_end_matches('/');
+        let (user, address) = match rest.rsplit_once('@') {
+            Some((user, address)) => (Some(user.to_owned()), address),
+            None => (None, rest),
+        };
+        let (address, port) = match address.rsplit_once(':') {
+            Some((host, port)) if typed.starts_with("ssh://") && port.parse::<u16>().is_ok() => {
+                (host, port.parse::<u16>().ok())
+            }
+            _ => (address, None),
+        };
+        let address = address.trim_matches(['[', ']']).to_owned();
+        Host { name: typed.into(), address, user, port, ..Host::default() }
+    }
+
     fn from_json(entry: &Value) -> io::Result<Host> {
         let text = |name: &str| match entry.get(name) {
             None | Some(Value::Null) => Ok(None),
@@ -189,34 +206,77 @@ pub fn create(file: &Path) -> io::Result<()> {
     write(file, &json!({ "hosts": [example] }))
 }
 
-/// Adds a host that the user typed, and keeps what is in the file.
-pub fn add(file: &Path, typed: &str) -> io::Result<()> {
+/// Changes the list in the file and keeps everything else that is in it.
+fn change(file: &Path, change: impl FnOnce(&mut Vec<Value>) -> io::Result<()>) -> io::Result<()> {
     let mut all = match fs::read(file) {
         Ok(text) => serde_json::from_slice(&text)?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => json!({ "hosts": [] }),
         Err(error) => return Err(error),
     };
-    let rest = typed.strip_prefix("ssh://").unwrap_or(typed).trim_end_matches('/');
-    let (user, address) = match rest.rsplit_once('@') {
-        Some((user, address)) => (Some(user), address),
-        None => (None, rest),
-    };
-    let (address, port) = match address.rsplit_once(':') {
-        Some((host, port)) if typed.starts_with("ssh://") && port.parse::<u16>().is_ok() => {
-            (host, port.parse::<u16>().ok())
-        }
-        _ => (address, None),
-    };
-    let mut entry = json!({ "name": typed, "host": address.trim_matches(['[', ']']) });
-    if let Some(user) = user {
-        entry["user"] = user.into();
-    }
-    if let Some(port) = port {
-        entry["port"] = port.into();
-    }
     let hosts = all.get_mut("hosts").and_then(Value::as_array_mut);
-    hosts.ok_or_else(|| invalid("it needs a list named \"hosts\"".into()))?.push(entry);
+    change(hosts.ok_or_else(|| invalid("it needs a list named \"hosts\"".into()))?)?;
     write(file, &all)
+}
+
+fn is_named(entry: &Value, name: &str) -> bool {
+    Host::from_json(entry).is_ok_and(|host| host.name == name)
+}
+
+/// Adds a host that the user typed.
+pub fn add(file: &Path, typed: &str) -> io::Result<()> {
+    save(file, None, &Host::parse(typed), "")
+}
+
+/// Saves a host, in the place of the one with the name `old` if there is one.
+pub fn save(file: &Path, old: Option<&str>, host: &Host, password: &str) -> io::Result<()> {
+    change(file, |hosts| {
+        let index = old.and_then(|old| hosts.iter().position(|entry| is_named(entry, old)));
+        let is_taken = |(i, entry)| Some(i) != index && is_named(entry, &host.name);
+        if hosts.iter().enumerate().any(is_taken) {
+            return Err(invalid(format!("another host has the name {:?}", host.name)));
+        }
+        let mut entry = index.map_or_else(|| json!({}), |index| hosts[index].clone());
+        entry["name"] = host.name.as_str().into();
+        entry["host"] = host.address.as_str().into();
+        let password = Some(password.to_owned()).filter(|p| !p.is_empty());
+        for (key, value) in [
+            ("user", host.user.clone().map(Value::from)),
+            ("port", host.port.map(Value::from)),
+            ("identityFile", host.identity_file.clone().map(Value::from)),
+            ("proxyJump", host.proxy_jump.clone().map(Value::from)),
+            ("folder", host.folder.clone().map(Value::from)),
+            ("password", password.map(Value::from)),
+        ] {
+            match (value, entry.as_object_mut()) {
+                (Some(value), _) => entry[key] = value,
+                (None, Some(entry)) => drop(entry.shift_remove(key)),
+                _ => {}
+            }
+        }
+        // The same checks as for what was typed into the file.
+        Host::from_json(&entry)?;
+        match index {
+            Some(index) => hosts[index] = entry,
+            None => hosts.push(entry),
+        }
+        Ok(())
+    })
+}
+
+/// Forgets a host with everything that was saved about it.
+pub fn remove(file: &Path, name: &str) -> io::Result<()> {
+    change(file, |hosts| {
+        let index = hosts.iter().position(|entry| is_named(entry, name));
+        hosts.remove(index.ok_or_else(|| invalid(format!("there is no host named {name:?}")))?);
+        Ok(())
+    })
+}
+
+/// The password that was saved for a host, to change it. Empty if there is none.
+pub fn password(file: &Path, name: &str) -> String {
+    let entries = entries(file).unwrap_or_default();
+    let entry = entries.iter().find(|entry| is_named(entry, name));
+    entry.and_then(|entry| entry["password"].as_str()).unwrap_or_default().to_owned()
 }
 
 /// Where a password comes from: the file, and the program that `ssh` starts to read it.
@@ -330,6 +390,35 @@ mod tests {
         fs::write(&file, "{").unwrap();
         assert!(add(&file, "b").is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), "{", "a file with a mistake stays as it is");
+        fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn hosts_are_changed_and_removed() {
+        let file = file(
+            "change",
+            r#"{ "note": "mine", "hosts": [
+                { "name": "A", "host": "a", "extra": 1, "port": 22, "password": "x" }, { "host": "b" }
+            ] }"#,
+        );
+        assert_eq!(password(&file, "A"), "x");
+        let mut host = Host { user: Some("me".into()), ..read(&file).unwrap().remove(0) };
+        (host.name, host.port) = ("New".into(), None);
+        save(&file, Some("A"), &host, "").unwrap();
+        let hosts = read(&file).unwrap();
+        assert_eq!(hosts, [Host { has_password: false, ..host.clone() }, Host::typed("b")]);
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("\"extra\": 1") && text.contains("mine"), "{text}");
+        assert!(!text.contains("password") && !text.contains("port"), "{text}");
+        // Nothing is written if something is wrong.
+        for (old, name, address) in [(Some("New"), "b", "a"), (None, "New", "c"), (None, "c", "-oa")] {
+            let bad = Host { name: name.into(), address: address.into(), ..Host::default() };
+            assert!(save(&file, old, &bad, "").is_err(), "{bad:?}");
+        }
+        assert!(remove(&file, "A").is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+        remove(&file, "New").unwrap();
+        assert_eq!(read(&file).unwrap(), [Host::typed("b")]);
         fs::remove_file(file).unwrap();
     }
 

@@ -6,6 +6,7 @@ pub mod file;
 mod find;
 mod folder;
 mod frame;
+pub mod host_form;
 pub mod hosts;
 pub mod menu;
 mod panels;
@@ -35,6 +36,7 @@ pub fn bind_keys(cx: &mut gpui::App) {
     picker::bind_keys(cx);
     tree::bind_keys(cx);
     unsaved::bind_keys(cx);
+    host_form::bind_keys(cx);
     viewer::bind_keys(cx);
     find::bind_keys(cx);
     menu::bind_keys(cx);

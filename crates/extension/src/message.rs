@@ -47,6 +47,9 @@ pub enum Ask {
     Watch {
         width: u32,
         height: u32,
+        /// Whether to send the pixels even if they are the same as before, as the editor has them no more.
+        #[serde(default)]
+        again: bool,
     },
     /// Let a video go on, or stop it where it is.
     Play {
