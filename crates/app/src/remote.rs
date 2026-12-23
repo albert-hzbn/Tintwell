@@ -1,16 +1,24 @@
 //! Working on another computer: its files in tabs, its folders in the lists, its shell in the terminal.
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
-use exthost::Severity;
+use extension::Known;
 use futures::channel::oneshot;
 use gpui::{AppContext, Context, Task, Window};
 
 use crate::{
     commands::*,
+    extensions::{Copy, Then},
+    hosts::{self, Host, PasswordSource},
     picker::{Picker, PickerItem},
+    problem::Severity,
     ssh::{self, Connection, Opened, RemoteFile, SshError, join},
-    workspace::{NoticeAction, Picking, Place, TabId, Workspace},
+    tree::Root,
+    workspace::{NoticeAction, Picking, Place, TabId, Workspace, name},
 };
 
 pub(crate) struct Remote {
@@ -22,6 +30,8 @@ pub(crate) struct Remote {
     connecting: Option<(String, Task<()>)>,
     program: PathBuf,
     config: Option<PathBuf>,
+    /// The file with saved hosts, and the program that gets passwords from it.
+    saved: Option<PasswordSource>,
 }
 
 impl Default for Remote {
@@ -33,6 +43,7 @@ impl Default for Remote {
             connecting: None,
             program: "ssh".into(),
             config: home.map(|h| PathBuf::from(h).join(".ssh/config")),
+            saved: None,
         }
     }
 }
@@ -42,6 +53,48 @@ impl Workspace {
     pub fn use_ssh(&mut self, program: PathBuf, config: PathBuf) {
         self.remote.program = program;
         self.remote.config = Some(config);
+    }
+
+    /// Keeps hosts in this file. `program` is this editor, which `ssh` starts to get a saved password.
+    pub fn use_hosts(&mut self, file: PathBuf, program: PathBuf) {
+        self.remote.saved = Some(PasswordSource { file, program });
+    }
+
+    /// The hosts that were saved. A mistake in the file is shown.
+    fn saved_hosts(&mut self, cx: &mut Context<Self>) -> Vec<Host> {
+        let Some(PasswordSource { file, .. }) = self.remote.saved.clone() else { return vec![] };
+        hosts::read(&file).unwrap_or_else(|error| {
+            let text = format!("Cannot use the saved hosts in {}: {error}", file.display());
+            self.notify(Severity::Warning, text, NoticeAction::None, cx);
+            vec![]
+        })
+    }
+
+    /// Opens the file with the saved hosts.
+    fn edit_hosts(&mut self, _: &EditHosts, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(PasswordSource { file, .. }) = self.remote.saved.clone() else { return };
+        match hosts::create(&file) {
+            Ok(()) => self.open_path(&file, window, cx),
+            Err(error) => {
+                let text = format!("Cannot create {}: {error}", file.display());
+                self.notify(Severity::Error, text, NoticeAction::None, cx);
+            }
+        }
+    }
+
+    pub(crate) fn save_host(&mut self, host: &str, cx: &mut Context<Self>) {
+        let Some(PasswordSource { file, .. }) = &self.remote.saved else { return };
+        let (severity, text) = match hosts::add(file, host) {
+            Ok(()) => (Severity::Info, format!("{host} was saved. Remote > Edit SSH Hosts changes it")),
+            Err(error) => (Severity::Error, format!("{host} was not saved: {error}")),
+        };
+        self.notify(severity, text, NoticeAction::None, cx);
+    }
+
+    /// Whether the active file may hold passwords, which no model should get.
+    pub(crate) fn is_private(&self) -> bool {
+        let saved = self.remote.saved.as_ref().and_then(|s| s.file.canonicalize().ok());
+        saved.is_some() && saved.as_deref() == self.active_path()
     }
 
     /// The host that the window works on, unless it is this computer.
@@ -57,14 +110,29 @@ impl Workspace {
         }
     }
 
+    /// The folder on the host that the window works in.
+    pub(crate) fn remote_root(&self) -> Option<Root> {
+        self.remote.connection.clone().map(|c| Root::Remote(c, self.remote.folder.clone()))
+    }
+
     /// The command for a terminal on the host.
     pub(crate) fn remote_shell(&self) -> Option<Vec<String>> {
         self.remote.connection.as_ref().map(|c| c.shell(Some(&self.remote.folder)))
     }
 
     pub(crate) fn choose_host(&mut self, _: &ConnectToHost, window: &mut Window, cx: &mut Context<Self>) {
-        let hosts = self.remote.config.as_deref().map(ssh::known_hosts).unwrap_or_default();
-        let items = hosts.iter().map(|h| PickerItem::new(h.clone(), "")).collect();
+        let saved = self.saved_hosts(cx);
+        let mut hosts: Vec<_> = saved.iter().map(|h| h.name.clone()).collect();
+        let mut items: Vec<_> = saved.iter().map(|h| PickerItem::new(h.name.clone(), h.detail())).collect();
+        for host in self.remote.config.as_deref().map(ssh::known_hosts).unwrap_or_default() {
+            if !hosts.contains(&host) {
+                items.push(PickerItem::new(host.clone(), ""));
+                hosts.push(host);
+            }
+        }
+        if let Some(PasswordSource { file, .. }) = &self.remote.saved {
+            items.push(PickerItem::new("Edit saved hosts…", file.display().to_string()));
+        }
         let hint = "Connect to a host, such as user@example.com";
         let view = cx.new(|cx| Picker::new(hint, "Press Enter to connect", items, cx));
         self.pick(view, Picking::Host(hosts), window, cx);
@@ -75,17 +143,18 @@ impl Workspace {
         if host.is_empty() {
             return;
         }
-        let connection = match Connection::new(&self.remote.program, host) {
+        let saved = self.saved_hosts(cx).into_iter().find(|h| h.name == host);
+        let known = self.remote.config.as_deref().map(ssh::known_hosts).unwrap_or_default();
+        let is_new = saved.is_none() && self.remote.saved.is_some() && !known.iter().any(|h| h == host);
+        let target = saved.unwrap_or_else(|| Host::typed(host));
+        let connection = match Connection::new(&self.remote.program, target, self.remote.saved.clone()) {
             Ok(connection) => Arc::new(connection),
             Err(error) => return self.remote_error("Cannot connect", &error, cx),
         };
         let task = cx.spawn_in(window, async move |this, cx| {
             let executor = cx.background_executor().clone();
-            let attempt = |c: &Arc<Connection>| {
-                let c = c.clone();
-                executor.spawn(async move { c.connect() })
-            };
-            let mut result = attempt(&connection).await;
+            let c = connection.clone();
+            let mut result = executor.spawn(async move { c.connect() }).await;
             if result == Err(SshError::NeedsLogin) && cfg!(unix) {
                 // ssh itself asks for the password or about a new host, in a terminal.
                 let shell = connection.shell(None);
@@ -108,7 +177,13 @@ impl Workspace {
                         let open = this.has_terminal(&terminal);
                         if !open {
                             this.remote.connecting = None;
-                            cx.notify();
+                            this.login_over();
+                            // The terminal is gone, and with it the reason that ssh gave.
+                            let screen = terminal.read(cx).screen_text();
+                            let reason = ssh::reason(&screen).unwrap_or("The login ended");
+                            let text = format!("Not connected to {}: {reason}", connection.host);
+                            let again = NoticeAction::Reconnect(connection.host.clone());
+                            this.notify(Severity::Error, text, again, cx);
                         }
                         open
                     });
@@ -116,7 +191,14 @@ impl Workspace {
                         return;
                     }
                 }
-                result = attempt(&connection).await;
+                let c = connection.clone();
+                result = executor.spawn(async move { c.logged_in() }).await;
+            }
+            // The folder that was saved with the host, by its real path.
+            let mut first = None;
+            if let (Ok(_), Some(folder)) = (&result, connection.first_folder()) {
+                let (c, folder) = (connection.clone(), folder.to_owned());
+                first = Some(executor.spawn(async move { c.list(&folder) }).await.map(|(path, _)| path));
             }
             let _ = this.update_in(cx, |this, window, cx| {
                 this.remote.connecting = None;
@@ -130,7 +212,21 @@ impl Workspace {
                         if !same {
                             this.remote.folder = home.clone();
                         }
-                        if !again {
+                        let opens = matches!((&first, same), (Some(Ok(_)), false));
+                        match first {
+                            Some(Ok(folder)) if !same => this.remote.folder = folder,
+                            Some(Err(error)) => this.remote_error("Cannot open the saved folder", &error, cx),
+                            _ => {}
+                        }
+                        if is_new && !same {
+                            let host = this.remote_host().unwrap_or_default().to_owned();
+                            let text = format!("Save {host} for the next time?");
+                            this.notify(Severity::Info, text, NoticeAction::SaveHost(host), cx);
+                        }
+                        this.update_tree(cx);
+                        if opens && !again {
+                            this.show_tree(window, cx);
+                        } else if !again {
                             this.browse(this.remote.folder.clone(), window, cx);
                         }
                     }
@@ -145,7 +241,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn remote_error(&mut self, what: &str, error: &SshError, cx: &mut Context<Self>) {
+    pub(crate) fn remote_error(&mut self, what: &str, error: &SshError, cx: &mut Context<Self>) {
         let action = match (error, self.remote_host()) {
             (SshError::NeedsLogin, Some(host)) => NoticeAction::Reconnect(host.to_owned()),
             _ => NoticeAction::None,
@@ -159,6 +255,7 @@ impl Workspace {
         if let Some(connection) = self.remote.connection.take() {
             cx.background_spawn(async move { connection.close() }).detach();
         }
+        self.update_tree(cx);
         cx.notify();
     }
 
@@ -179,7 +276,7 @@ impl Workspace {
                 Ok((folder, mut names)) => {
                     names.splice(0..0, [".".to_owned(), "../".to_owned()]);
                     let item = |n: &String| match n.as_str() {
-                        "." => PickerItem::new("Use this folder", folder.clone()),
+                        "." => PickerItem::new("Open this folder", folder.clone()),
                         _ => PickerItem::new(n.clone(), ""),
                     };
                     let items = names.iter().map(item).collect();
@@ -204,8 +301,7 @@ impl Workspace {
         match name.as_deref() {
             Some(".") => {
                 self.remote.folder = folder;
-                self.go_to_remote_file(window, cx);
-                cx.notify();
+                self.show_tree(window, cx);
             }
             Some(name) => self.open_remote(join(&folder, name), window, cx),
             None if !typed.trim().is_empty() => self.open_remote(join(&folder, typed.trim()), window, cx),
@@ -238,6 +334,9 @@ impl Workspace {
 
     pub(crate) fn open_remote(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(connection) = self.remote.connection.clone() else { return };
+        if let Some(known) = self.extension_for(Path::new(&path)) {
+            return self.view_remote(known, connection, path, window, cx);
+        }
         let wanted = path.clone();
         let opening = cx.background_spawn(async move { connection.open(&wanted) });
         cx.spawn_in(window, async move |this, cx| {
@@ -245,6 +344,33 @@ impl Workspace {
             let _ = this.update_in(cx, |this, window, cx| match opened {
                 Ok(Opened::Folder(folder)) => this.browse(folder, window, cx),
                 Ok(Opened::File(file, text)) => this.show_opened(Place::Remote(file), &text, window, cx),
+                Err(error) => this.remote_error(&format!("Cannot open {path}"), &error, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Copies a file from the host to show it with an extension.
+    fn view_remote(
+        &mut self,
+        known: Known,
+        connection: Arc<Connection>,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !known.is_usable() {
+            return self.offer_extension(&known, Path::new(&path), Then::OpenRemote(path.clone()), cx);
+        }
+        let (host, wanted) = (connection.host.clone(), path.clone());
+        let reading = cx.background_spawn(async move {
+            let content = connection.read(&wanted)?;
+            Ok::<_, SshError>(Copy::new(&name(Path::new(&wanted)), &content)?)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = reading.await;
+            let _ = this.update_in(cx, |this, window, cx| match read {
+                Ok((copy, file)) => this.show_viewed(&known, file, Some((host, path, copy)), window, cx),
                 Err(error) => this.remote_error(&format!("Cannot open {path}"), &error, cx),
             });
         })
@@ -320,6 +446,7 @@ impl Workspace {
     pub(crate) fn remote_actions(root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         use gpui::InteractiveElement;
         root.on_action(cx.listener(Self::choose_host))
+            .on_action(cx.listener(Self::edit_hosts))
             .on_action(cx.listener(Self::browse_host))
             .on_action(cx.listener(Self::disconnect))
     }

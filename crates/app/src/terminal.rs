@@ -442,13 +442,10 @@ fn key_bytes(key: &Keystroke, app_cursor: bool) -> Option<Vec<u8>> {
     Some(text.into_bytes())
 }
 
-const PALETTE: [u32; 16] = [
-    0x2b2d30, 0xf26d6d, 0x7fc77f, 0xe5b454, 0x5fa8f5, 0xc58af0, 0x56c2c9, 0xc9ccd1, 0x6b7079, 0xff8a8a,
-    0x9be09b, 0xf5cd78, 0x86c1ff, 0xd9a8ff, 0x7bdde3, 0xf2f3f5,
-];
-
-fn from_hex(hex: u32) -> Rgb {
-    Rgb { r: (hex >> 16) as u8, g: (hex >> 8) as u8, b: hex as u8 }
+/// Leaves out the opacity.
+fn from_theme(color: u32) -> Rgb {
+    let [r, g, b, _] = color.to_be_bytes();
+    Rgb { r, g, b }
 }
 
 const BACKGROUND: usize = NamedColor::Background as usize;
@@ -456,7 +453,7 @@ const BACKGROUND: usize = NamedColor::Background as usize;
 /// The color with an index in alacritty's table: 256 colors, then foreground, background and cursor.
 fn default_color(index: usize) -> Rgb {
     match index {
-        0..16 => from_hex(PALETTE[index]),
+        0..16 => from_theme(theme::current().terminal[index]),
         16..232 => {
             let level = |n: usize| if n == 0 { 0 } else { (55 + 40 * n) as u8 };
             let index = index - 16;
@@ -466,14 +463,14 @@ fn default_color(index: usize) -> Rgb {
             let gray = (8 + 10 * (index - 232)) as u8;
             Rgb { r: gray, g: gray, b: gray }
         }
-        BACKGROUND => from_hex(0x18191b),
+        BACKGROUND => from_theme(theme::current().terminal_background),
         // The dimmed versions of the first eight.
         259..267 => {
-            let c = from_hex(PALETTE[index - 259]);
+            let c = from_theme(theme::current().terminal[index - 259]);
             let dim = |v: u8| (v as u16 * 2 / 3) as u8;
             Rgb { r: dim(c.r), g: dim(c.g), b: dim(c.b) }
         }
-        _ => from_hex(0xd4d6da),
+        _ => from_theme(theme::current().terminal_text),
     }
 }
 
@@ -833,9 +830,9 @@ mod tests {
 
     #[test]
     fn the_color_table_matches_xterm() {
-        assert_eq!(default_color(16), from_hex(0x000000));
-        assert_eq!(default_color(196), from_hex(0xff0000));
-        assert_eq!(default_color(231), from_hex(0xffffff));
-        assert_eq!(default_color(255), from_hex(0xeeeeee));
+        assert_eq!(default_color(16), from_theme(0x000000ff));
+        assert_eq!(default_color(196), from_theme(0xff0000ff));
+        assert_eq!(default_color(231), from_theme(0xffffffff));
+        assert_eq!(default_color(255), from_theme(0xeeeeeeff));
     }
 }

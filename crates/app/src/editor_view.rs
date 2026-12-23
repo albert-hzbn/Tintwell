@@ -3,7 +3,6 @@
 use std::ops::Range;
 
 use editor::{DisplayLine, Editor, Motion, Selection};
-use exthost::{Diagnostic, Severity};
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, FontStyle, FontWeight, GlobalElementId, Hsla,
@@ -14,7 +13,10 @@ use gpui::{
 use syntax::{Highlighter, Kind};
 use text::{Anchor, Author, Bias, Buffer, Change, Edit, EditError, Snapshot};
 
-use crate::theme;
+use crate::{
+    problem::{Diagnostic, Severity},
+    theme,
+};
 
 actions!(
     editor,
@@ -139,6 +141,10 @@ pub struct EditorView {
     matches: Vec<Range<usize>>,
     /// For inputs such as the search field: one line, without line numbers.
     single_line: bool,
+    /// Shows dots instead of the text.
+    masked: bool,
+    /// Commands may look at the text and select in it, but not change it.
+    pub read_only: bool,
     placeholder: SharedString,
     pub line_numbers: bool,
     zoom: f32,
@@ -197,6 +203,8 @@ impl EditorView {
             mark_ranges: (u64::MAX, vec![]),
             matches: vec![],
             single_line: false,
+            masked: false,
+            read_only: false,
             placeholder: SharedString::default(),
             line_numbers: true,
             zoom: 1.,
@@ -212,6 +220,23 @@ impl EditorView {
         view.line_numbers = false;
         view.placeholder = placeholder.to_owned().into();
         view
+    }
+
+    /// A field that does not show what is typed.
+    pub fn password(placeholder: &str, cx: &mut Context<Self>) -> Self {
+        let mut view = Self::single_line(placeholder, cx);
+        view.masked = true;
+        view
+    }
+
+    /// Starts over with another text, which cannot be undone.
+    pub fn set_content(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.editor = Editor::new(Buffer::new(text));
+        self.colors = Highlighter::new("plaintext", self.editor.snapshot());
+        self.matches.clear();
+        self.marks.clear();
+        self.mark_ranges.0 = u64::MAX;
+        cx.notify();
     }
 
     /// The scale of the text, where 1 is normal.
@@ -274,6 +299,10 @@ impl EditorView {
         cx.notify();
     }
 
+    pub fn matches(&self) -> &[Range<usize>] {
+        &self.matches
+    }
+
     /// Selects a range and scrolls to it.
     pub fn show(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
         self.update(cx, |e| {
@@ -311,7 +340,11 @@ impl EditorView {
     /// Runs a command, then shows the cursor and reports changes.
     pub fn update(&mut self, cx: &mut Context<Self>, command: impl FnOnce(&mut Editor) -> Vec<Change>) {
         self.composing = None;
-        let changes = command(&mut self.editor);
+        let mut changes = command(&mut self.editor);
+        if self.read_only && !changes.is_empty() {
+            self.editor.undo();
+            changes.clear();
+        }
         if !changes.is_empty() {
             self.matches.clear();
         }
@@ -334,6 +367,9 @@ impl EditorView {
         edits: Vec<Edit>,
         cx: &mut Context<Self>,
     ) -> Result<(), EditError> {
+        if self.read_only {
+            return Err(EditError::ReadOnly);
+        }
         let changes = self.editor.apply(author, edits)?;
         self.matches.clear();
         self.report(changes, cx);
@@ -367,6 +403,12 @@ impl EditorView {
                 self.marks.push(Mark { owner: owner.into(), start, end, severity: d.severity, message });
             }
         }
+        self.mark_ranges.0 = u64::MAX;
+        cx.notify();
+    }
+
+    pub fn clear_diagnostics(&mut self, cx: &mut Context<Self>) {
+        self.marks.clear();
         self.mark_ranges.0 = u64::MAX;
         cx.notify();
     }
@@ -407,10 +449,16 @@ impl EditorView {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        if self.masked {
+            return;
+        }
         cx.write_to_clipboard(ClipboardItem::new_string(self.editor.copy()));
     }
 
     fn cut(&mut self, _: &Cut, _: &mut Window, cx: &mut Context<Self>) {
+        if self.masked {
+            return;
+        }
         let mut copied = String::new();
         self.update(cx, |e| {
             let (text, changes) = e.cut();
@@ -904,7 +952,11 @@ impl EditorView {
             let start = rope.line_to_byte(index);
             let content = rope.line(index).to_string();
             let content = content.trim_end_matches(['\n', '\r']);
-            let display = DisplayLine::new(content, self.editor.tab_size);
+            let display = if self.masked {
+                DisplayLine::masked(content)
+            } else {
+                DisplayLine::new(content, self.editor.tab_size)
+            };
 
             let end = start + content.len();
             let mut underlines: Vec<(Range<usize>, UnderlineStyle)> = vec![];
@@ -937,7 +989,7 @@ impl EditorView {
             lines.push(DrawnLine { start, display, shaped });
 
             let number = (index + 1).to_string();
-            let color = if index == cursor_line { theme::text() } else { theme::muted() };
+            let color = if index == cursor_line { theme::text() } else { theme::line_number() };
             if self.line_numbers {
                 let runs = [run(number.len(), color.into())];
                 numbers.push(shape(window, number, &runs));
@@ -981,10 +1033,12 @@ fn split_runs(
         let kind = colors.get(colors.partition_point(|(end, _)| *end <= edge[0])).map(|(_, kind)| *kind);
         if let Some(kind) = kind.filter(|kind| *kind != Kind::Plain) {
             part.color = theme::syntax(kind).into();
-            match kind {
-                Kind::Bold | Kind::Heading => part.font.weight = FontWeight::BOLD,
-                Kind::Italic => part.font.style = FontStyle::Italic,
-                _ => {}
+            let style = theme::style(kind);
+            if style.bold || matches!(kind, Kind::Bold | Kind::Heading) {
+                part.font.weight = FontWeight::BOLD;
+            }
+            if style.italic || kind == Kind::Italic {
+                part.font.style = FontStyle::Italic;
             }
         }
         part

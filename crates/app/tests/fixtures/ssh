@@ -1,6 +1,7 @@
 #!/bin/sh
 # Stands in for ssh in tests: runs commands on this computer instead of on a host.
 # A host "locked:FILE" wants a login first, which creates the file.
+# A host "me@vault:FILE" wants a password, and gets it from the program for that if there is one.
 control=
 batch=
 while [ $# -gt 0 ]; do
@@ -13,6 +14,14 @@ while [ $# -gt 0 ]; do
 done
 host=$1
 command=$2
+case $host in me@vault:*)
+    if [ ! -e "${host#*:}" ]; then
+        [ -z "$control$batch" ] && [ "$SSH_ASKPASS_REQUIRE" = force ] &&
+            [ "$("$SSH_ASKPASS" "$host's password: ")" = "pass word" ] ||
+            { echo "$host: Permission denied (password)." >&2; exit 255; }
+        : >"${host#*:}"
+    fi ;;
+esac
 locked=
 case $host in locked:*) [ -e "${host#locked:}" ] || locked=1 ;; esac
 if [ -n "$control" ]; then

@@ -67,9 +67,9 @@ async function stop(child, page) {
     await sleep(500);
 }
 
-async function runOurs(file, args = ['--no-extensions']) {
+async function runOurs(file) {
     const start = performance.now();
-    const child = spawn(ours, [file, ...args], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+    const child = spawn(ours, [file], { env, stdio: ['ignore', 'ignore', 'pipe'] });
     running.add(child);
     await new Promise((done, fail) => {
         child.stderr.on('data', d => String(d).includes('first frame') && done());
@@ -217,15 +217,6 @@ try {
         table.push([`Text visible, ${name}, ms`, show(a), show(b)], [`Memory, ${name}, MB`, mineMemory.toFixed(), codeMemory.toFixed()]);
         console.error(`${name} done`);
     }
-    const [withHost, settled] = [[], []];
-    for (let i = 0; i <= runs; i++) {
-        const mine = await runOurs(files['small file'], []);
-        await sleep(i === runs ? SETTLE : 1000);
-        if (i) withHost.push(mine.shown);
-        if (i === runs) settled.push(megabytes(mine.child.pid));
-        await stop(mine.child);
-    }
-    table.push(['With our extension host: text visible, small file, ms', show(withHost)], ['With our extension host: memory, MB', settled[0].toFixed()]);
 } finally {
     for (const child of running) await stop(child);
     rmSync(folder, { recursive: true, force: true, maxRetries: 5 });

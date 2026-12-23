@@ -1,6 +1,11 @@
-use exthost::Severity;
-use gpui::{Rgba, rgb, rgba};
+//! Fonts, and the colors of the chosen theme.
+
+use std::cell::Cell;
+
+use gpui::{Rgba, rgba};
 use syntax::Kind;
+
+use crate::{problem::Severity, themes::THEMES};
 
 pub const FONT: &str = if cfg!(target_os = "macos") {
     "Menlo"
@@ -12,87 +17,245 @@ pub const FONT: &str = if cfg!(target_os = "macos") {
 pub const FONT_SIZE: f32 = 14.;
 pub const LINE_HEIGHT: f32 = 20.;
 
-pub fn background() -> Rgba {
-    rgb(0x1e1f22)
+/// Colors are red, green, blue and opacity, in two hexadecimal digits each.
+#[derive(Debug)]
+pub struct Theme {
+    /// VS Code's name for it in settings.
+    pub id: &'static str,
+    pub label: &'static str,
+    pub light: bool,
+    /// Made for high contrast.
+    pub high: bool,
+    pub background: u32,
+    pub panel: u32,
+    pub border: u32,
+    pub text: u32,
+    pub muted: u32,
+    pub selection: u32,
+    pub current_line: u32,
+    pub cursor: u32,
+    pub line_number: u32,
+    pub button: u32,
+    pub button_text: u32,
+    pub button_hover: u32,
+    pub search_match: u32,
+    pub hover: u32,
+    pub hover_strong: u32,
+    pub input: u32,
+    pub accent: u32,
+    pub error: u32,
+    pub warning: u32,
+    pub info: u32,
+    pub hint: u32,
+    /// In the order of `Kind`.
+    pub syntax: [Style; 20],
+    /// The first eight colors of a terminal, and then their bright versions.
+    pub terminal: [u32; 16],
+    pub terminal_background: u32,
+    pub terminal_text: u32,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Style {
+    pub color: u32,
+    pub bold: bool,
+    pub italic: bool,
+}
+
+/// This editor's own theme, for as long as no other is chosen.
+static OWN: Theme = Theme {
+    id: "Text Editor Dark",
+    label: "Text Editor Dark",
+    light: false,
+    high: false,
+    background: 0x1e1f22ff,
+    panel: 0x2b2d30ff,
+    border: 0x3c3f44ff,
+    text: 0xd4d6daff,
+    muted: 0x7d828bff,
+    selection: 0x3d6fb880,
+    current_line: 0xffffff0a,
+    cursor: 0xe8eaedff,
+    line_number: 0x7d828bff,
+    button: 0x3a5f95ff,
+    button_text: 0xffffffff,
+    button_hover: 0x4672b3ff,
+    search_match: 0xc08a2e66,
+    hover: 0x3a3d42ff,
+    hover_strong: 0x4b4f56ff,
+    input: 0x18191bff,
+    accent: 0x5b9bf0ff,
+    error: 0xf26d6dff,
+    warning: 0xe5b454ff,
+    info: 0x5fa8f5ff,
+    hint: 0x8a919cff,
+    terminal_background: 0x18191bff,
+    terminal_text: 0xd4d6daff,
+    syntax: [
+        Style { color: 0xd4d6daff, bold: false, italic: false },
+        Style { color: 0x6f9f60ff, bold: false, italic: false },
+        Style { color: 0xce9178ff, bold: false, italic: false },
+        Style { color: 0xd7ba7dff, bold: false, italic: false },
+        Style { color: 0xd97a7aff, bold: false, italic: false },
+        Style { color: 0xb5cea8ff, bold: false, italic: false },
+        Style { color: 0x4fc1ffff, bold: false, italic: false },
+        Style { color: 0xc98ac4ff, bold: false, italic: false },
+        Style { color: 0x64a5deff, bold: false, italic: false },
+        Style { color: 0xdcdcaaff, bold: false, italic: false },
+        Style { color: 0x4ec9b0ff, bold: false, italic: false },
+        Style { color: 0x9cdcfeff, bold: false, italic: false },
+        Style { color: 0x64a5deff, bold: false, italic: false },
+        Style { color: 0x9cdcfeff, bold: false, italic: false },
+        Style { color: 0x64a5deff, bold: true, italic: false },
+        Style { color: 0x64a5deff, bold: true, italic: false },
+        Style { color: 0xd4d6daff, bold: false, italic: true },
+        Style { color: 0x5b9bf0ff, bold: false, italic: false },
+        Style { color: 0xb5cea8ff, bold: false, italic: false },
+        Style { color: 0xe08a7aff, bold: false, italic: false },
+    ],
+    terminal: [
+        0x2b2d30ff, 0xf26d6dff, 0x7fc77fff, 0xe5b454ff, 0x5fa8f5ff, 0xc58af0ff, 0x56c2c9ff, 0xc9ccd1ff,
+        0x6b7079ff, 0xff8a8aff, 0x9be09bff, 0xf5cd78ff, 0x86c1ffff, 0xd9a8ffff, 0x7bdde3ff, 0xf2f3f5ff,
+    ],
+};
+
+thread_local! {
+    /// Windows are only drawn on one thread.
+    static CURRENT: Cell<&'static Theme> = const { Cell::new(&OWN) };
+}
+
+pub fn current() -> &'static Theme {
+    CURRENT.get()
+}
+
+pub fn set_current(theme: &'static Theme) {
+    CURRENT.set(theme);
+}
+
+/// All themes: this editor's own and those of VS Code.
+pub fn all() -> impl Iterator<Item = &'static Theme> {
+    std::iter::once(&OWN).chain(THEMES)
+}
+
+/// Finds a theme by VS Code's name for it.
+pub fn find(id: &str) -> Option<&'static Theme> {
+    all().find(|t| t.id == id)
+}
+
+pub fn background() -> Rgba {
+    rgba(current().background)
+}
+/// Behind menus, tabs, lists and the file tree.
 pub fn panel() -> Rgba {
-    rgb(0x2b2d30)
+    rgba(current().panel)
 }
 pub fn border() -> Rgba {
-    rgb(0x3c3f44)
+    rgba(current().border)
 }
 pub fn text() -> Rgba {
-    rgb(0xd4d6da)
+    rgba(current().text)
 }
 pub fn muted() -> Rgba {
-    rgb(0x7d828b)
+    rgba(current().muted)
 }
 pub fn selection() -> Rgba {
-    rgba(0x3d6fb880)
+    rgba(current().selection)
 }
 pub fn current_line() -> Rgba {
-    rgba(0xffffff0a)
+    rgba(current().current_line)
 }
 pub fn cursor() -> Rgba {
-    rgb(0xe8eaed)
+    rgba(current().cursor)
+}
+pub fn line_number() -> Rgba {
+    rgba(current().line_number)
 }
 pub fn button() -> Rgba {
-    rgb(0x3a5f95)
+    rgba(current().button)
 }
-
+/// For text on `button` and `danger`.
+pub fn button_text() -> Rgba {
+    rgba(current().button_text)
+}
 pub fn button_hover() -> Rgba {
-    rgb(0x4672b3)
+    rgba(current().button_hover)
 }
-pub fn danger() -> Rgba {
-    rgb(0x9c3b36)
-}
-
-pub fn severity(severity: Severity) -> Rgba {
-    match severity {
-        Severity::Error => rgb(0xf26d6d),
-        Severity::Warning => rgb(0xe5b454),
-        Severity::Info => rgb(0x5fa8f5),
-        Severity::Hint => rgb(0x8a919c),
-    }
-}
-
 pub fn search_match() -> Rgba {
-    rgba(0xc08a2e66)
+    rgba(current().search_match)
 }
 pub fn hover() -> Rgba {
-    rgb(0x3a3d42)
+    rgba(current().hover)
 }
 pub fn hover_strong() -> Rgba {
-    rgb(0x4b4f56)
+    rgba(current().hover_strong)
 }
 pub fn input() -> Rgba {
-    rgb(0x18191b)
+    rgba(current().input)
 }
 pub fn accent() -> Rgba {
-    rgb(0x5b9bf0)
+    rgba(current().accent)
 }
-
+pub fn danger() -> Rgba {
+    rgba(0x9c3b36ff)
+}
 /// Over everything behind a question.
 pub fn shade() -> Rgba {
     rgba(0x00000080)
 }
 
-/// Close to VS Code's dark theme.
+pub fn severity(severity: Severity) -> Rgba {
+    let theme = current();
+    rgba(match severity {
+        Severity::Error => theme.error,
+        Severity::Warning => theme.warning,
+        Severity::Info => theme.info,
+        Severity::Hint => theme.hint,
+    })
+}
+
+pub fn style(kind: Kind) -> Style {
+    current().syntax[kind as usize]
+}
+
 pub fn syntax(kind: Kind) -> Rgba {
-    match kind {
-        Kind::Plain | Kind::Italic => text(),
-        Kind::Comment => rgb(0x6f9f60),
-        Kind::String => rgb(0xce9178),
-        Kind::Escape => rgb(0xd7ba7d),
-        Kind::Regex => rgb(0xd97a7a),
-        Kind::Number | Kind::Inserted => rgb(0xb5cea8),
-        Kind::Constant => rgb(0x4fc1ff),
-        Kind::Keyword => rgb(0xc98ac4),
-        Kind::Storage | Kind::Tag | Kind::Heading | Kind::Bold => rgb(0x64a5de),
-        Kind::Function => rgb(0xdcdcaa),
-        Kind::Type => rgb(0x4ec9b0),
-        Kind::Variable | Kind::Attribute => rgb(0x9cdcfe),
-        Kind::Link => rgb(0x5b9bf0),
-        Kind::Deleted => rgb(0xe08a7a),
+    rgba(style(kind).color)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn themes_are_those_of_vs_code() {
+        assert_eq!(THEMES.len(), 19);
+        let mut ids: Vec<_> = all().map(|t| t.id).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 20);
+        // Known colors, which also shows that the generator's order of kinds is right.
+        let dark = find("Dark+").unwrap();
+        let color = |theme: &Theme, kind: Kind| theme.syntax[kind as usize].color >> 8;
+        assert_eq!((dark.background >> 8, dark.text >> 8), (0x1e1e1e, 0xd4d4d4));
+        let known = [
+            (Kind::Comment, 0x6a9955),
+            (Kind::String, 0xce9178),
+            (Kind::Number, 0xb5cea8),
+            (Kind::Constant, 0x4fc1ff),
+            (Kind::Keyword, 0xc586c0),
+            (Kind::Storage, 0x569cd6),
+            (Kind::Function, 0xdcdcaa),
+            (Kind::Type, 0x4ec9b0),
+            (Kind::Variable, 0x9cdcfe),
+            (Kind::Tag, 0x569cd6),
+            (Kind::Deleted, 0xce9178),
+        ];
+        for (kind, wanted) in known {
+            assert_eq!(color(dark, kind), wanted, "{kind:?}");
+        }
+        let monokai = find("Monokai").unwrap();
+        assert_eq!((monokai.background >> 8, color(monokai, Kind::Keyword)), (0x272822, 0xf92672));
+        assert!(monokai.syntax[Kind::Storage as usize].italic);
+        assert!(find("Solarized Light").unwrap().light && !find("Solarized Dark").unwrap().light);
+        assert_eq!(Kind::Deleted as usize + 1, dark.syntax.len(), "one style for each kind");
     }
 }

@@ -1,4 +1,4 @@
-//! The window: open files in tabs, their status, and the extensions working on them.
+//! The window: open files in tabs, and their status.
 
 use std::{
     path::{Path, PathBuf},
@@ -7,11 +7,7 @@ use std::{
 };
 
 use editor::Editor;
-use exthost::{Config, Event, ExtensionHost, MessageChoice, Severity};
-use futures::{
-    StreamExt,
-    channel::{mpsc, oneshot},
-};
+use futures::channel::oneshot;
 use gpui::{
     Action, AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, Focusable, IntoElement,
     MouseButton, PathPromptOptions, Render, SharedString, Subscription, Task, Window, div, prelude::*, px,
@@ -22,28 +18,28 @@ use crate::{
     assistant::{Assistant, Chosen},
     commands::*,
     editor_view::{EditorEvent, EditorView, Redo, Undo},
+    extensions::{Extensions, Step, Then, Viewed},
     file::{self, FileError, FileOnDisk, LANGUAGES},
     find::FindBar,
+    folder::Sidebar,
     menu::OpenMenu,
     panels::Panels,
     picker::{Picker, PickerEvent, PickerItem},
+    problem::Severity,
     remote::Remote,
+    settings,
     ssh::{Connection, Opened, RemoteFile, SshError},
-    theme,
+    theme::{self, Theme},
     unsaved::{Answer, Unsaved, UnsavedFile},
+    viewer::Viewer,
 };
 
+/// VS Code's name for it.
+const THEME_SETTING: &str = "workbench.colorTheme";
 const ZOOM_STEP: f32 = 1.1;
 const RECENT_LIMIT: usize = 50;
 /// Enough for large projects, while a home folder does not take forever.
 const FILE_LIMIT: usize = 50_000;
-
-enum Extensions {
-    None,
-    Starting,
-    Running(ExtensionHost),
-    Failed(String),
-}
 
 struct Notice {
     id: usize,
@@ -53,13 +49,16 @@ struct Notice {
 }
 
 pub(crate) enum NoticeAction {
-    Extension(MessageChoice),
+    /// Offers to add an extension by its id.
+    AddExtension(String, Then),
     /// Offers to save a tab over a file that another program changed.
     Overwrite(TabId),
     /// Goes away by itself after logging in.
     Login,
     /// Offers to log in again.
     Reconnect(String),
+    /// Offers to remember a host.
+    SaveHost(String),
     /// Offers to undo an edit by a model although the user worked on the same text.
     UndoAnyway(TabId, StepId),
     None,
@@ -74,6 +73,8 @@ pub(crate) enum Place {
     New,
     Local(FileOnDisk),
     Remote(RemoteFile),
+    /// Shown by an extension, and never written.
+    Viewed(Viewed),
 }
 
 struct Tab {
@@ -81,18 +82,24 @@ struct Tab {
     file: Place,
     title: String,
     language: &'static str,
+    /// With a viewer, this has the text of its pages and is not shown.
     editor: Entity<EditorView>,
+    viewer: Option<Entity<Viewer>>,
     /// The text that is on disk.
     saved: Snapshot,
     /// Whether a version of the text differs from what was saved.
     dirty: (u64, bool),
-    _changes: Subscription,
+    _changes: Vec<Subscription>,
 }
 
 impl Tab {
     /// Only for files on this computer.
     fn path(&self) -> Option<&Path> {
-        if let Place::Local(file) = &self.file { Some(&file.path) } else { None }
+        match &self.file {
+            Place::Local(file) => Some(&file.path),
+            Place::Viewed(Viewed { path, remote: None, .. }) => Some(path),
+            _ => None,
+        }
     }
 
     fn set_language(&mut self, language: &'static str, cx: &mut App) {
@@ -120,12 +127,17 @@ pub(crate) enum Picking {
     Command(Vec<Box<dyn Action>>),
     File(Vec<PathBuf>),
     Language,
+    /// The theme from before, since the selected one shows at once.
+    Theme(&'static Theme),
     Line,
     /// Models, and why some are not available.
     Model(Vec<Result<Chosen, String>>),
+    /// Extensions by id. The item after them adds one from a folder.
+    Extension(Vec<String>),
+    ExtensionStep(String, Vec<Step>),
     /// What a model should do with the selection.
     Instruction,
-    /// Hosts from the ssh configuration.
+    /// Hosts that were saved or are in the ssh configuration. The item after them edits those saved.
     Host(Vec<String>),
     /// A folder on the host and names or paths in it.
     RemoteFolder(String, Vec<String>),
@@ -149,11 +161,13 @@ pub struct Workspace {
     closed: Vec<PathBuf>,
     recent: Vec<PathBuf>,
     recent_file: Option<PathBuf>,
+    settings_file: Option<PathBuf>,
     pub(crate) folder: PathBuf,
     pub(crate) find: FindBar,
     pub(crate) menu: Option<OpenMenu>,
     picker: Option<OpenPicker>,
     pub(crate) panels: Panels,
+    pub(crate) sidebar: Sidebar,
     pub(crate) assistant: Assistant,
     pub(crate) remote: Remote,
     pub(crate) zoom: f32,
@@ -164,7 +178,8 @@ pub struct Workspace {
     closing: bool,
     /// The question on screen, and what had the focus before.
     question: Option<(Entity<Unsaved>, Option<FocusHandle>)>,
-    extensions: Extensions,
+    pub(crate) extensions: Extensions,
+    _activation: Subscription,
     notices: Vec<Notice>,
     next_notice: usize,
 }
@@ -189,6 +204,12 @@ impl Workspace {
         });
         let find = FindBar::new(cx);
         let assistant = Assistant::new(cx);
+        let sidebar = Sidebar::new(window, cx);
+        let activation = cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.refresh_viewers(window, cx);
+            }
+        });
         let mut workspace = Workspace {
             tabs: vec![],
             active: 0,
@@ -197,11 +218,13 @@ impl Workspace {
             closed: vec![],
             recent: vec![],
             recent_file: None,
+            settings_file: None,
             folder,
             find,
             menu: None,
             picker: None,
             panels: Panels::default(),
+            sidebar,
             assistant,
             remote: Remote::default(),
             zoom: 1.,
@@ -210,7 +233,8 @@ impl Workspace {
             always_own_frame: false,
             closing: false,
             question: None,
-            extensions: Extensions::None,
+            extensions: Extensions::default(),
+            _activation: activation,
             notices: vec![],
             next_notice: 0,
         };
@@ -230,7 +254,7 @@ impl Workspace {
         }
     }
 
-    fn note_recent(&mut self, path: PathBuf) {
+    pub(crate) fn note_recent(&mut self, path: PathBuf) {
         self.recent.retain(|p| *p != path);
         self.recent.insert(0, path);
         self.recent.truncate(RECENT_LIMIT);
@@ -263,10 +287,6 @@ impl Workspace {
         open.map(|open| open.picking = picking).is_some()
     }
 
-    fn tab_by_path(&self, path: &Path) -> Option<&Tab> {
-        self.tabs.iter().find(|t| t.path() == Some(path))
-    }
-
     fn index(&self, id: TabId) -> Option<usize> {
         self.tabs.iter().position(|t| t.id == id)
     }
@@ -277,6 +297,17 @@ impl Workspace {
 
     pub fn active_path(&self) -> Option<&Path> {
         self.tab().path()
+    }
+
+    /// Where the active file is, here or on the host.
+    pub(crate) fn current_path(&self) -> Option<PathBuf> {
+        match &self.tab().file {
+            Place::Local(file) => Some(file.path.clone()),
+            Place::Remote(file) => Some(file.path.clone().into()),
+            Place::Viewed(Viewed { remote: Some((_, path)), .. }) => Some(path.into()),
+            Place::Viewed(viewed) => Some(viewed.path.clone()),
+            Place::New => None,
+        }
     }
 
     pub fn language(&self) -> &'static str {
@@ -301,14 +332,6 @@ impl Workspace {
         self.tab().dirty.1
     }
 
-    pub fn extensions_running(&self) -> bool {
-        matches!(self.extensions, Extensions::Running(_))
-    }
-
-    fn host(&mut self) -> Option<&mut ExtensionHost> {
-        if let Extensions::Running(host) = &mut self.extensions { Some(host) } else { None }
-    }
-
     fn add_tab(&mut self, file: Place, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let id = TabId(self.next_id);
         self.next_id += 1;
@@ -318,14 +341,9 @@ impl Workspace {
             e.set_zoom(self.zoom, cx);
         });
         let changes = cx.subscribe_in(&editor, window, move |this, _, event, window, cx| match event {
-            EditorEvent::Changed(changes, snapshot) => {
+            EditorEvent::Changed(..) => {
                 let Some(index) = this.index(id) else { return };
                 this.tabs[index].update_dirty(cx);
-                if let Some(path) = this.tabs[index].path().map(PathBuf::from)
-                    && let Some(host) = this.host()
-                {
-                    host.changed(&path, snapshot.clone(), changes);
-                }
                 if index == this.active {
                     this.refresh_matches(cx);
                 }
@@ -336,6 +354,8 @@ impl Workspace {
         let title = match &file {
             Place::Local(file) => name(&file.path),
             Place::Remote(file) => name(Path::new(&file.path)),
+            Place::Viewed(Viewed { remote: Some((_, path)), .. }) => name(Path::new(path)),
+            Place::Viewed(viewed) => name(&viewed.path),
             Place::New => {
                 self.untitled += 1;
                 format!("Untitled-{}", self.untitled)
@@ -345,43 +365,69 @@ impl Workspace {
         let language = match &file {
             Place::Local(file) => file::language_of(&file.path, text),
             Place::Remote(file) => file::language_of(Path::new(&file.path), text),
-            Place::New => "plaintext",
+            Place::New | Place::Viewed(_) => "plaintext",
         };
-        let opened = if let Place::Local(file) = &file { Some(file.path.clone()) } else { None };
         editor.update(cx, |e, cx| e.set_language(language, cx));
         let dirty = (saved.version(), false);
-        self.tabs.push(Tab {
-            id,
-            file,
-            title,
-            language,
-            editor,
-            saved: saved.clone(),
-            dirty,
-            _changes: changes,
-        });
-        if let Some(path) = opened {
-            if let Some(host) = self.host() {
-                host.open(&path, language, saved);
-            }
+        let mut changes = vec![changes];
+        let viewer = if let Place::Viewed(viewed) = &file {
+            editor.update(cx, |e, _| e.read_only = true);
+            let (name, path) = (viewed.extension_name.clone(), viewed.path.clone());
+            let viewer = cx.new(|cx| Viewer::new(name, path, editor.clone(), window, cx));
+            changes.push(cx.subscribe_in(&viewer, window, move |this, _, event, window, cx| {
+                this.viewer_event(id, event, window, cx)
+            }));
+            Some(viewer)
+        } else {
+            None
+        };
+        self.tabs.push(Tab { id, file, title, language, editor, viewer, saved, dirty, _changes: changes });
+        if let Some(path) = self.tabs[self.tabs.len() - 1].path().map(PathBuf::from) {
             self.note_recent(path);
         }
         self.activate(self.tabs.len() - 1, window, cx);
+        self.start_viewer(id, window, cx);
+    }
+
+    /// The file and view of a tab that an extension shows.
+    pub(crate) fn viewed(&self, id: TabId) -> Option<(&Viewed, &Entity<Viewer>)> {
+        let tab = &self.tabs[self.index(id)?];
+        if let Place::Viewed(viewed) = &tab.file { tab.viewer.as_ref().map(|v| (viewed, v)) } else { None }
+    }
+
+    /// The tabs that this extension shows files in, or any extension.
+    pub(crate) fn viewed_tabs(&self, extension: Option<&str>) -> Vec<TabId> {
+        let of = |tab: &Tab| match &tab.file {
+            Place::Viewed(viewed) => extension.is_none_or(|id| viewed.extension == id),
+            _ => false,
+        };
+        self.tabs.iter().filter(|t| of(t)).map(|t| t.id).collect()
+    }
+
+    pub(crate) fn active_viewer(&self) -> Option<&Entity<Viewer>> {
+        self.tab().viewer.as_ref()
     }
 
     fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.active = index;
-        if let Some(path) = self.tab().path().map(PathBuf::from)
-            && let Some(host) = self.host()
-        {
-            host.activate(&path);
+        for (i, tab) in self.tabs.iter().enumerate() {
+            if let Some(viewer) = tab.viewer.as_ref().filter(|_| i != index) {
+                viewer.update(cx, |v, cx| v.rest(window, cx));
+            }
         }
         window.focus(&self.editor().focus_handle(cx), cx);
         self.refresh_matches(cx);
+        self.mark_in_tree(cx);
     }
 
-    /// Opens a file in a new tab, or goes to the tab that has it.
+    /// Opens a file in a new tab, or goes to the tab that has it. Opens folders too.
     pub fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if path.is_dir() {
+            return self.open_folder(path, window, cx);
+        }
+        if let Some(known) = self.extension_for(path).filter(|_| path.exists()) {
+            return self.view_file(&known, path, window, cx);
+        }
         let (file, text) = match FileOnDisk::open(path) {
             Ok(opened) => opened,
             Err(error) => {
@@ -403,9 +449,19 @@ impl Workspace {
         let same = |tab: &Tab| match (&tab.file, &file) {
             (Place::Local(a), Place::Local(b)) => a.path == b.path,
             (Place::Remote(a), Place::Remote(b)) => a == b,
+            (Place::Viewed(a), Place::Viewed(b)) => a == b,
             _ => false,
         };
         if let Some(index) = self.tabs.iter().position(same) {
+            // A new copy from the host may differ from the one before.
+            if let (Place::Viewed(new), Some(viewer)) = (&file, &self.tabs[index].viewer)
+                && new.remote.is_some()
+            {
+                let path = new.path.clone();
+                viewer.update(cx, |v, _| v.set_path(path));
+                self.tabs[index].file = file;
+                self.start_viewer(self.tabs[index].id, window, cx);
+            }
             return self.activate(index, window, cx);
         }
         // An untouched empty tab only stood in for a file.
@@ -460,89 +516,6 @@ impl Workspace {
         .detach();
     }
 
-    /// Starts the extension host in the background. Editing does not wait for it.
-    pub fn start_extensions(&mut self, config: Config, cx: &mut Context<Self>) {
-        self.extensions = Extensions::Starting;
-        let (sender, mut events) = mpsc::unbounded();
-        let starting = cx.background_spawn(async move {
-            let (host, receiver) = ExtensionHost::start(config)?;
-            // The bridge has a blocking channel; this moves events to the UI's executor.
-            thread::spawn(move || receiver.into_iter().try_for_each(|event| sender.unbounded_send(event)));
-            Ok::<_, exthost::StartError>(host)
-        });
-        cx.spawn(async move |this, cx| {
-            let started = starting.await;
-            let running = this.update(cx, |this, cx| {
-                cx.notify();
-                match started {
-                    Ok(mut host) => {
-                        for tab in &this.tabs {
-                            if let Some(path) = tab.path() {
-                                host.open(path, tab.language, tab.editor.read(cx).editor().snapshot());
-                            }
-                        }
-                        if let Some(path) = this.tab().path() {
-                            host.activate(path);
-                        }
-                        this.extensions = Extensions::Running(host);
-                    }
-                    Err(error) => {
-                        this.extensions = Extensions::Failed(error.to_string());
-                    }
-                }
-            });
-            if running.is_err() {
-                return;
-            }
-            while let Some(event) = events.next().await {
-                if this.update(cx, |this, cx| this.handle(event, cx)).is_err() {
-                    return; // The window is gone.
-                }
-            }
-        })
-        .detach();
-    }
-
-    fn handle(&mut self, event: Event, cx: &mut Context<Self>) {
-        match event {
-            Event::Message { severity, text, choice } => {
-                self.notify(severity, text, NoticeAction::Extension(choice), cx);
-            }
-            Event::Diagnostics { owner, path, diagnostics } => {
-                if let Some(tab) = self.tab_by_path(&path) {
-                    tab.editor.update(cx, |e, cx| e.set_diagnostics(&owner, &diagnostics, cx));
-                }
-            }
-            Event::Edit(request) => {
-                let Extensions::Running(host) = &self.extensions else { return };
-                let Some(plan) = host.plan(&request) else { return };
-                let author = Author::Extension("extension".into());
-                // All files or none: half of a rename would be worse than none of it.
-                let editors = plan
-                    .into_iter()
-                    .map(|(path, edits)| Some((self.tab_by_path(&path)?.editor.clone(), edits)));
-                let Some(editors) = editors.collect::<Option<Vec<_>>>() else { return };
-                let applied = editors.into_iter().all(|(editor, edits)| {
-                    editor.update(cx, |e, cx| e.apply(author.clone(), edits, cx)).is_ok()
-                });
-                if applied {
-                    // After the change was reported, since extensions expect to read their edit.
-                    cx.defer(|_| request.accept());
-                }
-            }
-            Event::ExtensionActivated { .. } => {}
-            Event::ExtensionFailed { id, error } => {
-                self.notify(Severity::Error, format!("{id}: {error}"), NoticeAction::None, cx);
-            }
-            Event::Closed => {
-                if matches!(self.extensions, Extensions::Running(_)) {
-                    self.extensions = Extensions::Failed("the extension host stopped".into());
-                }
-            }
-        }
-        cx.notify();
-    }
-
     pub(crate) fn login_over(&mut self) {
         self.notices.retain(|n| !matches!(n.action, NoticeAction::Login | NoticeAction::Reconnect(_)));
     }
@@ -590,6 +563,7 @@ impl Workspace {
                 Place::Local(_) => Task::ready(self.write(id, false, cx)),
                 Place::Remote(_) => self.write_remote(id, false, cx),
                 Place::New => self.ask_where_to_save(id, window, cx),
+                Place::Viewed(_) => Task::ready(false),
             },
         }
     }
@@ -601,6 +575,8 @@ impl Workspace {
             Place::Remote(file) => Some(file.connection.clone()),
             Place::New => self.connection(),
             Place::Local(_) => None,
+            // Its text is not what is in the file.
+            Place::Viewed(_) => return Task::ready(false),
         };
         if let Some(connection) = connection {
             return self.save_on_host(id, connection, window, cx);
@@ -647,17 +623,8 @@ impl Workspace {
         let tab = &mut self.tabs[index];
         tab.title = name(&new_path);
         tab.set_language(file::language(&new_path), cx);
-        let (language, text) = (tab.language, tab.saved.clone());
-        if let Some(host) = self.host() {
-            let old = if let Place::Local(old) = &old { Some(&old.path) } else { None };
-            if old != Some(&new_path) {
-                if let Some(old) = old {
-                    host.close(old);
-                }
-                host.open(&new_path, language, text);
-            }
-        }
-        self.note_recent(new_path);
+        self.note_recent(new_path.clone());
+        self.saved_in_tree(new_path, true, cx);
         cx.notify();
         true
     }
@@ -675,9 +642,6 @@ impl Workspace {
         match result {
             Ok(()) => {
                 self.tabs[index].mark_saved(snapshot);
-                if let Some(host) = self.host() {
-                    host.saved(&path);
-                }
                 cx.notify();
                 true
             }
@@ -718,6 +682,10 @@ impl Workspace {
                 tab.mark_saved(saved);
                 // The user may have typed on in the meantime.
                 tab.update_dirty(cx);
+                if let Place::Remote(file) = &tab.file {
+                    let path = file.path.clone().into();
+                    self.saved_in_tree(path, false, cx);
+                }
             }
             Err(error) => {
                 let action = match (&error, &tab.file) {
@@ -764,8 +732,14 @@ impl Workspace {
     }
 
     /// Reads the file again. This can be undone.
-    fn revert(&mut self, _: &Revert, _: &mut Window, cx: &mut Context<Self>) {
+    fn revert(&mut self, _: &Revert, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.tab().id;
+        if let Place::Viewed(viewed) = &self.tab().file {
+            return match viewed.remote.clone() {
+                Some((_, path)) => self.open_remote(path, window, cx),
+                None => self.start_viewer(id, window, cx),
+            };
+        }
         if let Place::Remote(file) = &self.tab().file {
             let (connection, path) = (file.connection.clone(), file.path.clone());
             let opening = cx.background_spawn(async move { connection.open(&path) });
@@ -852,12 +826,13 @@ impl Workspace {
             self.add_tab(Place::New, "", window, cx);
         }
         let tab = self.tabs.remove(index);
-        if let Place::Local(file) = tab.file {
-            if let Some(host) = self.host() {
-                host.close(&file.path);
-            }
-            self.closed.push(file.path);
+        if let Some(viewer) = &tab.viewer {
+            viewer.update(cx, |v, cx| {
+                v.close(cx);
+                v.rest(window, cx);
+            });
         }
+        self.closed.extend(tab.path().map(PathBuf::from));
         if index < self.active || self.active == self.tabs.len() {
             self.active -= 1;
         }
@@ -959,6 +934,7 @@ impl Workspace {
                 Place::New => "Not saved anywhere yet".to_owned(),
                 Place::Local(file) => short_folder(&file.path),
                 Place::Remote(file) => format!("{} on a remote host", folder(Path::new(&file.path))),
+                Place::Viewed(viewed) => short_folder(&viewed.path),
             };
             UnsavedFile { name: tab.title.clone().into(), place: place.into() }
         });
@@ -971,7 +947,7 @@ impl Workspace {
         });
         // Lists and menus would be in the way.
         self.menu = None;
-        let before = match self.picker.take() {
+        let before = match self.take_picker(cx) {
             Some(open) => open.before,
             None => window.focused(cx),
         };
@@ -999,6 +975,8 @@ impl Workspace {
         let path = match &self.tab().file {
             Place::Local(file) => file.path.to_string_lossy().into_owned(),
             Place::Remote(file) => file.path.clone(),
+            Place::Viewed(Viewed { remote: Some((_, path)), .. }) => path.clone(),
+            Place::Viewed(viewed) => viewed.path.to_string_lossy().into_owned(),
             Place::New => return,
         };
         cx.write_to_clipboard(ClipboardItem::new_string(path));
@@ -1024,6 +1002,13 @@ impl Workspace {
         window.focus(&self.editor().focus_handle(cx), cx);
     }
 
+    fn zoom_by(&mut self, factor: f32, cx: &mut Context<Self>) {
+        match self.active_viewer() {
+            Some(viewer) => viewer.clone().update(cx, |v, cx| v.zoom_by(factor as f64, cx)),
+            None => self.set_zoom(self.zoom * factor, cx),
+        }
+    }
+
     fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
         self.zoom = zoom.clamp(0.4, 5.);
         for tab in &self.tabs {
@@ -1045,11 +1030,7 @@ impl Workspace {
     }
 
     fn about(&mut self, _: &About, _: &mut Window, cx: &mut Context<Self>) {
-        let text = format!(
-            "Text editor {}, running extensions with VS Code {}",
-            env!("CARGO_PKG_VERSION"),
-            exthost::protocol::VSCODE_VERSION
-        );
+        let text = concat!("Text editor ", env!("CARGO_PKG_VERSION"));
         self.notify(Severity::Info, text, NoticeAction::None, cx);
     }
 
@@ -1069,13 +1050,19 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let before = match self.picker.take() {
+        let before = match self.take_picker(cx) {
             Some(open) => open.before,
             None => window.focused(cx),
         };
         window.focus(&view.focus_handle(cx), cx);
         let events = cx.subscribe_in(&view, window, |this, _, event, window, cx| {
-            let Some(open) = this.picker.take() else { return };
+            if let PickerEvent::Selected(index) = event {
+                if let Some(OpenPicker { picking: Picking::Theme(_), .. }) = this.picker {
+                    this.show_theme(theme::all().nth(*index), cx);
+                }
+                return;
+            }
+            let Some(open) = this.take_picker(cx) else { return };
             if let Some(before) = open.before {
                 window.focus(&before, cx);
             }
@@ -1100,8 +1087,16 @@ impl Workspace {
             (Picking::Command(mut actions), Some(index)) => self.run(actions.swap_remove(index), window, cx),
             (Picking::File(paths), Some(index)) => self.open_path(&paths[index], window, cx),
             (Picking::Language, Some(index)) => self.set_language(LANGUAGES[index], cx),
+            (Picking::Theme(_), Some(index)) => self.choose_theme(theme::all().nth(index), cx),
+            (Picking::Extension(ids), Some(index)) => self.picked_extension(ids, index, window, cx),
+            (Picking::ExtensionStep(id, steps), Some(index)) => {
+                self.picked_step(id, steps[index], window, cx)
+            }
             (Picking::Model(mut models), Some(index)) => self.picked_model(models.swap_remove(index), cx),
-            (Picking::Host(mut hosts), Some(index)) => self.connect(&hosts.swap_remove(index), window, cx),
+            (Picking::Host(hosts), Some(index)) => match hosts.get(index) {
+                Some(host) => self.connect(host, window, cx),
+                None => self.run(Box::new(EditHosts), window, cx),
+            },
             (Picking::Host(_), None) => self.connect(text, window, cx),
             (Picking::RemoteFolder(folder, mut names), index) => {
                 let name = index.map(|i| names.swap_remove(i));
@@ -1117,7 +1112,9 @@ impl Workspace {
                 let mut parts = text.split(':').map(|n| n.trim().parse::<usize>().unwrap_or(0));
                 let line = parts.next().unwrap_or(0);
                 let column = parts.next().unwrap_or(0);
-                if line > 0 {
+                if let Some(viewer) = self.active_viewer() {
+                    viewer.clone().update(cx, |v, cx| v.go_to_page(line.saturating_sub(1), cx));
+                } else if line > 0 {
                     let (line, column) = (line - 1, column.saturating_sub(1));
                     self.editor().update(cx, |e, cx| {
                         e.update(cx, |e| {
@@ -1132,17 +1129,68 @@ impl Workspace {
         }
     }
 
+    /// Closes the list. A theme that was only tried out goes away with it.
+    fn take_picker(&mut self, cx: &mut Context<Self>) -> Option<OpenPicker> {
+        let open = self.picker.take()?;
+        if let Picking::Theme(before) = open.picking {
+            self.show_theme(Some(before), cx);
+        }
+        Some(open)
+    }
+
+    fn show_theme(&self, theme: Option<&'static Theme>, cx: &mut Context<Self>) {
+        if let Some(theme) = theme {
+            theme::set_current(theme);
+            cx.refresh_windows();
+        }
+    }
+
+    fn choose_theme(&mut self, theme: Option<&'static Theme>, cx: &mut Context<Self>) {
+        let Some(theme) = theme else { return };
+        self.show_theme(Some(theme), cx);
+        let Some(file) = &self.settings_file else { return };
+        if let Err(error) = settings::write(file, THEME_SETTING, theme.id) {
+            let text = format!("The theme will not be remembered: {error}");
+            self.notify(Severity::Warning, text, NoticeAction::None, cx);
+        }
+    }
+
+    /// Reads settings from this file, and keeps them there.
+    pub fn use_settings(&mut self, file: PathBuf, cx: &mut Context<Self>) {
+        match settings::read(&file) {
+            Ok(settings) => {
+                let id = settings.get(THEME_SETTING).and_then(|v| v.as_str());
+                self.show_theme(id.and_then(theme::find), cx);
+            }
+            Err(error) => {
+                let text = format!("Cannot read {}: {error}", file.display());
+                self.notify(Severity::Warning, text, NoticeAction::None, cx);
+            }
+        }
+        self.settings_file = Some(file);
+    }
+
+    fn pick_theme(&mut self, _: &ChooseTheme, window: &mut Window, cx: &mut Context<Self>) {
+        // A list of themes that is still open is only trying one out.
+        if let Some(before) = self.take_picker(cx).and_then(|p| p.before) {
+            window.focus(&before, cx);
+        }
+        let current = theme::current();
+        let kind = |t: &Theme| match (t.high, t.light) {
+            (true, _) => "high contrast",
+            (_, true) => "light",
+            _ => "dark",
+        };
+        let items = theme::all().map(|t| PickerItem::new(t.label, kind(t))).collect();
+        let index = theme::all().position(|t| t.id == current.id).unwrap_or(0);
+        let view = cx.new(|cx| Picker::new("Choose a color theme", "No such theme", items, cx));
+        view.update(cx, |view, _| view.select(index));
+        self.pick(view, Picking::Theme(current), window, cx);
+    }
+
     fn set_language(&mut self, language: &'static str, cx: &mut Context<Self>) {
         let tab = &mut self.tabs[self.active];
         tab.set_language(language, cx);
-        let text = tab.editor.read(cx).editor().snapshot();
-        if let Some(path) = tab.path().map(PathBuf::from)
-            && let Some(host) = self.host()
-        {
-            // Extensions see a language change as closing and opening, in VS Code too.
-            host.close(&path);
-            host.open(&path, language, text);
-        }
         cx.notify();
     }
 
@@ -1186,7 +1234,8 @@ impl Workspace {
 
     fn file_items(&self, paths: &[PathBuf]) -> Vec<PickerItem> {
         let label = |path: &PathBuf| {
-            let short = path.strip_prefix(&self.folder).unwrap_or(path);
+            let short = path.strip_prefix(&self.folder).ok().filter(|p| !p.as_os_str().is_empty());
+            let short = short.unwrap_or(path);
             PickerItem::new(short.to_string_lossy().into_owned(), "")
         };
         paths.iter().map(label).collect()
@@ -1195,7 +1244,7 @@ impl Workspace {
     fn open_recent(&mut self, _: &OpenRecent, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.tab().path();
         let paths = self.recent.iter().filter(|p| Some(p.as_path()) != current).cloned().collect();
-        self.pick_file("Open a recent file", paths, window, cx);
+        self.pick_file("Open a recent file or folder", paths, window, cx);
     }
 
     fn go_to_file(&mut self, _: &GoToFile, window: &mut Window, cx: &mut Context<Self>) {
@@ -1227,12 +1276,18 @@ impl Workspace {
 
     fn go_to_line(&mut self, _: &GoToLine, window: &mut Window, cx: &mut Context<Self>) {
         let count = self.editor().read(cx).editor().snapshot().rope().len_lines();
-        let hint = format!("Line from 1 to {count}, and optionally a column, such as 10:5");
+        let hint = match self.active_viewer() {
+            Some(viewer) => format!("Page from 1 to {}", viewer.read(cx).page_count().max(1)),
+            None => format!("Line from 1 to {count}, and optionally a column, such as 10:5"),
+        };
         let view = cx.new(|cx| Picker::new(&hint, "", vec![], cx));
         self.pick(view, Picking::Line, window, cx);
     }
 
     fn change_language(&mut self, _: &ChangeLanguage, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_viewer().is_some() {
+            return;
+        }
         let current = self.tab().language;
         let detail = |l: &str| if l == current { "current" } else { "" };
         let items = LANGUAGES.iter().map(|l| PickerItem::new(*l, detail(l))).collect();
@@ -1242,6 +1297,11 @@ impl Workspace {
 
     /// Whether a command would do anything now.
     pub fn is_enabled(&self, action: &dyn Action, cx: &App) -> bool {
+        if let Some(viewer) = self.active_viewer()
+            && !works_in_viewer(action, viewer.read(cx).is_shown())
+        {
+            return false;
+        }
         let action = action.as_any();
         let tab = self.tab();
         let editor = tab.editor.read(cx);
@@ -1290,6 +1350,7 @@ impl Workspace {
         let action = action.as_any();
         action.is::<ToggleLineNumbers>() && self.line_numbers
             || action.is::<ToggleStatusBar>() && self.status_bar
+            || action.is::<ToggleFileTree>() && self.sidebar.visible
             || action.is::<ToggleTerminal>() && self.panels.terminal_visible
             || action.is::<ToggleAssistant>() && self.assistant.visible
     }
@@ -1310,9 +1371,10 @@ impl Workspace {
     fn notice(&self, notice: &Notice, cx: &mut Context<Self>) -> AnyElement {
         let notice_id = notice.id;
         let buttons: Vec<SharedString> = match &notice.action {
-            NoticeAction::Extension(choice) => choice.buttons.iter().map(|b| b.clone().into()).collect(),
+            NoticeAction::AddExtension(..) => vec!["Add It".into()],
             NoticeAction::Overwrite(_) => vec!["Overwrite".into()],
             NoticeAction::Reconnect(_) => vec!["Connect Again".into()],
+            NoticeAction::SaveHost(_) => vec!["Save It".into()],
             NoticeAction::UndoAnyway(..) => vec!["Undo Anyway".into()],
             NoticeAction::Login | NoticeAction::None => vec![],
         };
@@ -1333,16 +1395,23 @@ impl Workspace {
             .occlude()
             .child(div().flex_1().min_w_0().child(notice.text.clone()))
             .children(buttons.into_iter().enumerate().map(|(i, label)| {
-                button(i, label).bg(theme::button()).on_click(cx.listener(move |this, _, window, cx| {
-                    match this.take_notice(notice_id).map(|n| n.action) {
-                        Some(NoticeAction::Extension(choice)) => choice.press(i),
-                        Some(NoticeAction::Overwrite(tab)) => this.overwrite(tab, cx),
-                        Some(NoticeAction::Reconnect(host)) => this.connect(&host, window, cx),
-                        Some(NoticeAction::UndoAnyway(tab, step)) => this.undo_ai_step(tab, step, true, cx),
-                        Some(NoticeAction::Login | NoticeAction::None) | None => {}
-                    }
-                    cx.notify();
-                }))
+                button(i, label).bg(theme::button()).text_color(theme::button_text()).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        match this.take_notice(notice_id).map(|n| n.action) {
+                            Some(NoticeAction::AddExtension(id, then)) => {
+                                this.add_extension(id, then, window, cx)
+                            }
+                            Some(NoticeAction::Overwrite(tab)) => this.overwrite(tab, cx),
+                            Some(NoticeAction::SaveHost(host)) => this.save_host(&host, cx),
+                            Some(NoticeAction::Reconnect(host)) => this.connect(&host, window, cx),
+                            Some(NoticeAction::UndoAnyway(tab, step)) => {
+                                this.undo_ai_step(tab, step, true, cx)
+                            }
+                            Some(NoticeAction::Login | NoticeAction::None) | None => {}
+                        }
+                        cx.notify();
+                    },
+                ))
             }))
             .child(button(usize::MAX, "×".into()).on_click(cx.listener(move |this, _, _, cx| {
                 this.take_notice(notice_id);
@@ -1360,11 +1429,20 @@ impl Workspace {
                 e.message_at_cursor(),
             )
         });
-        let extensions = match &self.extensions {
-            Extensions::None => "Extensions off".to_owned(),
-            Extensions::Starting => "Starting extensions…".to_owned(),
-            Extensions::Running(_) => "Extensions on".to_owned(),
-            Extensions::Failed(reason) => format!("Extensions failed: {reason}"),
+        let (kind, place) = match (&self.tab().file, self.active_viewer()) {
+            (Place::Viewed(viewed), Some(viewer)) => {
+                let viewer = viewer.read(cx);
+                let place = format!("Page {} of {}", viewer.page() + 1, viewer.page_count());
+                (viewed.extension_name.clone(), if viewer.is_shown() { place } else { String::new() })
+            }
+            _ => {
+                let place = format!("Ln {}, Col {}", position.line + 1, position.column + 1);
+                (self.tab().language.to_owned(), place)
+            }
+        };
+        let extensions = match self.extensions.count {
+            0 => "Extensions".to_owned(),
+            count => format!("Extensions: {count}"),
         };
         let counts = |n, severity| div().text_color(theme::severity(severity)).child(format!("● {n}"));
         div()
@@ -1378,8 +1456,8 @@ impl Workspace {
             .border_t_1()
             .border_color(theme::border())
             .text_color(theme::muted())
-            .child(counts(errors, Severity::Error))
-            .child(counts(warnings, Severity::Warning))
+            .children((errors > 0).then(|| counts(errors, Severity::Error)))
+            .children((warnings > 0).then(|| counts(warnings, Severity::Warning)))
             .child(div().flex_1().overflow_hidden().whitespace_nowrap().children(
                 message.map(|(severity, text)| div().text_color(theme::severity(severity)).child(text)),
             ))
@@ -1394,11 +1472,13 @@ impl Workspace {
                     }),
                 )
             }))
-            .child(extensions)
-            .child(div().id("language").cursor_pointer().child(self.tab().language).on_click(
+            .child(div().id("extensions").cursor_pointer().child(extensions).on_click(
+                cx.listener(|this, _, window, cx| this.show_extensions(&ShowExtensions, window, cx)),
+            ))
+            .child(div().id("language").cursor_pointer().child(kind).on_click(
                 cx.listener(|this, _, window, cx| this.change_language(&ChangeLanguage, window, cx)),
             ))
-            .child(format!("Ln {}, Col {}", position.line + 1, position.column + 1))
+            .child(place)
     }
 
     fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1477,6 +1557,7 @@ impl Workspace {
             .on_action(cx.listener(Self::go_to_file))
             .on_action(cx.listener(Self::go_to_line))
             .on_action(cx.listener(Self::change_language))
+            .on_action(cx.listener(Self::pick_theme))
             .on_action(cx.listener(Self::toggle_line_numbers))
             .on_action(cx.listener(Self::about))
             .on_action(cx.listener(|this, _: &CommandPalette, window, cx| {
@@ -1491,9 +1572,12 @@ impl Workspace {
             )
             .on_action(cx.listener(|this, _: &NextTab, window, cx| this.step_tab(1, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousTab, window, cx| this.step_tab(-1, window, cx)))
-            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.set_zoom(this.zoom * ZOOM_STEP, cx)))
-            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.set_zoom(this.zoom / ZOOM_STEP, cx)))
-            .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.set_zoom(1., cx)))
+            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom_by(ZOOM_STEP, cx)))
+            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom_by(1. / ZOOM_STEP, cx)))
+            .on_action(cx.listener(|this, _: &ZoomReset, _, cx| match this.active_viewer() {
+                Some(viewer) => viewer.clone().update(cx, |v, cx| v.reset_zoom(cx)),
+                None => this.set_zoom(1., cx),
+            }))
             .on_action(cx.listener(|_, _: &ToggleFullScreen, window, _| window.toggle_fullscreen()))
             .on_action(cx.listener(|this, _: &ToggleStatusBar, _, cx| {
                 this.status_bar = !this.status_bar;
@@ -1509,20 +1593,25 @@ impl Workspace {
             };
         }
         for_each_document_command!(handle);
-        let root = Self::frame_actions(Self::remote_actions(root, cx), cx);
+        let root = Self::folder_actions(Self::remote_actions(root, cx), cx);
+        let root = Self::extension_actions(Self::frame_actions(root, cx), cx);
         Self::menu_actions(Self::assistant_actions(Self::panel_actions(root, cx), cx), cx)
     }
 }
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let shown: AnyElement = match self.active_viewer() {
+            Some(viewer) => viewer.clone().into_any_element(),
+            None => self.editor().clone().into_any_element(),
+        };
         let mark = if self.is_dirty() { "• " } else { "" };
         window.set_window_title(&format!("{mark}{}", self.tab().title));
         let notices: Vec<_> = self.notices.iter().map(|n| self.notice(n, cx)).collect();
         let picker = self.picker.as_ref().map(|open| {
             // Clicking elsewhere closes the list.
             let dismiss = cx.listener(|this: &mut Self, _: &gpui::MouseDownEvent, window, cx| {
-                if let Some(before) = this.picker.take().and_then(|p| p.before) {
+                if let Some(before) = this.take_picker(cx).and_then(|p| p.before) {
                     window.focus(&before, cx);
                 }
                 cx.notify();
@@ -1570,6 +1659,7 @@ impl Render for Workspace {
                     .flex_1()
                     .min_h_0()
                     .flex()
+                    .children(self.render_tree(cx))
                     .child(
                         div()
                             .flex_1()
@@ -1578,7 +1668,7 @@ impl Render for Workspace {
                             .flex_col()
                             .child(self.render_tabs(cx))
                             .children(self.render_find(cx))
-                            .child(div().flex_1().min_h_0().child(self.editor().clone()))
+                            .child(div().flex_1().min_h_0().child(shown))
                             .children(self.render_edit_bar(cx))
                             .children(self.render_terminals(cx)),
                     )
@@ -1603,6 +1693,26 @@ impl Render for Workspace {
     }
 }
 
+/// Whether a command makes sense for pages that an extension shows.
+fn works_in_viewer(action: &dyn Action, has_pages: bool) -> bool {
+    let name = action.name();
+    let any = action.as_any();
+    let changes_text = name.starts_with("document::")
+        || any.is::<Save>()
+        || any.is::<SaveAs>()
+        || any.is::<Replace>()
+        || any.is::<ChangeLanguage>()
+        || any.is::<ToggleLineNumbers>()
+        || any.is::<EditWithAi>()
+        || any.is::<FixProblem>()
+        || any.is::<RunInTerminal>();
+    let on_pages = [Find.name(), FindNext.name(), FindPrevious.name(), GoToLine.name()];
+    match name.strip_prefix("editor::") {
+        Some(name) => has_pages && matches!(name, "Copy" | "SelectAll"),
+        None => !changes_text && (has_pages || !on_pages.contains(&name)),
+    }
+}
+
 /// The folder of a file, starting with `~` if it is in the user's own.
 fn short_folder(path: &Path) -> String {
     let folder = path.parent().unwrap_or(path);
@@ -1615,29 +1725,6 @@ fn short_folder(path: &Path) -> String {
 
 pub(crate) fn name(path: &Path) -> String {
     path.file_name().unwrap_or_default().to_string_lossy().into_owned()
-}
-
-/// Settings for running extensions from a source checkout.
-pub fn development_config(folder: &Path, folders: &[PathBuf]) -> Result<Option<Config>, String> {
-    let dist = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../vendor/exthost-dist"));
-    let script = dist.join("exthost.mjs");
-    if !script.exists() {
-        return Ok(None);
-    }
-    let mut extensions = vec![];
-    let bundled =
-        std::fs::read_dir(dist.join("extensions")).into_iter().flatten().flatten().map(|e| e.path());
-    for folder in bundled.chain(folders.iter().cloned()) {
-        extensions.push(exthost::Extension::load(&folder).map_err(|e| e.to_string())?);
-    }
-    Ok(Some(Config {
-        node: "node".into(),
-        script,
-        data: data_folder().join("extension-host"),
-        workspace: Some(folder.into()),
-        extensions,
-        settings: Default::default(),
-    }))
 }
 
 pub fn data_folder() -> PathBuf {

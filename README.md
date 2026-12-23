@@ -1,26 +1,62 @@
 # Text editor
 
-A native editor in Rust that runs VS Code extensions. See [PLAN.md](PLAN.md) for the goals and
+A native editor in Rust with its own extensions, which cost nothing while they are not used. See [PLAN.md](PLAN.md) for the goals and
 [STATUS.md](STATUS.md) for what works today.
 
 ## Build and run
 
-Needs [rustup](https://rustup.rs) (which installs the right Rust by itself), Node 22 or later, and Git.
+Needs [rustup](https://rustup.rs), which installs the right Rust by itself.
 On Linux also the development packages for `xkbcommon`, `wayland`, `xcb`, `fontconfig` and `freetype`.
 
 ```sh
-tools/exthost/setup.sh          # fetches pinned VS Code source and builds its extension host
-cargo run --release -p app -- FILE
+tools/extensions/build.sh              # builds the extensions that come with the editor
+cargo run --release -p app -- FILE     # or a folder
 ```
 
-Without the first step the editor works, but without extensions.
-`--extension FOLDER` loads an unpacked extension, and `--no-extensions` turns them all off.
+Without the first step the editor works, but has no extensions to add. To ship it, build both with the `dist`
+profile and keep the `extensions` folder beside the program.
 
 ## Menus and shortcuts
 
 Every command is in the menu bar with its shortcut, and in the command palette (Ctrl+Shift+P, or
 Cmd+Shift+P on macOS). `F10` or `Alt` with a menu's first letter opens the menus from the keyboard;
 Selection is `Alt+S`. Help > Keyboard Shortcuts searches all of them.
+
+## Folders
+
+File > Open Folder (`Ctrl+K Ctrl+O`) shows a folder's files beside the text; open tabs stay. While connected
+to an SSH host, it opens a folder there. `Ctrl+Shift+E` goes to the tree and back, and the arrow keys and
+Enter work in it. Go to File and new terminals use the opened folder too.
+
+## Extensions
+
+View > Extensions (`Ctrl+Shift+X`) lists them. Enter adds one, or offers to remove one that was added. Opening a
+file that one of them can show offers to add it. So far there is one:
+
+- **PDF Reader** shows PDF files. The arrow keys, Page Up and Page Down, Space, and Home and End move; Ctrl+G
+  goes to a page. Zoom, Find and copying work as in texts. It handles files with a password and files on
+  SSH hosts, and never writes to them. Links and forms do not react to clicks.
+
+An extension is a folder with a program and an `extension.json`. "Add from a folder" takes any such folder:
+
+```json
+{
+  "id": "pdf-reader", "name": "PDF Reader", "version": "1.0.0", "description": "Shows PDF files",
+  "program": "pdf-reader", "protocol": 1, "opens": ["pdf"]
+}
+```
+
+The program starts when a file needs it, serves all tabs with such files, and ends with the last of them. It
+talks over its standard input and output, as described in `crates/extension/src/message.rs`, so it can be
+written in any language; Rust programs can use `extension::serve`. Today extensions can show files as pages,
+nothing else. They run with all rights of the user and are not checked, so only add those you trust.
+
+## Themes
+
+View > Color Theme (`Ctrl+K Ctrl+T`) offers all color themes that come with VS Code, and shows each one while
+you move through the list. The choice is kept in `settings.json` in the editor's data folder
+(`~/.local/share/texteditor` on Linux), under VS Code's name for it, `workbench.colorTheme`.
+[THEME_LICENSES.md](THEME_LICENSES.md) has their licenses.
 
 ## Languages
 
@@ -39,7 +75,35 @@ Ctrl+Shift+V.
 Remote > Connect to SSH Host offers the hosts in `~/.ssh/config` and takes others, such as `user@host`. It
 uses the system's `ssh` with its keys, agent and jump hosts. If logging in needs an answer, `ssh` asks in
 the terminal and the editor never sees it. From then on files, new texts and terminals belong to the host,
-until Remote > Disconnect. The host needs nothing but a POSIX shell with the usual tools.
+until Remote > Disconnect.
+
+Hosts can be saved: Remote > Edit SSH Hosts (`Ctrl+Alt+H`) opens `ssh.json` in the editor's data folder, and after
+connecting to a new host the editor offers to add it there. Only `host` is required:
+
+```json
+{
+  "hosts": [
+    {
+      "name": "Web server",
+      "host": "example.com",
+      "user": "me",
+      "port": 22,
+      "identityFile": "~/.ssh/id_ed25519",
+      "proxyJump": "me@jump.example.com",
+      "folder": "/srv/www",
+      "password": ""
+    }
+  ]
+}
+```
+
+`folder` opens after connecting. `password` logs in without asking, but **it is stored as plain text, so a key is
+the better choice**: any program you run and any backup can read it. The editor keeps the file readable for you
+alone, gives the password only to `ssh` and only for that host's own question, and does not send this file to AI
+models. A saved password needs OpenSSH 8.4 or later. If it is wrong, `ssh` asks in the terminal as usual.
+
+A login may take ten minutes, also behind a jump host, and a connection survives
+about three minutes without a network. The host needs nothing but a POSIX shell with the usual tools.
 
 ## AI
 
@@ -69,9 +133,11 @@ Claude model's safety checks decline a request, the API may let another Claude m
 | `crates/text` | Text storage: rope, authored edit log, undo by step, overlays, anchors |
 | `crates/editor` | Cursors, movement and editing commands, independent of the screen |
 | `crates/ai` | Language models, local and hosted |
-| `crates/exthost` | Runs VS Code's extension host and implements the editor's side of its protocol |
+| `crates/extension` | Adding, removing and running extensions, and what is needed to write one |
 | `crates/app` | The window with menus, terminal, SSH and AI panel, built on GPUI |
-| `tools/exthost` | Builds the extension host and generates `crates/exthost/src/protocol.rs` |
+| `extensions/pdf-reader` | The PDF reader, an extension of its own |
+| `tools/extensions` | Builds the extensions and puts them beside the editor's program |
+| `tools/themes` | Generates `crates/app/src/themes.rs` from VS Code's themes |
 
 ## Test
 
@@ -83,9 +149,7 @@ cargo run --release -p text --example bench
 cargo build --profile dist -p app && node tools/bench/compare.mjs
 ```
 
-The tests in `crates/exthost/tests` start real extensions and need the setup step.
+## Updating the themes
 
-## Updating VS Code
-
-Put the new commit in `tools/exthost/VSCODE_COMMIT`, run `tools/exthost/setup.sh`, review the diff of
-`protocol.rs`, and run the tests. The host and `protocol.rs` must always come from the same commit.
+Put a new commit of VS Code in `tools/themes/VSCODE_COMMIT`, run `tools/themes/fetch.sh` and
+`node tools/themes/generate.mjs`, and run the tests. Nothing else needs Node or VS Code's source.

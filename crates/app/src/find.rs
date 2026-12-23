@@ -14,7 +14,7 @@ use crate::{
     editor_view::{EditorEvent, EditorView},
     picker::field,
     theme,
-    workspace::Workspace,
+    workspace::{TabId, Workspace},
 };
 
 actions!(
@@ -86,7 +86,13 @@ impl Workspace {
 
     fn open_find(&mut self, replacing: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.find.visible = true;
-        self.find.replacing = replacing;
+        self.find.replacing = replacing && self.active_viewer().is_none();
+        if let Some(viewer) = self.active_viewer().cloned() {
+            viewer.update(cx, |v, cx| {
+                v.read_text(cx);
+                v.start_here(cx);
+            });
+        }
         let selected = {
             let editor = self.editor().read(cx).editor();
             let range = editor.newest().range();
@@ -107,6 +113,13 @@ impl Workspace {
         self.editor().update(cx, |e, cx| e.set_matches(vec![], cx));
         window.focus(&self.editor().focus_handle(cx), cx);
         cx.notify();
+    }
+
+    /// The text of pages can be searched now.
+    pub(crate) fn text_ready(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if self.tab_id() == id && self.find.visible {
+            self.query_changed(cx);
+        }
     }
 
     fn query_changed(&mut self, cx: &mut Context<Self>) {
@@ -216,9 +229,11 @@ impl Workspace {
         let find = &self.find;
         let current = self.editor().read(cx).editor().newest().range();
         let count = find.matches.len();
+        let reading = self.active_viewer().is_some_and(|v| v.read(cx).is_reading_text());
         let state = match (&find.built, find.matches.binary_search_by_key(&current.start, |m| m.start)) {
             (Err(error), _) => error.clone(),
             (Ok(None), _) => String::new(),
+            _ if reading => "Reading the pages…".into(),
             _ if count == 0 => "No results".into(),
             (_, Ok(i)) => format!("{} of {count}", i + 1),
             _ => format!("{count} results"),
@@ -227,7 +242,9 @@ impl Workspace {
             let base = div().id(id).flex_none().px_2().py(px(2.)).rounded_sm().cursor_pointer();
             base.hover(|b| b.bg(theme::hover())).child(label)
         };
-        let option = |id, label, on: bool| button(id, label).when(on, |b| b.bg(theme::button()));
+        let option = |id, label, on: bool| {
+            button(id, label).when(on, |b| b.bg(theme::button()).text_color(theme::button_text()))
+        };
         Some(
             div()
                 .key_context("Find")

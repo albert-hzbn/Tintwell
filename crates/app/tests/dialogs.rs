@@ -81,6 +81,36 @@ fn opening_files(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn choosing_a_folder(cx: &mut TestAppContext) {
+    let folder = Folder::new("folder");
+    let a = folder.file("a.txt", "a");
+    std::fs::create_dir(folder.0.join("inner")).unwrap();
+    let inner = folder.0.join("inner");
+    folder.file("inner/b.txt", "b");
+    let (workspace, cx) = open(cx, &folder, Some(&a));
+    let tree = |w: &Workspace, cx: &gpui::App| w.file_tree().map(|t| t.read(cx).lines());
+    assert_eq!(workspace.read_with(cx, tree), None);
+    press(cx, "ctrl-k ctrl-o");
+    cx.simulate_path_prompt_response(|options| {
+        assert!(options.directories && !options.files);
+        Some(vec![inner.clone()])
+    });
+    cx.run_until_parked();
+    assert_eq!(workspace.read_with(cx, tree).unwrap(), ["b.txt"]);
+    assert_eq!(workspace.read_with(cx, |w, _| w.folder().to_owned()), inner);
+    // Files saved for the first time appear.
+    press(cx, "ctrl-n x ctrl-s");
+    cx.simulate_new_path_selection(|dir| Some(dir.join("a new one")));
+    cx.run_until_parked();
+    assert_eq!(workspace.read_with(cx, tree).unwrap(), ["a new one", "b.txt"]);
+    // Cancelling changes nothing.
+    press(cx, "ctrl-k ctrl-o");
+    cx.simulate_path_prompt_response(|_| None);
+    cx.run_until_parked();
+    assert_eq!(workspace.read_with(cx, |w, _| w.folder().to_owned()), inner);
+}
+
+#[gpui::test]
 fn saving_in_a_new_place(cx: &mut TestAppContext) {
     let folder = Folder::new("save-as");
     let a = folder.file("a.txt", "a");

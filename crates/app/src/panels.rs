@@ -70,7 +70,7 @@ impl Workspace {
             Ok(shell) => cx.new(|cx| TerminalView::new(shell, cx)),
             Err(error) => {
                 let text = format!("Cannot start a terminal: {error}");
-                self.notify(exthost::Severity::Error, text, NoticeAction::None, cx);
+                self.notify(crate::problem::Severity::Error, text, NoticeAction::None, cx);
                 return None;
             }
         };
@@ -216,11 +216,17 @@ impl Workspace {
         if event.pressed_button != Some(MouseButton::Left) {
             self.panels.resizing = false;
             self.assistant.resizing = false;
+            self.sidebar.resizing = false;
         }
         if self.panels.resizing {
             let height = window.viewport_size().height;
             let below = height - event.position.y - px(24.);
             self.panels.terminal_height = below.min(height - px(160.)).max(px(80.));
+            cx.notify();
+        }
+        if self.sidebar.resizing {
+            let width = window.viewport_size().width;
+            self.sidebar.width = event.position.x.min(width - px(200.)).max(px(120.));
             cx.notify();
         }
         if self.assistant.resizing {

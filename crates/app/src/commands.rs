@@ -13,6 +13,7 @@ actions!(
         NewFile,
         NewWindow,
         OpenFile,
+        OpenFolder,
         OpenRecent,
         Save,
         SaveAs,
@@ -36,10 +37,13 @@ actions!(
         NextTab,
         PreviousTab,
         ChangeLanguage,
+        ChooseTheme,
         ZoomIn,
         ZoomOut,
         ZoomReset,
         ToggleFullScreen,
+        ToggleFileTree,
+        ShowExtensions,
         MinimizeWindow,
         MaximizeWindow,
         ToggleLineNumbers,
@@ -54,6 +58,7 @@ actions!(
         RunInTerminal,
         ConnectToHost,
         BrowseHost,
+        EditHosts,
         Disconnect,
         ToggleAssistant,
         NewChat,
@@ -141,6 +146,7 @@ pub fn menus() -> Vec<Menu> {
                 }
                 OUTSIDE_TERMINAL {
                     "Open File…", "secondary-o" => OpenFile;
+                    "Open Folder…", "secondary-k secondary-o" => OpenFolder;
                     "Open Recent…", keys("ctrl-r", "ctrl-r") => OpenRecent;
                 }
                 OUTSIDE_TERMINAL {
@@ -235,6 +241,8 @@ pub fn menus() -> Vec<Menu> {
             entries: entries! {
                 ANYWHERE {
                     "Command Palette…", "secondary-shift-p" => CommandPalette;
+                    "File Tree", "secondary-shift-e" => ToggleFileTree;
+                    "Extensions…", "secondary-shift-x" => ShowExtensions;
                 }
                 ANYWHERE {
                     "Zoom In", "secondary-=" => ZoomIn;
@@ -250,6 +258,7 @@ pub fn menus() -> Vec<Menu> {
                     "Line Numbers", "secondary-k n" => ToggleLineNumbers;
                     "Status Bar", "secondary-k b" => ToggleStatusBar;
                     "Change Language…", "secondary-k m" => ChangeLanguage;
+                    "Color Theme…", "secondary-k secondary-t" => ChooseTheme;
                 }
             },
         },
@@ -300,6 +309,9 @@ pub fn menus() -> Vec<Menu> {
                     "Connect to SSH Host…", "secondary-alt-o" => ConnectToHost;
                     "Browse Host…", "secondary-alt-b" => BrowseHost;
                     "Disconnect", "secondary-alt-d" => Disconnect;
+                }
+                ANYWHERE {
+                    "Edit SSH Hosts", "secondary-alt-h" => EditHosts;
                 }
             },
         },
@@ -369,6 +381,7 @@ pub fn context_menu() -> Vec<Entry> {
 pub fn bind_keys(cx: &mut App) {
     // Second shortcuts come first, because menus show the binding that was added last.
     crate::bind(cx, "f1", Box::new(CommandPalette), OUTSIDE_TERMINAL);
+    crate::bind(cx, "secondary-b", Box::new(ToggleFileTree), OUTSIDE_TERMINAL);
     crate::bind(cx, "secondary-shift-c", Box::new(Copy), "Terminal");
     crate::bind(cx, "secondary-shift-v", Box::new(Paste), "Terminal");
     crate::bind(cx, "shift-insert", Box::new(Paste), "Terminal");

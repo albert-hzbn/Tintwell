@@ -1,17 +1,25 @@
 mod assistant;
 pub mod commands;
 pub mod editor_view;
+mod extensions;
 pub mod file;
 mod find;
+mod folder;
 mod frame;
+pub mod hosts;
 pub mod menu;
 mod panels;
 pub mod picker;
+pub mod problem;
 mod remote;
+mod settings;
 pub mod ssh;
 pub mod terminal;
 pub mod theme;
+mod themes;
+pub mod tree;
 pub mod unsaved;
+pub mod viewer;
 pub mod workspace;
 
 /// Binds a key within a part of the window. `secondary` means Cmd on macOS and Ctrl elsewhere.
@@ -25,7 +33,9 @@ pub fn bind_keys(cx: &mut gpui::App) {
     editor_view::bind_keys(cx);
     commands::bind_keys(cx);
     picker::bind_keys(cx);
+    tree::bind_keys(cx);
     unsaved::bind_keys(cx);
+    viewer::bind_keys(cx);
     find::bind_keys(cx);
     menu::bind_keys(cx);
     assistant::bind_keys(cx);

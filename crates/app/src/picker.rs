@@ -39,6 +39,8 @@ pub enum PickerEvent {
     /// The index of the chosen item, if there is one, and what was typed.
     Confirmed(Option<usize>, String),
     Dismissed,
+    /// Another item is selected, but not chosen yet.
+    Selected(usize),
 }
 
 pub struct Picker {
@@ -84,6 +86,17 @@ impl Picker {
         self.shown.iter().map(|i| self.items[*i].label.as_ref())
     }
 
+    /// Starts with this item instead of the first.
+    pub fn select(&mut self, index: usize) {
+        self.selected = index.min(self.shown.len().saturating_sub(1));
+    }
+
+    fn report(&self, cx: &mut Context<Self>) {
+        if let Some(index) = self.shown.get(self.selected) {
+            cx.emit(PickerEvent::Selected(*index));
+        }
+    }
+
     fn filter(&mut self, cx: &mut Context<Self>) {
         let wanted = self.input.read(cx).text();
         let scored =
@@ -92,6 +105,7 @@ impl Picker {
         scored.sort();
         self.shown = scored.into_iter().map(|(_, i)| i).collect();
         self.selected = 0;
+        self.report(cx);
         cx.notify();
     }
 
@@ -100,6 +114,7 @@ impl Picker {
         if count > 0 {
             let to = self.selected as isize + by;
             self.selected = if wrap { to.rem_euclid(count) } else { to.clamp(0, count - 1) } as usize;
+            self.report(cx);
             cx.notify();
         }
     }

@@ -47,6 +47,17 @@ impl DisplayLine {
         DisplayLine { text, shifts, len: line.len() }
     }
 
+    /// Hides what the line says, for passwords.
+    pub fn masked(line: &str) -> Self {
+        let mut shifts = vec![];
+        let mut text = String::new();
+        for (at, c) in line.char_indices() {
+            text.push('•');
+            shifts.push((at + c.len_utf8(), text.len()));
+        }
+        DisplayLine { text, shifts, len: line.len() }
+    }
+
     pub fn to_display(&self, offset: usize) -> usize {
         let offset = offset.min(self.len);
         let index = self.shifts.partition_point(|(line, _)| *line <= offset);
@@ -88,6 +99,15 @@ mod tests {
         }
         assert_eq!(line.from_display(2), 1, "nearer the start of the tab");
         assert_eq!(line.from_display(3), 2, "nearer its end");
+    }
+
+    #[test]
+    fn passwords_are_hidden() {
+        let line = DisplayLine::masked("aé!");
+        assert_eq!(line.text, "•••");
+        for (offset, display) in [(0, 0), (1, 3), (3, 6), (4, 9)] {
+            assert_eq!((line.to_display(offset), line.from_display(display)), (display, offset));
+        }
     }
 
     #[test]

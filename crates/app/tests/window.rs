@@ -7,11 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use app::{
-    commands::Entry,
-    file::FileOnDisk,
-    workspace::{Workspace, development_config},
-};
+use app::{commands::Entry, file::FileOnDisk, workspace::Workspace};
 use gpui::{
     AnyWindowHandle, Entity, HeadlessAppContext, KeyContext, Keystroke, Modifiers, MouseButton,
     MouseDownEvent, MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent, point, px, size,
@@ -100,15 +96,6 @@ impl Test {
         let (x, y, _) = image.enumerate_pixels().find(|(_, _, p)| matches(p)).expect("a button");
         let scale = image.width() as f32 / 900.;
         self.click(x as f32 / scale + 4., y as f32 / scale + 4., 1, Modifiers::default());
-    }
-
-    fn start_extensions(&mut self, folders: &[PathBuf]) {
-        let mut config =
-            development_config(&self.folder, folders).unwrap().expect("run tools/exthost/setup.sh first");
-        config.data = self.folder.join("data");
-        self.cx.allow_parking();
-        let workspace = self.workspace.clone();
-        self.cx.update(|cx| workspace.update(cx, |w, cx| w.start_extensions(config, cx)));
     }
 
     fn wait(&mut self, what: &str, mut done: impl FnMut(&mut Test) -> bool) {
@@ -259,20 +246,6 @@ fn a_file_changed_by_another_program_is_not_overwritten() {
     assert_eq!(t.text(), "xymine\n", "clicking the notice must not move the cursor");
 }
 
-#[test]
-fn extensions_edit_and_ask_questions() {
-    let mut t = Test::new("asking", "a.txt", "text\n");
-    let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/asking");
-    t.start_extensions(&[fixture.into()]);
-    t.wait("the question", |t| !t.notices().is_empty());
-    assert_eq!(t.notices(), ["first text"], "the extension did not see its own edit");
-    t.click_button();
-    t.wait("the answer", |t| t.text().contains(':'));
-    assert_eq!(t.text(), "Go on: first text\n");
-    t.keys("ctrl-z ctrl-z");
-    assert_eq!(t.text(), "text\n");
-}
-
 /// Input methods first show text that is not final, and replace it as typing goes on.
 #[test]
 fn composing_with_an_input_method() {
@@ -302,15 +275,23 @@ fn composing_with_an_input_method() {
 }
 
 #[test]
-fn extension_diagnostics_appear_in_the_window() {
-    let content = "{\n  \"name\": \"demo\",\n  \"tabs\":\t[1, 2, 3],\n  \"text\": \"héllo 👋 世界\",\n  \"count\": 12 13,\n}\n";
-    let mut t = Test::new("diagnostics", "demo.json", content);
-    t.start_extensions(&[]);
-    t.wait("diagnostics", |t| {
-        let workspace = t.workspace.clone();
-        t.cx.update(|cx| workspace.read(cx).editor().read(cx).count(exthost::Severity::Error)) > 0
+fn problems_are_underlined() {
+    use app::problem::{Diagnostic, Severity};
+    let mut t = Test::new("problems", "demo.json", "{\n  \"count\": 12 13,\n}\n");
+    let at = |column| text::Utf16Position { line: 1, column };
+    let problem = Diagnostic {
+        severity: Severity::Error,
+        message: "Expected a comma".into(),
+        start: at(14),
+        end: at(16),
+    };
+    let workspace = t.workspace.clone();
+    t.cx.update(|cx| {
+        let editor = workspace.read(cx).editor().clone();
+        editor.update(cx, |e, cx| e.set_diagnostics("test", &[problem], cx));
     });
-    t.keys("down down down down end left left");
+    t.keys("f8");
+    assert_eq!(t.position(), (1, 14));
     let image = t.screenshot();
     let red = image.pixels().filter(|p| p.0[0] > 200 && p.0[1] < 130 && p.0[2] < 130).count();
     assert!(red > 20, "no error underline was drawn");
@@ -857,10 +838,14 @@ fn working_on_another_computer() {
     t.type_text(&path);
     t.keys("enter");
     t.wait("the folder", |t| t.browsing() && t.offered().iter().any(|n| n == "src/"));
-    assert_eq!(t.offered(), ["Use this folder", "../", "src/"]);
+    assert_eq!(t.offered(), ["Open this folder", "../", "src/"]);
     t.keys("enter");
-    t.wait("its files", |t| t.browsing() && t.offered() == ["src/main.rs"]);
-    t.keys("enter");
+    t.wait("its files", |t| t.tree() == ["src"]);
+    t.keys("down right");
+    t.wait("the files inside", |t| t.tree() == ["src", "  main.rs"]);
+    t.keys("ctrl-p");
+    t.wait("all files", |t| t.browsing() && t.offered() == ["src/main.rs"]);
+    t.keys("escape down enter");
     t.wait("the file", |t| t.text() == "fn main() {}\n");
 
     t.keys("x ctrl-s y");
@@ -881,6 +866,8 @@ fn working_on_another_computer() {
     t.keys("enter");
     t.wait("the new file", |t| host.join("new.txt").exists() && t.titles().iter().any(|n| n == "new.txt"));
     assert_eq!(t.on_disk("host/new.txt"), "new");
+    t.wait("the new file in the tree", |t| t.tree() == ["src", "  main.rs", "new.txt"]);
+    t.screenshot();
     t.keys("ctrl-shift-`");
     t.wait("the remote shell", |t| t.screen().contains("Welcome to locked"));
     t.type_text("pwd");
@@ -890,10 +877,183 @@ fn working_on_another_computer() {
     t.keys("ctrl-alt-d");
     let workspace = t.workspace.clone();
     assert!(t.cx.update(|cx| workspace.read(cx).remote_host().is_none()));
+    t.wait("this computer's files", |t| t.tree().iter().any(|n| n == "local.txt"));
     t.keys("ctrl-alt-o");
     t.type_text("unknown");
     t.keys("enter");
     t.wait("the failure", |t| t.notices().iter().any(|n| n.contains("Could not resolve")));
+}
+
+#[cfg(unix)]
+#[test]
+fn saved_hosts() {
+    let mut t = Test::new("hosts", "a.txt", "");
+    let host = t.folder.canonicalize().unwrap().join("host");
+    std::fs::create_dir_all(&host).unwrap();
+    std::fs::write(host.join("page.html"), "").unwrap();
+    let file = t.folder.join("ssh.json");
+    let ssh = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ssh");
+    let (workspace, saved) = (t.workspace.clone(), file.clone());
+    t.cx.update(|cx| {
+        workspace.update(cx, |w, _| {
+            w.use_ssh(ssh, "/dev/null".into());
+            w.use_hosts(saved, env!("CARGO_BIN_EXE_texteditor").into());
+        })
+    });
+
+    // The menu opens the file, with an example to change.
+    t.keys("ctrl-alt-h");
+    assert!(t.text().contains("\"name\": \"Example\""), "{}", t.text());
+    let login = t.folder.join("logged-in");
+    let content = serde_json::json!({ "hosts": [{
+        "name": "My server", "host": format!("vault:{}", login.display()), "user": "me",
+        "folder": host, "password": "pass word",
+    }] });
+    std::fs::write(&file, content.to_string()).unwrap();
+    t.keys("ctrl-k u ctrl-alt-o");
+    assert_eq!(t.offered(), ["My server", "Edit saved hosts…"]);
+    t.screenshot();
+    // No question is asked, and the saved folder opens.
+    t.keys("enter");
+    t.wait("the host's folder", |t| t.tree() == ["page.html"]);
+    assert_eq!(t.notices(), [""; 0]);
+    assert!(login.exists());
+    t.keys("ctrl-alt-d");
+
+    // Another host can be saved after connecting to it.
+    t.keys("ctrl-alt-o");
+    t.type_text("me@box");
+    t.keys("enter");
+    t.wait("the offer", |t| t.notices().iter().any(|n| n == "Save me@box for the next time?"));
+    t.keys("escape");
+    t.click_button();
+    t.keys("ctrl-alt-o");
+    assert_eq!(t.offered(), ["My server", "me@box", "Edit saved hosts…"]);
+    t.keys("escape");
+
+    // A wrong password leads to the usual question instead of trying again.
+    std::fs::remove_file(&login).unwrap();
+    std::fs::write(&file, content.to_string().replace("pass word", "wrong")).unwrap();
+    t.keys("ctrl-alt-d ctrl-alt-o enter");
+    t.wait("the terminal", |t| t.notices().iter().any(|n| n.contains("Answer in the terminal")));
+    // A mistake in the file is explained.
+    std::fs::write(&file, "{ \"hosts\": [ }").unwrap();
+    t.keys("ctrl-alt-o");
+    assert!(t.notices().iter().any(|n| n.contains("line 1 column 14")), "{:?}", t.notices());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_login_that_ends_says_why() {
+    let mut t = Test::new("ssh-ends", "a.txt", "");
+    let program = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ssh");
+    let workspace = t.workspace.clone();
+    t.cx.update(|cx| workspace.update(cx, |w, _| w.use_ssh(program, "/dev/null".into())));
+    t.keys("ctrl-alt-o");
+    t.type_text("locked:/no/such/file");
+    t.keys("enter");
+    t.wait("the question", |t| t.screen().contains("password:"));
+    t.type_text("wrong");
+    t.keys("enter");
+    t.wait("the reason", |t| t.notices().iter().any(|n| n.contains("The login ended")));
+    assert!(!t.notices().iter().any(|n| n.contains("wrong")), "what was typed is not repeated");
+}
+
+#[test]
+fn opening_a_folder() {
+    let mut t = Test::new("folder", "notes.txt", "notes\n");
+    let project = t.folder.join("project");
+    std::fs::create_dir_all(project.join("src/deep")).unwrap();
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    std::fs::write(project.join("src/main.rs"), "fn main() {}\n").unwrap();
+    std::fs::write(project.join("README.md"), "# Read me\n").unwrap();
+    let (window, workspace) = (t.window, t.workspace.clone());
+    t.cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |w, cx| w.open_folder(&project, window, cx));
+    })
+    .unwrap();
+    t.wait("the files", |t| t.tree() == ["src", "README.md"]);
+    t.keys("down enter");
+    t.wait("the files inside", |t| t.tree() == ["src", "  deep", "  main.rs", "README.md"]);
+    t.keys("down down enter");
+    assert_eq!(t.text(), "fn main() {}\n");
+    assert_eq!(t.titles(), ["notes.txt", "main.rs"], "open files stay");
+    t.screenshot();
+    // The focus is in the text now, and the shortcut goes back to the tree and then closes it.
+    t.keys("x ctrl-shift-e left left");
+    t.wait("only the top", |t| t.tree() == ["src", "README.md"]);
+    assert_eq!(t.text(), "xfn main() {}\n");
+    // The second line, below the tabs' height and the first.
+    t.click(60., TOP + 33., 1, Modifiers::default());
+    assert_eq!(t.text(), "# Read me\n");
+    t.keys("ctrl-shift-e ctrl-shift-e");
+    assert!(t.tree().is_empty());
+    t.keys("ctrl-p");
+    t.wait("its files in the list", |t| t.browsing() && t.offered().iter().any(|n| n == "src/main.rs"));
+    assert!(!t.offered().iter().any(|n| n.contains("notes")));
+}
+
+#[test]
+fn choosing_a_theme() {
+    let code =
+        "// Greets.\nfn main() {\n    let name = \"world\";\n    println!(\"hello, {name}\", 42);\n}\n";
+    let mut t = Test::new("theme", "main.rs", code);
+    let settings = t.folder.join("settings.json");
+    std::fs::write(&settings, r#"{ "other": 1 }"#).unwrap();
+    let workspace = t.workspace.clone();
+    t.cx.update(|cx| workspace.update(cx, |w, cx| w.use_settings(settings.clone(), cx)));
+    let background = |t: &mut Test| {
+        let image = t.screenshot();
+        let [r, g, b, _] = image.get_pixel(image.width() - 40, image.height() - 80).0;
+        (r as u32) << 16 | (g as u32) << 8 | b as u32
+    };
+    let own = background(&mut t);
+    t.keys("ctrl-k ctrl-t");
+    assert_eq!(t.offered().len(), 20);
+    t.type_text("solarized light");
+    assert_eq!(background(&mut t), 0xfdf6e3, "the selected one shows at once");
+    t.keys("escape");
+    assert_eq!(background(&mut t), own, "it was only tried out");
+    t.keys("ctrl-k ctrl-t");
+    t.type_text("quiet");
+    t.click(20., 480., 1, Modifiers::default());
+    assert_eq!(background(&mut t), own, "a click elsewhere cancels too");
+    t.keys("ctrl-k ctrl-t");
+    t.type_text("light modern");
+    t.keys("enter");
+    assert_eq!(background(&mut t), 0xffffff);
+    let saved: serde_json::Value = serde_json::from_str(&t.on_disk("settings.json")).unwrap();
+    assert_eq!(saved, serde_json::json!({ "other": 1, "workbench.colorTheme": "Light Modern" }));
+    // The next start, on another thread as in another process.
+    app::theme::set_current(app::theme::find("Monokai").unwrap());
+    let workspace = t.workspace.clone();
+    t.cx.update(|cx| workspace.update(cx, |w, cx| w.use_settings(settings, cx)));
+    assert_eq!(app::theme::current().id, "Light Modern");
+}
+
+/// Shows every theme with the tree, a selection and a terminal. Useful with `SCREENSHOTS`.
+#[test]
+fn all_themes_draw() {
+    let code =
+        "// Greets.\nfn main() {\n    let name = \"world\";\n    println!(\"hello, {name}\", 42);\n}\n";
+    let mut t = Test::new("themes", "main.rs", code);
+    t.use_plain_shell();
+    let (window, workspace, folder) = (t.window, t.workspace.clone(), t.folder.clone());
+    t.cx.update_window(window, |_, window, cx| {
+        workspace.update(cx, |w, cx| w.open_folder(&folder, window, cx));
+    })
+    .unwrap();
+    t.wait("the tree", |t| !t.tree().is_empty());
+    t.keys("ctrl-shift-`");
+    t.type_text("printf '\\033[31mred \\033[32mgreen \\033[34mblue \\033[0mplain\\n'");
+    t.keys("enter");
+    t.wait("the output", |t| t.screen().contains("red green blue plain"));
+    t.keys("ctrl-shift-e down enter ctrl-home down shift-end");
+    for theme in app::theme::all() {
+        app::theme::set_current(theme);
+        t.name = theme.id;
+        t.screenshot();
+    }
 }
 
 #[test]
@@ -915,6 +1075,12 @@ impl Test {
             self.cx.update_window(self.window, |_, window, cx| window.dispatch_keystroke(key, cx)).unwrap();
         }
         self.draw();
+    }
+
+    /// What the file tree shows, if it is open.
+    fn tree(&mut self) -> Vec<String> {
+        let workspace = self.workspace.clone();
+        self.cx.update(|cx| workspace.read(cx).file_tree().map_or(vec![], |t| t.read(cx).lines()))
     }
 
     /// Whether a list is open and filled.
@@ -968,4 +1134,25 @@ fn a_real_ssh_server() {
     t.wait("the remote shell", |t| t.screen().contains("127.0.0.1 "));
     t.keys("ctrl-alt-d");
     t.wait("the remote shells to end", |t| t.terminals() == 0);
+}
+
+/// With a file of saved hosts, connects to the first one without any question:
+/// `SSH_PROGRAM=path SSH_HOSTS=file cargo test ...`.
+#[cfg(unix)]
+#[test]
+#[ignore = "needs an SSH server with a password"]
+fn a_real_saved_password() {
+    let mut t = Test::new("real-password", "a.txt", "");
+    let program = PathBuf::from(std::env::var("SSH_PROGRAM").unwrap());
+    let hosts = PathBuf::from(std::env::var("SSH_HOSTS").unwrap());
+    let workspace = t.workspace.clone();
+    t.cx.update(|cx| {
+        workspace.update(cx, |w, _| {
+            w.use_ssh(program, "/dev/null".into());
+            w.use_hosts(hosts, env!("CARGO_BIN_EXE_texteditor").into());
+        })
+    });
+    t.keys("ctrl-alt-o enter");
+    t.wait("an answer", |t| t.browsing() || !t.notices().is_empty());
+    assert_eq!(t.notices(), [""; 0]);
 }

@@ -1,30 +1,34 @@
-use std::{path::PathBuf, process::ExitCode};
+use std::{
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 use app::{
     file::FileOnDisk,
-    workspace::{Workspace, data_folder, development_config},
+    workspace::{Workspace, data_folder},
 };
+use extension::Store;
 use gpui::{App, AppContext, Bounds, WindowBounds, WindowOptions, px, size};
 
-const USAGE: &str = "usage: texteditor [FILE] [--extension FOLDER]... [--no-extensions]";
+const USAGE: &str = "usage: texteditor [FILE or FOLDER]";
 
 fn main() -> ExitCode {
+    if let Some(done) = app::hosts::answer_ssh() {
+        return done;
+    }
     let mut path = None;
-    let mut folders = vec![];
-    let mut use_extensions = true;
-    let mut args = std::env::args_os().skip(1);
-    while let Some(arg) = args.next() {
+    for arg in std::env::args_os().skip(1) {
         match arg.to_str() {
-            Some("--no-extensions") => use_extensions = false,
-            Some("--extension") => match args.next() {
-                Some(folder) => folders.push(PathBuf::from(folder)),
-                None => return fail(USAGE),
-            },
             Some(option) if option.starts_with("--") => return fail(USAGE),
             _ if path.is_none() => path = Some(PathBuf::from(arg)),
             _ => return fail(USAGE),
         }
     }
+    let program = std::env::current_exe().and_then(|exe| exe.canonicalize()).unwrap_or_default();
+    // Those that came with the editor are beside its program.
+    let store = Store::new(data_folder().join("extensions"), program.with_file_name("extensions"));
+    let shown = path.take_if(|p| p.is_dir());
+    let viewed = path.take_if(|p| p.exists() && store.for_file(p).is_some());
     let opened = match path.as_deref().map(FileOnDisk::open).transpose() {
         Ok(opened) => opened,
         Err(error) => {
@@ -32,12 +36,11 @@ fn main() -> ExitCode {
             return fail(&format!("cannot open {}: {error}", path.display()));
         }
     };
-    let beside_file = opened.as_ref().and_then(|(file, _)| file.path.parent()).map(PathBuf::from);
-    let folder = beside_file.or_else(|| std::env::current_dir().ok()).unwrap_or_default();
-    let config = match development_config(&folder, &folders) {
-        Ok(config) => config.filter(|_| use_extensions),
-        Err(error) => return fail(&error),
-    };
+    let file = opened.as_ref().map(|(file, _)| file.path.clone());
+    let file = file.or_else(|| viewed.as_ref().and_then(|p| p.canonicalize().ok()));
+    let beside_file = file.as_deref().and_then(Path::parent).map(PathBuf::from);
+    let folder = shown.clone().and_then(|f| f.canonicalize().ok()).or(beside_file);
+    let folder = folder.or_else(|| std::env::current_dir().ok()).unwrap_or_default();
 
     gpui_platform::application().run(move |cx: &mut App| {
         app::bind_keys(cx);
@@ -49,19 +52,23 @@ fn main() -> ExitCode {
         let opened = cx.open_window(options, move |window, cx| {
             let workspace = cx.new(|cx| {
                 let mut workspace = Workspace::new(opened, folder, window, cx);
+                workspace.use_settings(data_folder().join("settings.json"), cx);
                 workspace.remember_recent_in(data_folder().join("recent.json"));
                 workspace.use_ai_settings(data_folder().join("ai.json"));
+                workspace.use_hosts(data_folder().join("ssh.json"), program);
+                workspace.use_extensions(store, cx);
+                if let Some(folder) = shown {
+                    workspace.open_folder(&folder, window, cx);
+                }
+                if let Some(file) = viewed {
+                    workspace.open_path(&file, window, cx);
+                }
                 workspace
             });
-            // The first frame comes before extensions.
-            let editor = workspace.clone();
-            window.on_next_frame(move |window, cx| {
+            window.on_next_frame(move |window, _| {
                 if std::env::var_os("TEXTEDITOR_TRACE").is_some() {
                     eprintln!("frame drawn by: {:?}", window.window_decorations());
                     eprintln!("first frame");
-                }
-                if let Some(config) = config {
-                    editor.update(cx, |w, cx| w.start_extensions(config, cx));
                 }
             });
             workspace

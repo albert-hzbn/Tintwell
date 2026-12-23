@@ -4,7 +4,6 @@ use std::{ops::Range, path::PathBuf, rc::Rc, sync::Arc};
 
 use ai::{Answer, AnswerEvent, Client, Message, Provider, Request, Role};
 use editor::Selection;
-use exthost::Severity;
 use futures::{StreamExt, future::join_all};
 use gpui::{
     AnyElement, App, AppContext, ClipboardItem, Context, CursorStyle, Entity, Focusable, FontWeight,
@@ -18,6 +17,7 @@ use crate::{
     commands::*,
     editor_view::EditorView,
     picker::{Picker, PickerItem, field},
+    problem::Severity,
     theme,
     workspace::{NoticeAction, Picking, TabId, Workspace},
 };
@@ -322,6 +322,10 @@ impl Workspace {
 
     /// Opens the panel, moves the focus there, or closes it if the focus is there already.
     fn toggle_assistant(&mut self, _: &ToggleAssistant, window: &mut Window, cx: &mut Context<Self>) {
+        // So that questions about the file can include it.
+        if let Some(viewer) = self.active_viewer().cloned() {
+            viewer.update(cx, |v, cx| v.read_text(cx));
+        }
         let input = self.assistant.input.focus_handle(cx);
         self.assistant.visible = !(self.assistant.visible && input.is_focused(window));
         let next = if self.assistant.visible { input } else { self.focus_handle(cx) };
@@ -362,6 +366,9 @@ impl Workspace {
 
     /// The selection, or else the file, described and ready to send.
     fn attachment(&self, limit: usize, cx: &App) -> Option<(String, String)> {
+        if self.is_private() {
+            return None;
+        }
         let editor = self.editor().read(cx).editor();
         let text = editor.buffer().text();
         let selected = editor.newest().range();
@@ -501,6 +508,9 @@ impl Workspace {
     pub(crate) fn edit_with_ai(&mut self, instruction: String, window: &mut Window, cx: &mut Context<Self>) {
         if instruction.trim().is_empty() {
             return;
+        }
+        if self.is_private() {
+            return self.complain("This file may hold passwords, so models do not get it", cx);
         }
         if self.assistant.edit_task.is_some() {
             return self.complain("The model is still working on another edit", cx);

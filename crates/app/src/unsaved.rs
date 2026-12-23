@@ -116,7 +116,11 @@ impl Unsaved {
             .border_1()
             .border_color(if selected { theme::text() } else { color })
             .bg(color)
-            .hover(move |b| b.bg(hover))
+            .when(answer == Answer::Save, |b| b.text_color(theme::button_text()))
+            .hover(move |b| {
+                let on_color = matches!(answer, Answer::Save | Answer::Discard);
+                b.bg(hover).text_color(if on_color { theme::button_text() } else { theme::text() })
+            })
             .cursor_pointer()
             .child(label)
             .when(!keys.is_empty(), |b| {

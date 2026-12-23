@@ -63,6 +63,7 @@ pub enum EditError {
     NotCharBoundary,
     Overlapping,
     TooLarge,
+    ReadOnly,
 }
 
 impl fmt::Display for EditError {
@@ -72,6 +73,7 @@ impl fmt::Display for EditError {
             EditError::NotCharBoundary => "edit splits a character",
             EditError::Overlapping => "edits overlap",
             EditError::TooLarge => "text is larger than 4 GiB",
+            EditError::ReadOnly => "the text cannot be changed",
         })
     }
 }

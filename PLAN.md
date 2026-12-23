@@ -1,4 +1,9 @@
-# Build Plan: a fast, AI-native, VS Code-compatible editor in Rust
+# Build Plan: a fast, AI-native editor in Rust
+
+> **Changed on 23 December 2026:** the editor no longer runs VS Code extensions. Their host needs Node, which was
+> slow to start and doubled the memory. The editor has its own extensions instead, described in section 6. Where
+> other sections still mention VS Code extensions, `exthost`, Open VSX, webviews for extensions or waves of
+> services, they are out of date and section 6 counts. Looking and feeling like VS Code stays a goal.
 
 Written 22 December 2026. Facts marked **[checked]** were verified that day against source code or primary pages listed in section 15. Performance numbers are targets, not measurements.
 
@@ -8,7 +13,7 @@ Build a native Rust editor for Windows, macOS and Linux that runs existing VS Co
 
 Four decisions shape everything else:
 
-1. **Reuse VS Code's own extension host; do not reimplement the `vscode` API.** The host is MIT-licensed TypeScript that runs on Node and talks to the UI over an RPC protocol. We write the other end of that protocol in Rust. Extensions then run against Microsoft's real API code.
+1. *(Dropped, see above.)* **Reuse VS Code's own extension host; do not reimplement the `vscode` API.** The host is MIT-licensed TypeScript that runs on Node and talks to the UI over an RPC protocol. We write the other end of that protocol in Rust. Extensions then run against Microsoft's real API code.
 2. **Everything on the typing path is Rust, with no JavaScript in it.** Text, rendering, input, search, files, terminal and git status are native. Node starts only when an extension needs it, and it can never block a keystroke.
 3. **Use GPUI for the interface.** It became a standalone Apache-2.0 project in December 2026 and targets all three platforms. **[checked]**
 4. **Treat AI agents as first-class editors of the text.** Every edit records its author, agents work in isolated overlays, and changes arrive with evidence that they work. This has to be in the core from the start, because it is hard to retrofit.
@@ -126,83 +131,20 @@ bench/  compat/  packaging/
 - **Safety:** atomic saves, unsaved-text journal, conflict prompts when the file changes on disk, encoding and line-ending preservation.
 - **Accessibility:** screen reader support through AccessKit from the first editor milestone.
 
-## 6. VS Code extension compatibility
+## 6. Extensions
 
-This is the largest and riskiest part of the project.
+An extension is a folder with a manifest and a native program. Goals, in order: no cost while unused, no harm
+when one fails, and simple to add, remove and write.
 
-### 6.1 Size of the surface [checked]
-
-Measured on the VS Code `main` branch, version 1.152.0:
-
-| Item | Count |
-|---|---|
-| Lines in the stable API file `vscode.d.ts` | 21,518 |
-| Stable API namespaces | 15 |
-| Proposed (unstable) API files | 193 |
-| RPC methods the UI side must provide (`MainThread*`) | about 565, in 89 interfaces |
-| RPC methods the UI side calls (`ExtHost*`) | about 489, in 82 interfaces |
-
-Many belong to Copilot chat, GitHub or other features we can stub at first.
-
-### 6.2 How it works
-
-1. The extension host supports connecting over a named pipe or Unix socket, using the `VSCODE_EXTHOST_IPC_HOOK` variable. Electron is not required. **[checked]**
-2. We build the host from the pinned MIT source, start it with a bundled Node, and give it a socket.
-3. The host sends `Ready`; we reply with JSON init data (extensions, workspace, paths); it sends `Initialized`.
-4. RPC messages then flow both ways, with 12 message types covering requests, cancellation, replies and binary buffers. **[checked]**
-
-Details to get right:
-
-- **Version lock:** in built versions the host exits if its commit differs from the UI's commit. **[checked]** Always ship the pair together.
-- **Generated bindings:** `exthost-gen` reads `extHost.protocol.ts` at the pinned commit and produces Rust types, service traits and the numeric service IDs. Never write these by hand.
-- **Unknown calls:** an unimplemented method returns a clear error and is recorded, so gaps show up as data.
-- **Document sync:** batch edits to the host. If it falls behind, typing continues and stale results are dropped by version number.
-
-### 6.3 Order of implementation
-
-| Wave | Services | Unlocks |
-|---|---|---|
-| 1 | Commands, configuration, documents, editors, workspace, files, messages, output, storage, logging | Simple command extensions |
-| 2 | Language features, diagnostics, decorations, status bar, quick pick, progress, bulk edits | ESLint, Prettier, rust-analyzer, clangd, Go |
-| 3 | Tree views, source control, terminal, tasks, secrets, authentication, URIs | GitLens (partly), Docker, test runners |
-| 4 | Webview panels and views, custom editors | GitLens (fully), previews, many AI extensions |
-| 5 | Debug, testing, comments, timeline | Python, Java, CodeLLDB |
-| 6 | Notebooks, kernels, renderers | Jupyter |
-| 7 | Chat, language models, MCP | AI extensions, mapped onto our own AI layer |
-
-### 6.4 Built-in extensions
-
-VS Code's repository includes TypeScript, HTML, CSS, JSON, Markdown, Git, Emmet, npm and dozens of grammars and themes as ordinary extensions. **[checked]** Bundle these from source instead of rewriting them. Replace the hot ones (Git, JSON) with native versions later.
-
-### 6.5 Keeping extensions from slowing the editor
-
-- Start the host after the first frame, then activate extensions only on their declared events.
-- Show per-extension CPU, memory and activation time. Offer one-click suspend.
-- Optionally run a misbehaving extension in its own host.
-- Set deadlines per provider: a slow completion source is skipped, not awaited.
-- Restart the host after a crash without touching open buffers.
-
-### 6.6 Registry and licensing [checked]
-
-- **Do not use the Microsoft Marketplace.** Its terms limit offerings to Microsoft's own products and explicitly bar use with "Cursor, other forks of Visual Studio Code".
-- **Use Open VSX** (25,740 extensions on the day of writing) plus manual `.vsix` install. Confirm its API usage terms and rate limits before launch, and plan a mirror.
-
-| Extension | On Open VSX | Replacement |
-|---|---|---|
-| Python, debugpy, Jupyter, rust-analyzer, ESLint, Prettier, GitLens, Vim, clangd, Go, Java, CodeLLDB | Yes | Not needed |
-| Pylance | No | basedpyright |
-| Microsoft C/C++ | No | clangd plus CodeLLDB |
-| Remote - SSH | No | Built-in remote support; Open Remote - SSH also exists |
-
-Being listed shows availability, not that it runs here. Section 11 tests that.
-
-### 6.7 Native extensions
-
-Offer a second, optional system: WebAssembly components with declared permissions for files, network and processes. Aim it at formatters, linters, themes and language support where speed matters.
-
-### 6.8 Updating VS Code compatibility
-
-Move the pinned commit on a fixed schedule. Each update regenerates bindings, reports added or changed RPC methods, and reruns the compatibility suite. Keep local patches few and small, because every patch is paid for again at each update.
+- **Process:** started when something needs it, shared by everything that uses it, ended with the last use. No
+  JavaScript runtime. The UI thread never waits for it.
+- **Protocol:** small versioned messages over standard input and output, so any language works. Everything that
+  an extension sends is checked.
+- **Done:** adding, removing and updating; showing files as pages; the PDF reader.
+- **Next, by demand:** more kinds of files (images, tables), commands, formatters, and problems and completions from
+  language servers.
+- **Before others publish extensions:** say what an extension may do and confine it to that, sign it, and
+  provide a list to find it in. WebAssembly is an option for those that need no native code.
 
 ## 7. AI-native features: what makes it better than existing editors
 
@@ -369,7 +311,7 @@ Text core with authored edit log, editor widget, TextMate highlighting, themes, 
 LSP, terminal, git changes and diff, tasks, problems, outline, snippets, native JSON and Markdown basics.
 **Exit:** Rust, TypeScript and Python projects are comfortable without the extension host.
 
-### Phase 3: VS Code extensions (XL)
+### Phase 3: VS Code extensions (dropped, see section 6)
 
 Binding generator, waves 1 to 4, bundled extensions, Open VSX client, extension manager, profiler, webviews.
 **Exit:** at least 70 of the top 100 Open VSX extensions pass their scenario, and the hostile-extension latency test passes.

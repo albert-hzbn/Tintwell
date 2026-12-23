@@ -11,13 +11,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libwayland-dev libxcb1-dev libfontconfig-dev libfreetype-dev mesa-vulkan-drivers fonts-dejavu-core
-      - run: tools/exthost/setup.sh
-      - run: git diff --exit-code crates/exthost/src/protocol.rs
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - if: runner.os == 'Linux'
         run: cargo test --workspace
@@ -27,9 +22,8 @@ jobs:
           cargo test --workspace --exclude app
           cargo test -p app --lib --test dialogs
           cargo test -p app --test window every_menu_entry
-  # The extension host connection has no named pipe implementation yet.
   windows-core:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
-      - run: cargo test -p text -p editor -p syntax
+      - run: cargo test -p text -p editor -p syntax -p extension

@@ -1,6 +1,6 @@
 //! Files on other computers, through the `ssh` program. That way the user's configuration, keys,
-//! agent and jump hosts apply, and the editor never sees a password. The other computer only
-//! needs a POSIX shell and the usual tools.
+//! agent and jump hosts apply, and the editor sees no password unless the user saved one. The other
+//! computer only needs a POSIX shell and the usual tools.
 
 use std::{
     fmt, fs,
@@ -17,12 +17,19 @@ use std::{
 
 use text::Snapshot;
 
+use crate::hosts::{Host, PasswordSource};
+
 const BOM: &str = "\u{feff}";
 /// Printed before every answer, because the user's shell may greet with other text.
 const MARKER: &str = "texteditor-answer-7c1f";
 const FILE_LIMIT: usize = 50_000;
 /// How long a login without questions may take, before the user gets to see what it waits for.
 const QUIET_LOGIN: Duration = Duration::from_secs(8);
+const SAVED_LOGIN: Duration = Duration::from_secs(40);
+/// Seconds that ssh waits for a host. Behind a jump host this also covers the time that the user
+/// takes to answer the jump host's questions, so a login in a terminal gets much longer.
+const CONNECT_TIMEOUT: u32 = 30;
+const LOGIN_TIMEOUT: u32 = 600;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SshError {
@@ -65,11 +72,22 @@ pub fn is_valid_host(host: &str) -> bool {
 /// One login, shared by all commands and terminals for a host.
 pub struct Connection {
     program: PathBuf,
+    /// What the user calls the host.
     pub host: String,
+    target: Host,
+    /// Only if a password was saved for the host.
+    password: Option<PasswordSource>,
     /// Holds the socket that shares the login. Only this user can enter it.
     folder: PathBuf,
     /// Keeps the login open. It ends by itself when the editor does, even after a crash.
-    keeper: Mutex<Option<Child>>,
+    keeper: Mutex<Keeper>,
+}
+
+#[derive(Default)]
+struct Keeper {
+    child: Option<Child>,
+    /// The user ended the login, so nothing should keep it open any more.
+    closed: bool,
 }
 
 impl Drop for Connection {
@@ -80,10 +98,11 @@ impl Drop for Connection {
 }
 
 impl Connection {
-    pub fn new(program: &Path, host: &str) -> Result<Connection> {
+    /// `passwords` tells where to find the password of a host that has one.
+    pub fn new(program: &Path, target: Host, passwords: Option<PasswordSource>) -> Result<Connection> {
         static COUNT: AtomicUsize = AtomicUsize::new(0);
-        if !is_valid_host(host) {
-            return Err(SshError::Failed(format!("{host:?} is not a host")));
+        if !is_valid_host(&target.destination()) {
+            return Err(SshError::Failed(format!("{:?} is not a host", target.name)));
         }
         // Short, because socket paths must be.
         let base = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
@@ -95,35 +114,69 @@ impl Connection {
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
         // Fails if it exists, so nobody else can have prepared it.
         builder.create(&folder)?;
-        Ok(Connection { program: program.into(), host: host.into(), folder, keeper: Mutex::new(None) })
+        Ok(Connection {
+            program: program.into(),
+            host: target.name.clone(),
+            password: passwords.filter(|_| target.has_password),
+            target,
+            folder,
+            keeper: Mutex::default(),
+        })
     }
 
-    fn options(&self) -> Vec<String> {
-        let mut options = vec!["ConnectTimeout=15", "ServerAliveInterval=15", "ServerAliveCountMax=3"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
+    fn socket(&self) -> PathBuf {
+        self.folder.join("s")
+    }
+
+    fn options(&self, connect_timeout: u32) -> Vec<String> {
+        // Regular signs of life keep firewalls and hosts from ending a quiet connection. Missing
+        // answers are fine for three minutes, so that it survives a change of network or a short sleep.
+        let mut options = vec![
+            format!("ConnectTimeout={connect_timeout}"),
+            "ServerAliveInterval=15".into(),
+            "ServerAliveCountMax=12".into(),
+        ];
         // Windows' ssh cannot share a login, so there every command logs in by itself.
         if cfg!(unix) {
             options.push("ControlMaster=auto".into());
-            options.push("ControlPersist=60".into());
-            options.push(format!("ControlPath={}", self.folder.join("s").display()));
+            // Normally the keeper holds the login. This is for hosts that end the keeper.
+            options.push("ControlPersist=600".into());
+            options.push(format!("ControlPath={}", self.socket().display()));
         }
-        options.into_iter().flat_map(|o| ["-o".to_owned(), o]).collect()
+        let options = options.into_iter().flat_map(|o| ["-o".to_owned(), o]);
+        options.chain(self.target.options()).collect()
     }
 
     fn command(&self) -> Command {
         let mut command = Command::new(&self.program);
-        command.args(self.options());
+        command.args(self.options(CONNECT_TIMEOUT));
+        // Questions belong in the terminal, not in a window that disappears with this command.
+        command.env("SSH_ASKPASS_REQUIRE", "never");
         command
+    }
+
+    /// A command that never waits for an answer from the user. If there is a saved password, it logs in
+    /// with that when necessary.
+    fn quiet_command(&self) -> Command {
+        let mut command = self.command();
+        match &self.password {
+            Some(source) => source.use_for(&self.target, &mut command),
+            None => drop(command.args(["-o", "BatchMode=yes"])),
+        }
+        command
+    }
+
+    /// The folder that should be opened after connecting.
+    pub fn first_folder(&self) -> Option<&str> {
+        self.target.folder.as_deref()
     }
 
     /// The program and arguments for a terminal on the host. Without a folder it starts where the
     /// host puts the user, which also works before logging in.
     pub fn shell(&self, folder: Option<&str>) -> Vec<String> {
         let mut words = vec![self.program.to_string_lossy().into_owned()];
-        words.extend(self.options());
-        words.extend(["-t".into(), "--".into(), self.host.clone()]);
+        words.extend(self.options(LOGIN_TIMEOUT));
+        words.extend(["-t".into(), "--".into(), self.target.destination()]);
         if let Some(folder) = folder {
             words.push(remote_command("cd -- \"$1\"; exec \"${SHELL:-sh}\" -l", &[folder]));
         }
@@ -133,35 +186,54 @@ impl Connection {
     /// Whether the user has logged in, without trying to.
     pub fn is_open(&self) -> bool {
         let mut command = self.command();
-        command.args(["-O", "check", "--", &self.host]);
+        command.args(["-O", "check", "--", &self.target.destination()]);
         command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         command.status().is_ok_and(|s| s.success())
     }
 
     /// Logs in if that needs no questions, and returns the home folder.
     pub fn connect(&self) -> Result<String> {
-        let home =
-            text_of(self.run_within(Some(QUIET_LOGIN), "cd && pwd -P", &[], None)?)?.trim_end().to_owned();
+        // With a saved password there is nothing to show while it takes a while.
+        let limit = if self.password.is_some() { SAVED_LOGIN } else { QUIET_LOGIN };
+        self.home(Some(limit))
+    }
+
+    /// Goes on after the user has logged in. A slow host may take its time now.
+    pub fn logged_in(&self) -> Result<String> {
+        self.home(None)
+    }
+
+    fn home(&self, limit: Option<Duration>) -> Result<String> {
+        Ok(text_of(self.run_within(limit, "cd && pwd -P", &[], None)?)?.trim_end().to_owned())
+    }
+
+    /// Makes sure that something holds the login open, also after it was lost and made again.
+    fn keep(&self) {
         let mut keeper = self.keeper.lock().expect("not poisoned");
-        if cfg!(unix) && keeper.is_none() {
-            let mut command = self.command();
-            command.args(["-o", "BatchMode=yes", "--", &self.host, "cat"]);
-            // `cat` ends when this pipe closes, at the latest when this process ends.
-            command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
-            *keeper = command.spawn().ok();
+        let running = keeper.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)));
+        if !cfg!(unix) || keeper.closed || running {
+            return;
         }
-        Ok(home)
+        let mut command = self.quiet_command();
+        command.args(["-T", "--", &self.target.destination(), "cat"]);
+        // `cat` ends when this pipe closes, at the latest when this process ends.
+        command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+        keeper.child = command.spawn().ok();
     }
 
     /// Ends the login and everything that uses it.
     pub fn close(&self) {
-        if let Some(mut keeper) = self.keeper.lock().ok().and_then(|mut k| k.take()) {
+        let Ok(mut keeper) = self.keeper.lock() else { return };
+        keeper.closed = true;
+        if self.socket().exists() {
             let mut command = self.command();
-            command.args(["-O", "exit", "--", &self.host]);
+            command.args(["-O", "exit", "--", &self.target.destination()]);
             command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
             let _ = command.status();
-            let _ = keeper.kill();
-            let _ = keeper.wait();
+        }
+        if let Some(mut child) = keeper.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
         }
     }
 
@@ -177,8 +249,8 @@ impl Connection {
         args: &[&str],
         input: Option<Vec<u8>>,
     ) -> Result<Vec<u8>> {
-        let mut command = self.command();
-        command.args(["-o", "BatchMode=yes", "-T", "--", &self.host]);
+        let mut command = self.quiet_command();
+        command.args(["-T", "--", &self.target.destination()]);
         command.arg(remote_command(&format!("echo {MARKER}; {script}"), args));
         command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -225,6 +297,7 @@ impl Connection {
             let last = errors.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("the command failed");
             return Err(SshError::Failed(last.trim().to_owned()));
         }
+        self.keep();
         let marker = format!("{MARKER}\n");
         let start = output.stdout.windows(marker.len()).position(|w| w == marker.as_bytes());
         let start = start.ok_or_else(|| SshError::Failed("the host gave no answer".into()))?;
@@ -255,6 +328,12 @@ impl Connection {
         let folder = names.remove(0);
         names.sort_by_key(|n| (!n.ends_with('/'), n.to_lowercase()));
         Ok((folder, names))
+    }
+
+    /// Reads a file of any kind.
+    pub fn read(&self, path: &str) -> Result<Vec<u8>> {
+        let script = format!("{EXPAND} exec 3<\"$p\" || exit 1; cat <&3");
+        self.run(&script, &[path], None)
     }
 
     /// Reads a file. One that does not exist yet is empty and gets created on saving.
@@ -451,6 +530,25 @@ fn matching(path: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// Why ssh gave up, from what a terminal shows. Only its own messages count, because other lines may
+/// repeat what the user typed.
+pub fn reason(screen: &str) -> Option<&str> {
+    let known = [
+        "Permission denied",
+        "Host key verification failed",
+        "Too many authentication failures",
+        "timed out",
+        "Timeout",
+        "Connection closed by",
+        "Connection reset by",
+        "Connection refused",
+        "Could not resolve",
+        "No route to host",
+    ];
+    let mut lines = screen.lines().map(str::trim);
+    lines.rfind(|l| known.iter().any(|k| l.contains(k)))
+}
+
 /// Joins a folder and a name on the host, where paths always use slashes.
 pub fn join(folder: &str, name: &str) -> String {
     if name.starts_with(['/', '~']) {
@@ -474,7 +572,10 @@ mod tests {
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).unwrap();
         let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ssh");
-        (folder.canonicalize().unwrap(), Arc::new(Connection::new(&program, "box").unwrap()))
+        (
+            folder.canonicalize().unwrap(),
+            Arc::new(Connection::new(&program, Host::typed("box"), None).unwrap()),
+        )
     }
 
     fn snapshot(text: &str) -> Snapshot {
@@ -547,7 +648,7 @@ mod tests {
         let (file, _) = open(&connection, &path);
         fs::write(folder.join("a.txt"), "precious").unwrap();
         // The stand-in passes on only the start of what it gets for this name.
-        let cut = Connection::new(&connection.program, "cut").unwrap();
+        let cut = Connection::new(&connection.program, Host::typed("cut"), None).unwrap();
         let file = RemoteFile { connection: Arc::new(cut), ..file };
         assert!(matches!(file.save(&snapshot("a much longer text"), false), Err(SshError::Failed(_))));
         assert_eq!(fs::read_to_string(&path).unwrap(), "precious");
@@ -558,11 +659,41 @@ mod tests {
     #[test]
     fn logins_that_wait_for_something_are_shown() {
         let (folder, connection) = host("touch");
-        let waiting = Connection::new(&connection.program, "touch").unwrap();
+        let waiting = Connection::new(&connection.program, Host::typed("touch"), None).unwrap();
         let limit = Some(Duration::from_millis(200));
         assert_eq!(waiting.run_within(limit, "true", &[], None), Err(SshError::NeedsLogin));
         assert_eq!(connection.run_within(limit, "echo hi", &[], None).unwrap(), b"hi\n");
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn slow_answers_and_quiet_times_do_not_end_a_login() {
+        let (folder, connection) = host("patience");
+        let shell = connection.shell(None).join(" ");
+        assert!(shell.contains("ConnectTimeout=600"), "{shell}");
+        connection.connect().unwrap();
+        let process = |c: &Connection| c.keeper.lock().unwrap().child.as_ref().map(Child::id);
+        let first = process(&connection).expect("something keeps the login");
+        connection.list("/").unwrap();
+        assert_eq!(process(&connection), Some(first), "one is enough");
+        // As when the network was gone for too long.
+        let mut child = connection.keeper.lock().unwrap().child.take().unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        connection.keeper.lock().unwrap().child = Some(child);
+        connection.list("/").unwrap();
+        assert!(process(&connection).is_some_and(|p| p != first), "the new login is kept too");
+        connection.close();
+        connection.list("/").unwrap();
+        assert_eq!(process(&connection), None, "the user ended it");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn reasons_leave_out_what_was_typed() {
+        let screen = "me@box's password: \nCode: 123456\nConnection closed by 10.0.0.1 port 22\n\n";
+        assert_eq!(reason(screen), Some("Connection closed by 10.0.0.1 port 22"));
+        assert_eq!(reason("Code: 123456\n"), None);
     }
 
     #[test]
@@ -576,7 +707,7 @@ mod tests {
         .unwrap();
         fs::write(folder.join("conf.d/work.conf"), "Host work\n").unwrap();
         assert_eq!(known_hosts(&folder.join("config")), ["work", "web", "db", "mail"]);
-        assert!(Connection::new(Path::new("ssh"), "-oProxyCommand=evil").is_err());
+        assert!(Connection::new(Path::new("ssh"), Host::typed("-oProxyCommand=evil"), None).is_err());
         fs::remove_dir_all(folder).unwrap();
     }
 }

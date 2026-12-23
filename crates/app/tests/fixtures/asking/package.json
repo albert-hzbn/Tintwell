@@ -1,8 +1,0 @@
-{
-  "name": "asking",
-  "publisher": "test",
-  "version": "1.0.0",
-  "engines": { "vscode": "^1.80.0" },
-  "main": "./extension.js",
-  "activationEvents": ["onLanguage:plaintext"]
-}

@@ -1,0 +1,9 @@
+{
+  "id": "pdf-reader",
+  "name": "PDF Reader",
+  "version": "1.0.0",
+  "description": "Shows PDF files, with search and copy",
+  "program": "pdf-reader",
+  "protocol": 1,
+  "opens": ["pdf"]
+}

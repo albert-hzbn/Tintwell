@@ -277,6 +277,7 @@ impl Workspace {
             Entry::Command { name, keys, action, .. } => {
                 let enabled = self.is_enabled(action.as_ref(), cx);
                 let check = if self.is_checked(action.as_ref(), cx) { "✓" } else { "" };
+                let is_selected = enabled && menu.selected == Some(i);
                 div()
                     .id(i)
                     .h(px(24.))
@@ -286,10 +287,15 @@ impl Workspace {
                     .rounded_sm()
                     .when(!enabled, |row| row.text_color(theme::muted()).opacity(0.6))
                     .when(enabled, |row| row.cursor_pointer())
-                    .when(enabled && menu.selected == Some(i), |row| row.bg(theme::button()))
+                    .when(is_selected, |row| row.bg(theme::button()).text_color(theme::button_text()))
                     .child(div().w(px(16.)).flex_none().child(check))
                     .child(div().flex_1().whitespace_nowrap().child(name))
-                    .child(div().flex_none().text_color(theme::muted()).child(shortcut_text(keys)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .when(!is_selected, |keys| keys.text_color(theme::muted()))
+                            .child(shortcut_text(keys)),
+                    )
                     .on_mouse_move(cx.listener(move |this, _, _, cx| {
                         if let Some(menu) = this.menu.as_mut().filter(|m| m.selected != Some(i)) {
                             menu.selected = Some(i);
