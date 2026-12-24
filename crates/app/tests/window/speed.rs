@@ -14,7 +14,7 @@ fn frame_times() {
     let mut measure = |name: &str, key: &'static str| {
         let key = Keystroke::parse(key).unwrap();
         let mut colored = vec![];
-        let mut times: Vec<_> = (0..500)
+        let mut times: Vec<_> = (0..501)
             .map(|_| {
                 let start = Instant::now();
                 t.cx.update_window(t.window, |_, window, cx| {
@@ -37,4 +37,7 @@ fn frame_times() {
     measure("typing", "x");
     measure("new line", "enter");
     measure("page up", "pageup");
+    // Turned on and off all the time, then once more, so that it is on.
+    measure("wrapping", "alt-z");
+    measure("wrapped", "x");
 }

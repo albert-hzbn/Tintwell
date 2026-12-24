@@ -2,11 +2,15 @@
 # Stands in for ssh in tests: runs commands on this computer instead of on a host.
 # A host "locked:FILE" wants a login first, which creates the file.
 # A host "me@vault:FILE" wants a password, and gets it from the program for that if there is one.
+# A host "once:FILE" shares logins as ssh does, and writes a line to the file for each new one.
 control=
 batch=
+socket=
 while [ $# -gt 0 ]; do
     case $1 in
-        -o) [ "$2" = BatchMode=yes ] && batch=1; shift 2 ;;
+        -o)
+            case $2 in BatchMode=yes) batch=1 ;; ControlPath=*) socket=${2#*=} ;; esac
+            shift 2 ;;
         -O) control=$2; shift 2 ;;
         --) shift; break ;;
         *) shift ;;
@@ -21,6 +25,13 @@ case $host in me@vault:*)
             { echo "$host: Permission denied (password)." >&2; exit 255; }
         : >"${host#*:}"
     fi ;;
+esac
+case $host in once:*)
+    case $control in
+        check) [ -e "$socket" ]; exit ;;
+        exit) rm -f "$socket"; exit ;;
+    esac
+    [ -e "$socket" ] || { echo login >>"${host#*:}"; : >"$socket"; } ;;
 esac
 locked=
 case $host in locked:*) [ -e "${host#locked:}" ] || locked=1 ;; esac

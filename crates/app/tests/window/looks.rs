@@ -158,6 +158,8 @@ fn settings_in_a_dialog() {
     assert_eq!(saved(&t, "editor.lineNumbers"), "off");
     assert_eq!(saved(&t, "workbench.statusBar.visible"), false);
     assert_eq!(saved(&t, "editor.tabSize"), 2);
+    t.keys("down down space");
+    assert_eq!(saved(&t, "editor.wordWrap"), "on");
     // Commands wait, and typing does not reach the text.
     t.keys("ctrl-w x");
     assert_eq!((t.titles(), t.text().as_str()), (vec!["a.txt".to_owned()], "\tone\n"));

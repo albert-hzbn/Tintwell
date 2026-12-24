@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use extension::{Answer, Ask, Page, Text};
-use gpui::{Bounds, ClipboardItem, Context, Pixels, Point, Window, px};
+use gpui::{Bounds, Context, Pixels, Point, Window, px};
 
 use super::{State, Viewer, ViewerEvent, mouse::Drag};
 use crate::editor_view::{Copy, SelectAll};
@@ -203,7 +203,7 @@ impl Viewer {
         if !self.selected.is_empty() {
             let text = self.text.read(cx).editor().snapshot();
             let text = text.rope().byte_slice(self.selected.clone()).to_string();
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            crate::clipboard::copy(text, cx);
         }
     }
 

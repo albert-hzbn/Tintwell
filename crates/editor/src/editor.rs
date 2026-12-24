@@ -111,6 +111,17 @@ impl Editor {
     }
 
     pub fn go(&mut self, motion: Motion, extend: bool) {
+        self.go_with(motion, extend, |_, _| None);
+    }
+
+    /// Like `go`, but a view that draws lines in several rows may know better where a cursor goes. It gets
+    /// the offset and the column that moving up and down tries to keep, and returns both.
+    pub fn go_with(
+        &mut self,
+        motion: Motion,
+        extend: bool,
+        find: impl Fn(usize, Option<usize>) -> Option<(usize, Option<usize>)>,
+    ) {
         let text = self.snapshot();
         let tab_size = self.tab_size;
         self.map_selections(|s| {
@@ -122,7 +133,8 @@ impl Editor {
                     _ => {}
                 }
             }
-            let (head, goal) = motion::apply(&text, s.head, motion, s.goal, tab_size);
+            let (head, goal) = find(s.head, s.goal)
+                .unwrap_or_else(|| motion::apply(&text, s.head, motion, s.goal, tab_size));
             Selection { anchor: if extend { s.anchor } else { head }, head, goal }
         });
     }
@@ -209,14 +221,41 @@ impl Editor {
         changes
     }
 
-    /// Pastes. With as many lines as cursors, each cursor gets one line.
+    /// Pastes, with the line breaks of the text. With as many lines as cursors, each cursor gets one line.
     pub fn paste(&mut self, text: &str) -> Vec<Change> {
         self.buffer.seal();
+        let text = self.with_own_breaks(text);
         let lines: Vec<_> = text.lines().collect();
         if self.selections.len() > 1 && lines.len() == self.selections.len() {
             self.replace_each(|_, i| lines[i].to_owned())
         } else {
-            self.insert(text)
+            self.insert(&text)
+        }
+    }
+
+    /// Pastes lines that were copied without selecting them above the current one, instead of into it.
+    pub fn paste_lines(&mut self, text: &str) -> Vec<Change> {
+        let [Selection { anchor, head, .. }] = self.selections[..] else { return self.paste(text) };
+        if anchor != head {
+            return self.paste(text);
+        }
+        self.buffer.seal();
+        let mut text = self.with_own_breaks(text);
+        let snapshot = self.snapshot();
+        if !text.ends_with('\n') {
+            text += line_break(&snapshot); // It was the last line.
+        }
+        let start = line_range(&snapshot, line_of(&snapshot, head)).start;
+        let changes = self.edit(vec![Edit::insert(start, text.as_str())]);
+        self.set_selections(vec![Selection::cursor(head + text.len())]);
+        changes
+    }
+
+    fn with_own_breaks(&self, text: &str) -> String {
+        let text = text.replace("\r\n", "\n");
+        match line_break(&self.snapshot()) {
+            "\n" => text,
+            other => text.replace('\n', other),
         }
     }
 

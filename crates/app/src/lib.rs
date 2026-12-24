@@ -1,6 +1,8 @@
 //! The window: everything that can be seen, and what connects it to files, hosts and programs.
 
+pub mod clipboard;
 pub mod commands;
+pub(crate) mod context_menus;
 pub mod editor_view;
 pub mod file;
 pub mod form;

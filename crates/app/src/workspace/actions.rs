@@ -67,7 +67,7 @@ impl Workspace {
             editor.editor().buffer().can_undo()
         } else if action.is::<Redo>() {
             editor.editor().buffer().can_redo()
-        } else if action.is::<Revert>() || action.is::<CopyPath>() {
+        } else if action.is::<Revert>() || action.is::<CopyPath>() || action.is::<CopyRelativePath>() {
             !matches!(tab.file, Place::New)
         } else if action.is::<OpenPreview>() {
             matches!(tab.file, Place::Local(_) | Place::Remote(_))
@@ -85,13 +85,26 @@ impl Workspace {
             comments.line.is_some() || comments.block.is_some()
         } else if action.is::<ToggleBlockComment>() {
             comments.block.is_some()
+        } else if action.is::<ShowInTree>() {
+            self.path_in_folder().is_some()
+        } else if action.is::<CloseOtherTabs>() {
+            self.tabs.len() > 1
+        } else if action.is::<CloseTabsToTheRight>() {
+            self.active + 1 < self.tabs.len()
+        } else if action.is::<CloseTabsToTheLeft>() {
+            self.active > 0
+        } else if action.is::<CloseSavedTabs>() {
+            self.tabs.iter().any(|tab| !tab.dirty.1)
         } else if action.is::<NextTab>() || action.is::<PreviousTab>() {
             self.tabs.len() > 1
         } else if action.is::<ShrinkSelection>() {
             editor.editor().can_shrink()
-        } else if action.is::<NextTerminal>() {
+        } else if action.is::<NextTerminal>() || action.is::<CloseOtherTerminals>() {
             self.panels.terminals.len() > 1
-        } else if action.is::<ClearTerminal>() || action.is::<CloseTerminal>() {
+        } else if action.is::<ClearTerminal>()
+            || action.is::<CloseTerminal>()
+            || action.is::<CloseAllTerminals>()
+        {
             !self.panels.terminals.is_empty()
         } else if action.is::<KeepAiEdit>() || action.is::<UndoAiEdit>() {
             self.is_reviewing()
@@ -108,6 +121,7 @@ impl Workspace {
     pub(crate) fn is_checked(&self, action: &dyn Action, _: &App) -> bool {
         let action = action.as_any();
         action.is::<ToggleLineNumbers>() && self.settings.line_numbers
+            || action.is::<ToggleWordWrap>() && self.settings.word_wrap
             || action.is::<ToggleStatusBar>() && self.settings.status_bar
             || action.is::<ToggleHiddenFiles>() && self.settings.hidden_files
             || action.is::<ToggleFileTree>() && self.sidebar.visible
@@ -126,9 +140,25 @@ impl Workspace {
             .on_action(cx.listener(Self::save_all))
             .on_action(cx.listener(Self::revert))
             .on_action(cx.listener(Self::copy_path))
+            .on_action(cx.listener(Self::copy_relative_path))
             .on_action(cx.listener(Self::reveal_file))
             .on_action(cx.listener(Self::close_tab))
             .on_action(cx.listener(Self::close_all_tabs))
+            .on_action(cx.listener(|this, _: &CloseOtherTabs, window, cx| {
+                let active = this.active;
+                this.close_where(|i, _| i != active, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &CloseTabsToTheRight, window, cx| {
+                let active = this.active;
+                this.close_where(|i, _| i > active, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &CloseTabsToTheLeft, window, cx| {
+                let active = this.active;
+                this.close_where(|i, _| i < active, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &CloseSavedTabs, window, cx| {
+                this.close_where(|_, tab| !tab.dirty.1, window, cx)
+            }))
             .on_action(cx.listener(Self::reopen_closed_tab))
             .on_action(cx.listener(Self::quit))
             .on_action(cx.listener(Self::find))
@@ -140,6 +170,7 @@ impl Workspace {
             .on_action(cx.listener(Self::change_language))
             .on_action(cx.listener(Self::pick_theme))
             .on_action(cx.listener(Self::toggle_line_numbers))
+            .on_action(cx.listener(Self::toggle_word_wrap))
             .on_action(cx.listener(Self::show_settings))
             .on_action(cx.listener(Self::about))
             .on_action(cx.listener(|this, _: &CommandPalette, window, cx| {
@@ -199,6 +230,7 @@ fn works_in_viewer(action: &dyn Action, has_pages: bool) -> bool {
         || any.is::<Replace>()
         || any.is::<ChangeLanguage>()
         || any.is::<ToggleLineNumbers>()
+        || any.is::<ToggleWordWrap>()
         || any.is::<EditWithAi>()
         || any.is::<FixProblem>()
         || any.is::<OpenPreview>()

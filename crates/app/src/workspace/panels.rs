@@ -1,13 +1,16 @@
 //! The terminals below the text.
 
+use std::path::{Path, PathBuf};
+
 use gpui::{
     AppContext, Context, CursorStyle, Entity, Focusable, InteractiveElement, IntoElement, MouseButton,
-    MouseMoveEvent, ParentElement, Pixels, StatefulInteractiveElement, Styled, Subscription, Window, div,
-    prelude::FluentBuilder, px,
+    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, StatefulInteractiveElement, Styled, Subscription,
+    Window, div, prelude::FluentBuilder, px,
 };
 
 use crate::{
-    commands::{ClearTerminal, CloseTerminal, NewTerminal, NextTerminal, RunInTerminal, ToggleTerminal},
+    commands::*,
+    context_menus::Clicked,
     icons::{self, close_icon},
     terminal::{RunningShell, TerminalEvent, TerminalView},
     theme,
@@ -57,6 +60,20 @@ impl Workspace {
         self.start_terminal(shell, window, cx);
     }
 
+    /// Opens a shell in a folder of the computer that the tree shows.
+    pub(crate) fn terminal_in(&mut self, folder: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        match self.connection() {
+            Some(connection) => {
+                let shell = connection.shell(Some(&folder.to_string_lossy()));
+                self.start_terminal(Some(shell), window, cx);
+            }
+            None => {
+                let shell = self.panels.shell.clone();
+                self.start_terminal_in(shell, folder.to_owned(), window, cx);
+            }
+        }
+    }
+
     pub(crate) fn has_terminal(&self, terminal: &Entity<TerminalView>) -> bool {
         self.panels.terminals.iter().any(|t| t.0 == *terminal)
     }
@@ -67,7 +84,17 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<TerminalView>> {
-        let view = match RunningShell::start(shell, self.folder.clone()) {
+        self.start_terminal_in(shell, self.folder.clone(), window, cx)
+    }
+
+    fn start_terminal_in(
+        &mut self,
+        shell: Option<Vec<String>>,
+        folder: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<TerminalView>> {
+        let view = match RunningShell::start(shell, folder) {
             Ok(shell) => cx.new(|cx| TerminalView::new(shell, cx)),
             Err(error) => {
                 let text = format!("Cannot start a terminal: {error}");
@@ -79,6 +106,7 @@ impl Workspace {
         let events = cx.subscribe_in(&view, window, |this, view, event, window, cx| match event {
             TerminalEvent::TitleChanged => cx.notify(),
             TerminalEvent::Closed => this.remove_terminal(&view.clone(), window, cx),
+            TerminalEvent::MenuWanted(at) => this.show_context_menu(Clicked::Terminal, *at, window, cx),
         });
         self.panels.terminals.push((view.clone(), events));
         self.show_terminal(self.panels.terminals.len() - 1, window, cx);
@@ -118,6 +146,14 @@ impl Workspace {
             _ if self.panels.terminals.is_empty() => self.new_terminal(window, cx),
             _ => self.show_terminal(self.panels.active, window, cx),
         }
+    }
+
+    /// Closes all terminals, or all but the one in front.
+    fn close_terminals(&mut self, keeps_front: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let front = self.panels.active;
+        let closed = self.panels.terminals.iter().enumerate().filter(|(i, _)| !keeps_front || *i != front);
+        let closed: Vec<_> = closed.map(|(_, (view, _))| view.clone()).collect();
+        closed.iter().for_each(|view| self.remove_terminal(view, window, cx));
     }
 
     fn next_terminal(&mut self, _: &NextTerminal, window: &mut Window, cx: &mut Context<Self>) {
@@ -175,6 +211,15 @@ impl Workspace {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .child(view.read(cx).title.clone()),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            if i < this.panels.terminals.len() {
+                                this.show_terminal(i, window, cx);
+                                this.show_context_menu(Clicked::TerminalTab, event.position, window, cx);
+                            }
+                        }),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if i < this.panels.terminals.len() {
@@ -270,6 +315,16 @@ impl Workspace {
                     this.remove_terminal(&terminal, window, cx);
                 }
             }))
+            .on_action(
+                cx.listener(|this, _: &CloseOtherTerminals, window, cx| {
+                    this.close_terminals(true, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &CloseAllTerminals, window, cx| {
+                    this.close_terminals(false, window, cx)
+                }),
+            )
             .on_mouse_move(cx.listener(Self::drag_edge))
     }
 }

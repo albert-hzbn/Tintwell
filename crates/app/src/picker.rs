@@ -1,6 +1,6 @@
 //! A field with a list below it, for choosing a command, file, language or line.
 
-use editor::Motion;
+use editor::{Motion, Selection};
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, SharedString,
     Subscription, Window, actions, div, prelude::*, px,
@@ -81,6 +81,17 @@ impl Picker {
         });
         let shown = (0..items.len()).collect();
         Picker { input, items, shown, selected: 0, empty: empty.to_owned().into(), _changes: changes }
+    }
+
+    /// Fills in a text to change, with its first `selected` bytes selected.
+    pub fn fill(&mut self, text: &str, selected: usize, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| {
+            input.set_text(text, cx);
+            input.update(cx, |e| {
+                e.select(vec![Selection::new(0, selected)]);
+                vec![]
+            });
+        });
     }
 
     /// Supplies items that took time to collect.

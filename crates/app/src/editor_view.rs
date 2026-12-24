@@ -4,6 +4,7 @@ mod element;
 mod marks;
 mod mouse;
 mod typing;
+mod wrapping;
 
 use element::{Drawn, EditorElement};
 use marks::Mark;
@@ -12,13 +13,13 @@ use std::ops::Range;
 
 use editor::{Editor, Motion, Selection};
 use gpui::{
-    App, ClipboardItem, Context, CursorStyle, EventEmitter, FocusHandle, Focusable, IntoElement, MouseButton,
-    Pixels, Point, Render, SharedString, Window, actions, div, prelude::*, px,
+    App, Context, CursorStyle, EventEmitter, FocusHandle, Focusable, IntoElement, MouseButton, Pixels, Point,
+    Render, SharedString, Window, actions, div, prelude::*, px,
 };
 use syntax::Highlighter;
 use text::{Anchor, Author, Bias, Buffer, Change, Edit, EditError, Snapshot};
 
-use crate::theme;
+use crate::{clipboard, theme};
 
 actions!(
     editor,
@@ -121,8 +122,8 @@ pub enum EditorEvent {
 pub struct EditorView {
     editor: Editor,
     focus: FocusHandle,
-    /// The line at the top of the view. Lines rather than pixels, because 32-bit pixel offsets
-    /// become inexact in files with millions of lines.
+    /// The line at the top of the view, and how much of it is above. Lines rather than pixels, because
+    /// 32-bit pixel offsets become inexact in files with millions of lines.
     top: f64,
     left: Pixels,
     /// Scroll to the newest cursor in the next frame.
@@ -146,6 +147,12 @@ pub struct EditorView {
     pub read_only: bool,
     placeholder: SharedString,
     pub line_numbers: bool,
+    /// Lines that do not fit go on in the next row.
+    pub word_wrap: bool,
+    /// The width for that, while it is done.
+    wrap_width: Option<Pixels>,
+    /// The line at the top and its number of rows, to stay there when that number changes.
+    top_rows: (usize, usize),
     zoom: f32,
     /// Where the scroll bar was grabbed, from its top.
     grabbed: Option<Pixels>,
@@ -184,6 +191,9 @@ impl EditorView {
             read_only: false,
             placeholder: SharedString::default(),
             line_numbers: true,
+            word_wrap: false,
+            wrap_width: None,
+            top_rows: (0, 1),
             zoom: 1.,
             grabbed: None,
             drawn: None,
@@ -354,39 +364,47 @@ impl EditorView {
         ((height / self.line_height()) as usize).saturating_sub(1).max(1)
     }
 
-    fn go(&mut self, motion: Motion, extend: bool, cx: &mut Context<Self>) {
+    fn go(&mut self, motion: Motion, extend: bool, window: &Window, cx: &mut Context<Self>) {
+        let wrapping = self.wrapping(window);
         self.update(cx, |e| {
-            e.go(motion, extend);
+            e.go_with(motion, extend, |at, goal| wrapping.as_ref()?.go(at, motion, goal));
             vec![]
         });
+    }
+
+    /// Whether copying takes the line of the cursor, since nothing is selected.
+    fn copies_line(&self) -> bool {
+        !self.single_line && matches!(self.editor.selections(), [one] if one.is_empty())
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         if self.masked {
             return;
         }
-        cx.write_to_clipboard(ClipboardItem::new_string(self.editor.copy()));
+        let keep = if self.copies_line() { clipboard::copy_lines } else { clipboard::copy };
+        keep(self.editor.copy(), cx);
     }
 
-    fn cut(&mut self, _: &Cut, _: &mut Window, cx: &mut Context<Self>) {
+    fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
         if self.masked {
             return;
         }
-        let mut copied = String::new();
-        self.update(cx, |e| {
-            let (text, changes) = e.cut();
-            copied = text;
-            changes
-        });
-        cx.write_to_clipboard(ClipboardItem::new_string(copied));
+        self.copy(&Copy, window, cx);
+        self.update(cx, |e| e.cut().1);
     }
 
     fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(mut text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            if self.single_line {
-                text = text.lines().collect::<Vec<_>>().join(" ");
-            }
+        if let Some((text, whole_lines)) = clipboard::read_lines(cx) {
+            self.paste_text(&text, whole_lines, cx);
+        }
+    }
+
+    fn paste_text(&mut self, text: &str, whole_lines: bool, cx: &mut Context<Self>) {
+        if self.single_line {
+            let text = text.lines().collect::<Vec<_>>().join(" ");
             self.update(cx, |e| e.paste(&text));
+        } else {
+            self.update(cx, |e| if whole_lines { e.paste_lines(text) } else { e.paste(text) });
         }
     }
 
@@ -403,13 +421,13 @@ impl EditorView {
 macro_rules! motions {
     ($div:expr, $cx:expr, $($action:ident, $select:ident => $motion:expr;)*) => {
         $div$(
-            .on_action($cx.listener(|this: &mut EditorView, _: &$action, _, cx| {
+            .on_action($cx.listener(|this: &mut EditorView, _: &$action, window, cx| {
                 let motion = $motion(&*this);
-                this.go(motion, false, cx)
+                this.go(motion, false, window, cx)
             }))
-            .on_action($cx.listener(|this: &mut EditorView, _: &$select, _, cx| {
+            .on_action($cx.listener(|this: &mut EditorView, _: &$select, window, cx| {
                 let motion = $motion(&*this);
-                this.go(motion, true, cx)
+                this.go(motion, true, window, cx)
             }))
         )*
     };
@@ -456,7 +474,9 @@ impl Render for EditorView {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::right_click))
             .on_mouse_move(cx.listener(Self::mouse_move))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.drag = None))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::middle_click))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_scroll(cx.listener(Self::scroll));
         let root = motions! { root, cx,
             Left, SelectLeft => |_| Motion::Left;

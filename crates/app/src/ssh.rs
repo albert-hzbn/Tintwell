@@ -2,6 +2,7 @@
 //! agent and jump hosts apply, and the editor sees no password unless the user saved one. The other
 //! computer only needs a POSIX shell and the usual tools.
 
+pub(crate) mod changes;
 mod config;
 mod files;
 mod paths;
@@ -179,6 +180,11 @@ impl Connection {
             None => drop(command.args(["-o", "BatchMode=yes"])),
         }
         command
+    }
+
+    /// Whether this is a login for the same host, with the same settings.
+    pub fn is_for(&self, target: &Host) -> bool {
+        self.target == *target
     }
 
     /// The folder that should be opened after connecting.

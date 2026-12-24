@@ -1,13 +1,19 @@
 # Status
 
-Last checked 2026-12-23, on one Linux laptop (8 cores, 7.5 GB memory, Intel graphics, GNOME on Wayland).
+Last checked 2026-12-24, on one Linux laptop (8 cores, 7.5 GB memory, Intel graphics, GNOME on Wayland).
 
 ## What works
 
 - **Editing:** tabs, several cursors, line commands, comments, find and replace with regular
   expressions, undo and redo, zoom, input methods, emoji and CJK text. Default keys follow VS Code.
-- **Menus:** File, Edit, Selection, View, Go, Terminal, Remote, AI and Help, plus a right-click menu and a
+- **Menus:** File, Edit, Selection, View, Go, Terminal, Remote, AI and Help, and a
   command palette. Every entry has a shortcut, and a test checks that each one runs its command.
+- **Right-click menus** for texts, fields, tabs, the file tree, terminals and what extensions show. Several tabs or
+  terminals can be closed at once.
+- **Word wrap:** by words, with rows that start under the text of their line. In large files the size of the scroll bar is an
+  estimate, since not all rows are counted.
+- **Copy and paste:** in texts, fields and terminals, by keyboard, menu and, on Linux, the middle mouse button. Tests paste
+  from here into a shell on a stand-in for an SSH host. The clipboard of a real desktop was not part of the tests.
 - **Window:** minimize, maximize and close buttons, moving and resizing where the desktop leaves them to
   the program. The buttons were seen in pictures; minimizing and maximizing were not tried by a test.
 - **Saving:** atomic; keeps permissions, symbolic links, byte order marks and line endings. Asks before
@@ -18,8 +24,9 @@ Last checked 2026-12-23, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
 - **Several files at once:** tabs and files from the tree snap to the sides of the text when they are dragged there. A file can
   be on screen only once, and the division is not remembered for the next start.
 - **Folders:** a file tree for a folder here or on an SSH host. It is read again when the window gets the
-  focus (local folders), when a folder in it is opened, and with its refresh button. Creating, renaming and
-  deleting files is not possible in it yet.
+  focus (local folders), when a folder in it is opened, and with its refresh button.
+- **Files in the tree** can be created, renamed, moved, copied and deleted, here, on hosts, and copied between them. Open tabs
+  follow. Hosts were only tried with a stand-in for `ssh`, and the trash by its command alone.
 - **Themes:** the 19 color themes of VS Code and this editor's own, with a preview while choosing. Code is
   colored by 20 kinds of text, so details can differ from VS Code, which has finer rules.
 - **Closing with unsaved changes:** one question lists all files concerned. Save All, Don't Save and
@@ -30,13 +37,15 @@ Last checked 2026-12-23, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
 - **SSH:** files, folders, file lists and terminals on another computer, with the system's `ssh`. Whatever a
   login asks for (password, one-time code, captcha text, new host) appears in the terminal. Tried with a
   real OpenSSH server using keys, a new host, a slow jump host and an interrupted network; the other questions only with an imitation of `ssh`.
+- **One login for a host:** a real OpenSSH server counted one login for four terminals and choosing the host again, with a
+  key that asks for a passphrase. A server that allows only two sessions for each login still asks for a new terminal.
 - **Speed of SSH:** one shell stays on the host and answers for files and folders, so opening a small file takes one round
   trip. With 50 ms for a round trip and a shell that needs 0.3 s to start, that is 0.07 s instead of 0.44 s. Saving still
   starts a command each time, in the background.
 - **Saved SSH hosts:** one JSON file, which also gets those in `~/.ssh/config`, with name, address, user, port, key, jump host, folder and, if wanted, a
   password. Passwords were tried with the real `ssh` against a test server, with both kinds of password login,
   a wrong password, and a jump host, which did not get the password.
-- **Settings:** a dialog for fonts, sizes, themes, line numbers, the status bar, tabs and extensions, kept in `settings.json`.
+- **Settings:** a dialog for fonts, sizes, themes, line numbers, word wrap, the status bar, tabs and extensions, kept in `settings.json`.
 - **Extensions:** the editor's own. They are added and removed in a list, run as separate native programs only
   while a file needs them, and can crash without harm. VS Code extensions are not supported any more.
 - **PDF Reader,** the first extension: drawing, zoom, search, selection, copying, passwords, files on SSH hosts.
@@ -97,7 +106,7 @@ What to keep in mind:
 | Phase of [PLAN.md](PLAN.md) | State |
 |---|---|
 | 0. Risky parts | Done on Linux. The host for VS Code's extensions passed and was then removed: it needed Node and doubled the memory |
-| 1. A solid text editor | Mostly done. Missing: word wrap, search across files, own shortcuts, session restore, packages |
+| 1. A solid text editor | Mostly done. Missing: search across files, own shortcuts, session restore, packages |
 | 2. Files of science, near and far | Done in a first version: seven extensions, and SSH |
 | 3. A developer's editor | Not started: Git, language servers, tasks |
 | 4. AI core | Chat, and edits with Keep and Undo. Overlays and undo by step are in the core. No agents yet |
@@ -107,14 +116,14 @@ What to keep in mind:
 
 - Eight crates, a test kit and seven extensions. No file has more than 700 lines, apart from the generated themes, and each says
   what it is for. A test checks that, and that the documents name only files that exist.
-- 249 tests ran on Linux with `tools/check.sh`, 71 of them in the real window without a display. Eight more need a
+- 268 tests ran on Linux with `tools/check.sh`, 85 of them in the real window without a display. Nine more need a
   server, a model or files, and are run by hand.
 - On 23 December 2026 the large files were split by topic, and the two test kits became one. What the editor does was not
   meant to change, and all tests from before still pass.
 
 ## Known gaps
 
-- No search across files, Git, or word wrap.
+- No search across files or Git. Cells of notebooks do not wrap their lines.
 - Grammars and themes are built in; extensions cannot bring more. One icon for all files, and no icon themes.
 - Extensions can only show files as pages, pictures, videos, things in space, forms or notebooks. They cannot add commands, languages or problems yet, and nothing checks
   or confines them. Checking JSON for mistakes went away with VS Code's extension host, so Next Problem
@@ -131,6 +140,7 @@ What to keep in mind:
   with letters, so large ones are hard to read. Find works after "Show as Text". Stopping has not been tried on Windows.
 - VTK: no volume drawing, streamlines, AMR or HDF files. Curved cells are drawn straight between their corners.
 - PDF: links, forms, notes and outlines do nothing. Scanned pages have no text to find.
+- SSH: a server that allows only one session for each login (`MaxSessions 1`) cannot be used for files if it asks questions.
 - SSH: captchas made of pictures need a link to a browser. Hosts whose
   shell offers only a menu can be used in the terminal, but not for files.
 - AI: models cannot use tools or change several places at once, and chats are lost on exit.

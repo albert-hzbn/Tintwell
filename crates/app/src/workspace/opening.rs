@@ -6,10 +6,11 @@ use std::{
     thread,
 };
 
-use gpui::{ClipboardItem, Context, PathPromptOptions, Window};
+use gpui::{Context, PathPromptOptions, Window};
 
 use super::{Place, Tab, Workspace, notices::NoticeAction};
 use crate::{
+    clipboard,
     commands::*,
     file::FileOnDisk,
     problem::Severity,
@@ -185,14 +186,21 @@ impl Workspace {
     }
 
     pub(super) fn copy_path(&mut self, _: &CopyPath, _: &mut Window, cx: &mut Context<Self>) {
-        let path = match &self.tab().file {
-            Place::Local(file) => file.path.to_string_lossy().into_owned(),
-            Place::Remote(file) => file.path.clone(),
-            Place::Viewed(Viewed { remote: Some((_, path)), .. }) => path.clone(),
-            Place::Viewed(viewed) => viewed.path.to_string_lossy().into_owned(),
-            Place::New => return,
-        };
-        cx.write_to_clipboard(ClipboardItem::new_string(path));
+        if let Some(path) = self.current_path() {
+            clipboard::copy(path.to_string_lossy().into_owned(), cx);
+        }
+    }
+
+    pub(super) fn copy_relative_path(
+        &mut self,
+        _: &CopyRelativePath,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Outside of the folder only the whole path says where it is.
+        if let Some(path) = self.path_in_folder().or_else(|| self.current_path()) {
+            clipboard::copy(path.to_string_lossy().into_owned(), cx);
+        }
     }
 
     pub(super) fn reveal_file(&mut self, _: &RevealFile, _: &mut Window, cx: &mut Context<Self>) {

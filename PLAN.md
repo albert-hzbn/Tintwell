@@ -82,12 +82,11 @@ expressions, atomic saving, questions about conflicts, line endings and byte ord
 
 To do, about in this order:
 
-1. Word wrap.
-2. Folding, sticky lines and a minimap, each only for what is on screen.
-3. Snippets, and changing pairs together.
-4. Keeping unsaved text over a crash, and opening what was open before.
-5. Other encodings than UTF-8.
-6. Screen readers.
+1. Folding, sticky lines and a minimap, each only for what is on screen.
+2. Snippets, and changing pairs together.
+3. Keeping unsaved text over a crash, and opening what was open before.
+4. Other encodings than UTF-8.
+5. Screen readers.
 
 ## 6. Extensions
 
@@ -198,7 +197,7 @@ user ← review view ← evidence runner ← overlay ← tool calls (LSP, tests,
 
 | Tier | There | Missing |
 |---|---|---|
-| **1. Daily use** | File tree, tabs, splits, command palette, going to files, themes, settings, terminal, extensions, find and replace in a file | Search across files, Git changes and diff, language servers, changing files in the tree, own shortcuts, snippets, session restore, updates |
+| **1. Daily use** | File tree, tabs, splits, command palette, going to files, themes, settings, terminal, extensions, find and replace in a file | Search across files, Git changes and diff, language servers, own shortcuts, snippets, session restore, updates |
 | **2. Full development** | Previews | Debugging, tasks, tests, problems, outline, minimap, sticky lines, merge editor, several folders, trust |
 | **3. Extended** | SSH, notebooks | WSL, containers, port forwarding, settings sync, other languages for menus |
 | **4. Decide later** | | Live collaboration, browser version, speech |
@@ -246,9 +245,9 @@ In order. There are no dates, because they depend on who works on it.
 | Phase | Contents | State |
 |---|---|---|
 | **0. Risky parts** | GPUI, overlays, comparing with VS Code, extension host | Done on Linux. The extension host was dropped |
-| **1. A solid text editor** | Editing, colors, themes, tabs, splits, palette, settings, terminal | Mostly done. Missing: word wrap, search across files, own shortcuts, session restore, packages |
+| **1. A solid text editor** | Editing, colors, themes, tabs, splits, palette, settings, terminal | Mostly done. Missing: search across files, own shortcuts, session restore, packages |
 | **2. Files of science, near and far** | Extensions, SSH, PDF, images, videos, structures, VASP, VTK, notebooks | Done in a first version |
-| **3. A developer's editor** | Git, language servers, problems, outline, tasks, changing files in the tree | Not started |
+| **3. A developer's editor** | Git, language servers, problems, outline, tasks | Not started, but files can be changed in the tree |
 | **4. AI core** | Agents, evidence (A), grouped review (B), the editor's knowledge as tools (E), context inspector (H), sandbox (I), secret filter (J) | Chat and edits with Keep and Undo |
 | **5. Public beta** | macOS and Windows used by people, signed packages, updates, documentation for users | Not started |
 | **6. Lead on AI** | Undo by intent, several candidates, codemods, budgets, provenance, debugging, tours, living specs | Undo by step exists in the core |
@@ -277,12 +276,11 @@ In order. There are no dates, because they depend on who works on it.
 
 ## 14. Next steps
 
-1. Search across files, and word wrap.
+1. Search across files.
 2. Git: what changed, beside the lines and in the tree, and a diff.
 3. A client for language servers, which brings problems, completions and going to definitions.
-4. Creating, renaming and deleting files in the tree.
-5. Building the window on Windows, and somebody who uses it on macOS.
-6. A first package for Linux.
+4. Building the window on Windows, and somebody who uses it on macOS.
+5. A first package for Linux.
 
 ### Open questions
 

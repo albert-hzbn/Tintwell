@@ -8,7 +8,11 @@ use gpui::{
 
 use crate::{
     commands::{self, Entry, Menu, shortcut_text},
-    icons, theme,
+    context_menus::{self, Clicked},
+    editor_view::Copy,
+    icons,
+    terminal::TerminalView,
+    theme,
     workspace::Workspace,
 };
 
@@ -19,8 +23,16 @@ actions!(menu, [OpenMenuBar, NextItem, PreviousItem, NextMenu, PreviousMenu, Run
 #[action(namespace = menu, no_json)]
 struct OpenMenuAt(usize);
 
+/// Opens the menu of a field with one line, at a place in the window.
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = menu, no_json)]
+pub(crate) struct ShowFieldMenu(pub Point<Pixels>);
+
 const BAR_HEIGHT: f32 = 32.;
 const WIDTH: f32 = 370.;
+const ROW_HEIGHT: f32 = 28.;
+/// A line between groups, with the space around it.
+const LINE_HEIGHT: f32 = 9.;
 
 pub fn bind_keys(cx: &mut App) {
     crate::bind(cx, "f10", Box::new(OpenMenuBar), "Workspace && !Terminal");
@@ -56,7 +68,7 @@ pub fn native_menus() -> Vec<gpui::Menu> {
 enum Which {
     Bar(usize),
     /// A right-click menu at a place in the window.
-    Context(Point<Pixels>),
+    Context(Clicked, Point<Pixels>),
 }
 
 pub(crate) struct OpenMenu {
@@ -71,7 +83,7 @@ pub(crate) struct OpenMenu {
 fn entries(which: Which) -> Vec<Entry> {
     match which {
         Which::Bar(index) => commands::menus().swap_remove(index).entries,
-        Which::Context(_) => commands::context_menu(),
+        Which::Context(clicked, _) => context_menus::entries(clicked),
     }
 }
 
@@ -81,7 +93,7 @@ impl Workspace {
         let menu = self.menu.as_ref()?;
         let name = match menu.which {
             Which::Bar(index) => commands::menus()[index].name,
-            Which::Context(_) => "Context",
+            Which::Context(..) => "Context",
         };
         let selected = menu.selected.and_then(|i| match entries(menu.which).get(i) {
             Some(Entry::Command { name, .. }) => Some(*name),
@@ -105,11 +117,26 @@ impl Workspace {
 
     pub(crate) fn show_context_menu(
         &mut self,
+        clicked: Clicked,
         at: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.show_menu(Which::Context(at), false, window, cx);
+        self.show_menu(Which::Context(clicked, at), false, window, cx);
+    }
+
+    /// Whether an entry of the open menu would do anything now.
+    fn can_choose(&self, action: &dyn Action, cx: &App) -> bool {
+        match self.menu.as_ref().map(|menu| menu.which) {
+            // A field takes text whatever is in the tab behind it.
+            Some(Which::Context(Clicked::Field, _)) => true,
+            Some(Which::Context(Clicked::Tree, _)) => self.sidebar.tree.read(cx).can_do(action),
+            Some(Which::Context(Clicked::Terminal, _)) if action.name().starts_with("editor::") => {
+                let has_selection = |t: &gpui::Entity<_>| TerminalView::selected_text(t.read(cx)).is_some();
+                !action.as_any().is::<Copy>() || self.terminal().is_some_and(has_selection)
+            }
+            _ => self.is_enabled(action, cx),
+        }
     }
 
     fn open_menu_bar(&mut self, _: &OpenMenuBar, window: &mut Window, cx: &mut Context<Self>) {
@@ -135,7 +162,7 @@ impl Workspace {
         for _ in 0..count {
             at = (at + by).rem_euclid(count);
             if let Entry::Command { action, .. } = &entries[at as usize]
-                && self.is_enabled(action.as_ref(), cx)
+                && self.can_choose(action.as_ref(), cx)
             {
                 break;
             }
@@ -158,7 +185,7 @@ impl Workspace {
     fn run_item(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(menu) = &self.menu else { return };
         let Entry::Command { action, .. } = entries(menu.which).swap_remove(index) else { return };
-        if self.is_enabled(action.as_ref(), cx) {
+        if self.can_choose(action.as_ref(), cx) {
             self.close_menu(window, cx);
             self.run(action, window, cx);
         }
@@ -204,7 +231,7 @@ impl Workspace {
                     .on_mouse_move(cx.listener(move |this, _, window, cx| {
                         let other = this.menu.as_ref().is_some_and(|m| match m.which {
                             Which::Bar(open) => open != i,
-                            Which::Context(_) => false,
+                            Which::Context(..) => false,
                         });
                         if other {
                             this.show_menu(Which::Bar(i), false, window, cx);
@@ -259,10 +286,14 @@ impl Workspace {
             .on_mouse_down(MouseButton::Right, cx.listener(close));
         let layer = match menu.which {
             Which::Bar(_) => layer,
-            Which::Context(at) => {
+            Which::Context(_, at) => {
                 // Keep all of it inside the window.
                 let size = window.viewport_size();
-                let height = theme::scaled(entries(menu.which).len() as f32 * 28. + 10.);
+                let height = |entry: &Entry| match entry {
+                    Entry::Separator => LINE_HEIGHT,
+                    Entry::Command { .. } => ROW_HEIGHT,
+                };
+                let height = theme::scaled(entries(menu.which).iter().map(height).sum::<f32>() + 10.);
                 let x = at.x.min(size.width - theme::scaled(WIDTH)).max(px(0.));
                 let y = at.y.min(size.height - height).max(px(0.));
                 layer.child(div().absolute().left(x).top(y).children(self.render_items(window, cx)))
@@ -276,12 +307,12 @@ impl Workspace {
         let row = |(i, entry): (usize, Entry)| match entry {
             Entry::Separator => div().my_1().h(px(1.)).bg(theme::border()).into_any_element(),
             Entry::Command { name, keys, action, .. } => {
-                let enabled = self.is_enabled(action.as_ref(), cx);
+                let enabled = self.can_choose(action.as_ref(), cx);
                 let check = if self.is_checked(action.as_ref(), cx) { "✓" } else { "" };
                 let is_selected = enabled && menu.selected == Some(i);
                 div()
                     .id(i)
-                    .h(theme::scaled(28.))
+                    .h(theme::scaled(ROW_HEIGHT))
                     .px_2()
                     .flex()
                     .items_center()
@@ -335,6 +366,9 @@ impl Workspace {
     pub(crate) fn menu_actions(root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         root.on_action(cx.listener(Self::open_menu_bar))
             .on_action(cx.listener(Self::open_menu_at))
+            .on_action(cx.listener(|this, show: &ShowFieldMenu, window, cx| {
+                this.show_context_menu(Clicked::Field, show.0, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &NextItem, _, cx| this.step_item(1, cx)))
             .on_action(cx.listener(|this, _: &PreviousItem, _, cx| this.step_item(-1, cx)))
             .on_action(cx.listener(|this, _: &NextMenu, window, cx| this.step_menu(1, window, cx)))

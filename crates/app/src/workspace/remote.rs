@@ -32,8 +32,8 @@ pub(crate) struct Remote {
     folder: String,
     /// The host being connected to. Dropping the task gives up.
     connecting: Option<(String, Task<()>)>,
-    /// Files that take a while to arrive.
-    opening: Vec<String>,
+    /// What takes a while, such as files that have to arrive.
+    busy: Vec<String>,
     program: PathBuf,
     config: Option<PathBuf>,
     /// The file with saved hosts, and the program that gets passwords from it.
@@ -47,7 +47,7 @@ impl Default for Remote {
             connection: None,
             folder: String::new(),
             connecting: None,
-            opening: vec![],
+            busy: vec![],
             program: "ssh".into(),
             config: home.map(|h| PathBuf::from(h).join(".ssh/config")),
             saved: None,
@@ -151,8 +151,8 @@ impl Workspace {
     }
 
     pub(crate) fn remote_status(&self) -> Option<String> {
-        if let (None, Some(path)) = (&self.remote.connecting, self.remote.opening.last()) {
-            return Some(format!("Opening {}…", name(Path::new(path))));
+        if let (None, Some(what)) = (&self.remote.connecting, self.remote.busy.last()) {
+            return Some(what.clone());
         }
         match (&self.remote.connecting, self.remote_host()) {
             (Some((host, _)), _) => Some(format!("Connecting to {host}…")),
@@ -205,12 +205,22 @@ impl Workspace {
         let is_new = saved.is_none() && self.remote.saved.is_some() && !known.iter().any(|h| h == host);
         let mut target = saved.unwrap_or_else(|| Host::typed(host));
         target.resolve_jumps(&all);
-        let connection = match Connection::new(&self.remote.program, target, self.remote.saved.clone()) {
+        // Going to the same host again, such as for another folder, needs no other login.
+        let current = self.remote.connection.clone().filter(|c| c.is_for(&target));
+        let mut connection = match Connection::new(&self.remote.program, target, self.remote.saved.clone()) {
             Ok(connection) => Arc::new(connection),
             Err(error) => return self.remote_error("Cannot connect", &error, cx),
         };
         let task = cx.spawn_in(window, async move |this, cx| {
             let executor = cx.background_executor().clone();
+            let mut is_open = false;
+            if let Some(current) = current {
+                let c = current.clone();
+                is_open = executor.spawn(async move { c.is_open() }).await;
+                if is_open {
+                    connection = current;
+                }
+            }
             let c = connection.clone();
             let mut result = executor.spawn(async move { c.connect() }).await;
             if result == Err(SshError::NeedsLogin) && cfg!(unix) {
@@ -264,7 +274,7 @@ impl Workspace {
                 match result {
                     Ok(home) => {
                         // After a lost connection, work goes on where it was.
-                        let again = this.use_connection(&connection);
+                        let again = this.use_connection(&connection) && !is_open;
                         let same = this.remote_host() == Some(&connection.host);
                         this.remote.connection = Some(connection);
                         if !same {
@@ -558,21 +568,31 @@ async fn announced<T: 'static>(
     path: &str,
     arriving: Task<T>,
 ) -> T {
-    let mut arriving = std::pin::pin!(arriving);
+    busy(this, cx, format!("Opening {}…", name(Path::new(path))), arriving).await
+}
+
+/// Waits for some work. If that takes a while, the status bar says what it is.
+pub(super) async fn busy<T: 'static>(
+    this: &WeakEntity<Workspace>,
+    cx: &mut AsyncWindowContext,
+    what: String,
+    work: Task<T>,
+) -> T {
+    let mut work = std::pin::pin!(work);
     let timer = cx.background_executor().timer(Duration::from_millis(250));
-    if let Either::Left((arrived, _)) = future::select(arriving.as_mut(), timer).await {
-        return arrived;
+    if let Either::Left((done, _)) = future::select(work.as_mut(), timer).await {
+        return done;
     }
     let _ = this.update(cx, |this, cx| {
-        this.remote.opening.push(path.to_owned());
+        this.remote.busy.push(what.clone());
         cx.notify();
     });
-    let arrived = arriving.await;
+    let done = work.await;
     let _ = this.update(cx, |this, cx| {
-        if let Some(at) = this.remote.opening.iter().position(|other| other == path) {
-            this.remote.opening.remove(at);
+        if let Some(at) = this.remote.busy.iter().position(|other| *other == what) {
+            this.remote.busy.remove(at);
         }
         cx.notify();
     });
-    arrived
+    done
 }

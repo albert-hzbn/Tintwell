@@ -87,6 +87,45 @@ fn working_on_another_computer() {
 
 #[cfg(unix)]
 #[test]
+fn one_login_is_enough_for_a_host() {
+    let mut t = Test::new("one-login", "a.txt", "");
+    t.use_plain_shell();
+    let program = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ssh");
+    t.change(|w, _, _| w.use_ssh(program, "/dev/null".into()));
+    let logins = t.folder.canonicalize().unwrap().join("logins");
+    let connect = |t: &mut Test| {
+        t.keys("ctrl-alt-o");
+        t.type_text(&format!("once:{}", logins.display()));
+        t.keys("enter");
+        t.wait("a folder", |t| t.browsing() && t.offered().iter().any(|n| n == "../"));
+        t.keys("escape");
+    };
+    connect(&mut t);
+    for _ in 0..2 {
+        t.keys("ctrl-shift-`");
+        t.wait("a remote shell", |t| t.screen().contains("Welcome to once"));
+    }
+    // Another folder, by choosing the host again, also while a file from there is open.
+    let file = t.folder.canonicalize().unwrap().join("a.txt").display().to_string();
+    t.keys("ctrl-alt-b");
+    t.wait("the folder", |t| t.browsing());
+    t.type_text(&file);
+    t.keys("enter");
+    t.wait("the file", |t| t.titles().len() == 2);
+    connect(&mut t);
+    assert_eq!(t.on_disk("logins"), "login\n");
+    assert_eq!(t.terminals(), 2, "and the terminals stay");
+    t.keys("ctrl-alt-d");
+    t.wait("the end of the login", |t| t.work(|w, _| w.remote_host().is_none()));
+    t.keys("ctrl-alt-o");
+    t.type_text(&format!("once:{}", logins.display()));
+    t.keys("enter");
+    t.wait("the host again", |t| t.work(|w, _| w.remote_host().is_some()));
+    assert_eq!(t.on_disk("logins"), "login\nlogin\n", "after disconnecting it is needed again");
+}
+
+#[cfg(unix)]
+#[test]
 fn saved_hosts() {
     let mut t = Test::new("hosts", "a.txt", "");
     let host = t.folder.canonicalize().unwrap().join("host");
@@ -275,4 +314,43 @@ fn a_real_saved_password() {
     t.keys("ctrl-alt-o enter");
     t.wait("an answer", |t| t.browsing() || !t.notices().is_empty());
     assert_eq!(t.notices(), [""; 0]);
+}
+
+/// Logs in once with `SSH_ANSWER`, and then opens terminals and folders, and the host again. Which logins
+/// there really were is in the log of the server.
+#[cfg(unix)]
+#[test]
+#[ignore = "needs an SSH server that asks"]
+fn a_real_login_is_asked_for_once() {
+    let mut t = Test::new("real-login", "a.txt", "");
+    t.use_plain_shell();
+    let program = PathBuf::from(std::env::var("SSH_PROGRAM").unwrap());
+    let host = std::env::var("SSH_HOST").unwrap();
+    t.change(|w, _, _| w.use_ssh(program, "/dev/null".into()));
+    t.keys("ctrl-alt-o");
+    t.type_text(&host);
+    t.keys("enter");
+    t.wait("a question", |t| t.screen().contains("(yes/no") || t.screen().contains("pass"));
+    if t.screen().contains("(yes/no") {
+        t.type_text("yes");
+        t.keys("enter");
+    }
+    t.wait("the question", |t| t.screen().contains("pass"));
+    t.type_text(&std::env::var("SSH_ANSWER").unwrap());
+    t.keys("enter");
+    t.wait("the home folder", |t| t.browsing());
+    t.keys("escape");
+    for number in 1..4 {
+        t.keys("ctrl-shift-`");
+        t.type_text("echo again-$((40+2))");
+        t.keys("enter");
+        t.wait("another remote shell", |t| t.screen().contains("again-42") || t.screen().contains("pass"));
+        assert!(!t.screen().contains("pass"), "terminal {number} asks: {}", t.screen());
+    }
+    let terminals = t.terminals();
+    t.keys("ctrl-alt-o");
+    t.type_text(&host);
+    t.keys("enter");
+    t.wait("the folder again", |t| t.browsing() || t.terminals() > terminals);
+    assert_eq!(t.terminals(), terminals, "it asks again: {}", t.screen());
 }

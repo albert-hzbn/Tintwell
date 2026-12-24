@@ -226,7 +226,7 @@ impl Workspace {
         self.place(id, target, side, window, cx);
     }
 
-    fn drop_file(
+    pub(crate) fn drop_file(
         &mut self,
         path: PathBuf,
         target: TabId,

@@ -88,6 +88,18 @@ fn right_click_menu() {
 }
 
 #[test]
+fn right_clicks_in_fields() {
+    let mut t = Test::new("field-menu", "a.txt", "one two\n");
+    t.set_clipboard("two");
+    t.keys("ctrl-f");
+    t.screenshot();
+    t.choose(200., TOP + 20., "Paste");
+    t.screenshot();
+    t.keys("enter escape");
+    assert_eq!(t.selected(), "two", "the text was pasted into the field and found");
+}
+
+#[test]
 fn palette_and_other_lists() {
     let mut t = Test::new("palette", "a.rs", "fn a() {}\nlast\n");
     std::fs::create_dir(t.folder.join("sub")).unwrap();

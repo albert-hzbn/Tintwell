@@ -1,6 +1,7 @@
 //! A terminal running the user's shell. Alacritty's library does the emulation; this file connects
 //! it to the window.
 
+mod clipboard;
 mod colors;
 mod element;
 mod keys;
@@ -26,15 +27,12 @@ use alacritty_terminal::{
 };
 use futures::{StreamExt, channel::mpsc};
 use gpui::{
-    App, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point,
-    Render, ScrollEvent, Styled, Window, div, px,
+    App, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyDownEvent,
+    Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, Render,
+    ScrollEvent, Styled, Window, div, px,
 };
 
-use crate::{
-    editor_view::{Copy, Paste},
-    theme,
-};
+use crate::theme;
 
 #[derive(Clone)]
 struct Listener(mpsc::UnboundedSender<Event>);
@@ -82,6 +80,8 @@ pub enum TerminalEvent {
     TitleChanged,
     /// The shell ended.
     Closed,
+    /// A right click at a place in the window.
+    MenuWanted(Point<Pixels>),
 }
 
 pub struct TerminalView {
@@ -218,18 +218,6 @@ impl TerminalView {
         cx.notify();
     }
 
-    /// Types text as pasted, which shells do not run before Enter is pressed.
-    pub fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        let bracketed = self.term.lock().mode().contains(TermMode::BRACKETED_PASTE);
-        let text = text.replace("\r\n", "\r").replace('\n', "\r");
-        // The text must not be able to end the paste itself.
-        let text = text.replace('\x1b', "");
-        self.type_bytes(
-            if bracketed { format!("\x1b[200~{text}\x1b[201~").into_bytes() } else { text.into_bytes() },
-            cx,
-        );
-    }
-
     /// Pastes text and presses Enter.
     pub fn run(&mut self, text: &str, cx: &mut Context<Self>) {
         self.paste_text(text.trim_end(), cx);
@@ -259,19 +247,10 @@ impl TerminalView {
         (self.size.columns, self.size.lines)
     }
 
-    fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = self.term.lock().selection_to_string().filter(|t| !t.is_empty()) {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-        }
-    }
-
-    fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.paste_text(&text, cx);
-        }
-    }
-
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.copied_or_pasted(&event.keystroke, cx) {
+            return cx.stop_propagation();
+        }
         let app_cursor = self.term.lock().mode().contains(TermMode::APP_CURSOR);
         if let Some(bytes) = key_bytes(&event.keystroke, app_cursor) {
             self.type_bytes(bytes, cx);
@@ -386,10 +365,14 @@ impl Render for TerminalView {
             .font(theme::code_font())
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::select_all))
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.selecting = false))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::middle_click))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::right_click))
             .on_scroll(cx.listener(Self::scroll))
             .child(TerminalElement(cx.entity()))
     }

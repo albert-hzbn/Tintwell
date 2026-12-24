@@ -50,6 +50,31 @@ impl Test {
         self.click(x, y, 1, Modifiers::default());
     }
 
+    /// Presses another button than the left one.
+    pub fn press(&mut self, button: MouseButton, x: f32, y: f32) {
+        let (position, modifiers) = (point(px(x), px(y)), Modifiers::default());
+        self.event(PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        }));
+        self.event(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: 1 }));
+    }
+
+    /// Opens the menu of what is at a place, and chooses an entry of it.
+    pub fn choose(&mut self, x: f32, y: f32, entry: &str) {
+        self.press(MouseButton::Right, x, y);
+        for _ in 0..40 {
+            self.keys("down");
+            if self.menu().expect("a menu").1 == Some(entry) {
+                return self.keys("enter");
+            }
+        }
+        panic!("the menu does not offer {entry}, or not now");
+    }
+
     pub fn drag(&mut self, from: (f32, f32), to: (f32, f32), click_count: usize) {
         let (button, modifiers) = (MouseButton::Left, Modifiers::default());
         let position = point(px(from.0), px(from.1));

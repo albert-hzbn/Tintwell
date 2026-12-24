@@ -26,6 +26,22 @@ fn clipboard_and_several_cursors() {
 }
 
 #[test]
+fn lines_and_nothing_are_copied_well() {
+    let mut t = Test::new("copy-lines", "a.txt", "one\r\ntwo\r\n");
+    // A line that was not selected goes above the current one, and not into it.
+    t.keys("ctrl-c down right ctrl-v");
+    assert_eq!(t.text(), "one\r\none\r\ntwo\r\n");
+    assert_eq!(t.position(), (2, 1), "the cursor stays in its line");
+    // From another program, with other line breaks.
+    t.set_clipboard("x\ny");
+    t.keys("ctrl-v");
+    assert_eq!(t.text(), "one\r\none\r\ntx\r\nywo\r\n");
+    // Nothing to copy or cut leaves the clipboard alone.
+    t.keys("ctrl-n ctrl-c ctrl-x");
+    assert_eq!(t.clipboard(), "x\ny");
+}
+
+#[test]
 fn the_mouse_finds_the_right_text() {
     let mut t = Test::new("mouse", "a.txt", "alpha beta\n\tgamma delta\n");
     // Line 2 is 20 to 40 pixels below the tabs. Far to the right means the end of the line.
@@ -121,4 +137,72 @@ fn problems_are_underlined() {
     let image = t.screenshot();
     let red = image.pixels().filter(|p| p.0[0] > 200 && p.0[1] < 130 && p.0[2] < 130).count();
     assert!(red > 20, "no error underline was drawn");
+}
+
+/// Turns wrapping on for a window that is 900 pixels wide.
+fn wrapped(name: &str, content: &str) -> Test {
+    let mut t = Test::new(name, "a.txt", content);
+    t.keys("alt-z");
+    t.draw();
+    t
+}
+
+#[test]
+fn long_lines_are_wrapped() {
+    let long = "    ".to_owned() + &"seven77 ".repeat(40);
+    let mut t = wrapped("wrap", &format!("{long}\nshort\n"));
+    t.screenshot();
+    // Down and up go by rows, and keep the column.
+    t.keys("ctrl-home end");
+    let (line, end) = t.position();
+    assert!(line == 0 && (50..200).contains(&end), "the end of the row, not of the line: {end}");
+    t.keys("end");
+    assert_eq!(t.position(), (0, long.len() as u32), "then that of the line");
+    t.keys("ctrl-home right right right right right right down");
+    let (line, second) = t.position();
+    assert_eq!(line, 0);
+    assert!(second > end, "{second}");
+    t.keys("home");
+    let start = t.position().1;
+    assert!(start > end && start <= second && long[start as usize..].starts_with("seven77"), "{start}");
+    assert_eq!(second, start + 2, "rows start under the text of the line");
+    t.keys("right right up");
+    assert_eq!(t.position(), (0, 6));
+    t.keys("ctrl-end up");
+    assert_eq!(t.position(), (1, 0));
+    t.keys("up");
+    assert_eq!(t.position().0, 0);
+    assert!(t.position().1 > second, "the last row of the long line");
+    // The mouse finds the second row, and what is right of its end.
+    t.click_at(890., TOP + 33.);
+    let clicked = t.position();
+    assert!(clicked.0 == 0 && clicked.1 > second, "{clicked:?}");
+    t.keys("x");
+    assert_eq!(t.text().find('x'), Some(clicked.1 as usize));
+    t.keys("ctrl-z alt-z");
+    t.click_at(300., TOP + 33.);
+    assert_eq!(t.position().0, 1, "one row for each line again");
+}
+
+#[test]
+fn one_very_long_line_can_be_read_to_its_end() {
+    let mut t = wrapped("wrap-long", &"\twörter 👋 und mehr ".repeat(800));
+    t.keys("ctrl-end");
+    let end = t.position();
+    t.screenshot();
+    let mut last = end;
+    // Never stuck, and never back.
+    for _ in 0..60 {
+        t.keys("up");
+        assert!(t.position() < last, "{last:?}");
+        last = t.position();
+    }
+    t.keys("pageup pageup pagedown shift-pagedown");
+    assert!(!t.selected().is_empty());
+    t.keys("ctrl-home");
+    t.draw();
+    t.wheel((300., TOP + 100.), -100_000., false);
+    t.draw();
+    t.click_at(870., TOP + 11.);
+    assert!(end.1 - t.position().1 < 200, "scrolled to the last row: {:?} of {end:?}", t.position());
 }

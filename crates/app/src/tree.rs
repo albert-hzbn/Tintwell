@@ -1,26 +1,50 @@
 //! The files of the opened folder, beside the text. Folders are read when they are opened, so the
 //! size of a project does not matter.
 
+pub(crate) mod root;
+
+pub use root::Root;
+pub(crate) use root::{Entry, move_to_trash};
+
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
 use gpui::{
-    AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, Render, ScrollStrategy,
-    SharedString, Task, UniformListScrollHandle, Window, actions, div, prelude::*, px, uniform_list,
+    Action, AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, MouseButton,
+    MouseDownEvent, Pixels, Point, Render, ScrollStrategy, SharedString, Task, UniformListScrollHandle,
+    Window, actions, div, prelude::*, px, uniform_list,
 };
 
 use crate::{
+    context_menus,
+    editor_view::{Copy, Cut, Paste},
     icons,
-    ssh::{self, Connection, SshError},
+    ssh::SshError,
     theme,
     workspace::split::{self, DraggedFile},
 };
 
 actions!(tree, [Next, Previous, First, Last, Expand, Collapse, Confirm, Leave]);
+// Those that its menu has too.
+actions!(
+    tree,
+    [
+        NewFileHere,
+        NewFolderHere,
+        OpenBeside,
+        OpenInTerminal,
+        RevealEntry,
+        CopyEntryPath,
+        CopyEntryRelativePath,
+        Rename,
+        DeleteEntry,
+        CollapseAll,
+        Refresh,
+    ]
+);
 
 const CONTEXT: &str = "FileTree";
 
@@ -33,65 +57,7 @@ pub fn bind_keys(cx: &mut App) {
     crate::bind(cx, "left", Box::new(Collapse), CONTEXT);
     crate::bind(cx, "enter", Box::new(Confirm), CONTEXT);
     crate::bind(cx, "escape", Box::new(Leave), CONTEXT);
-}
-
-/// The folder that is shown.
-#[derive(Clone)]
-pub enum Root {
-    Local(PathBuf),
-    Remote(Arc<Connection>, String),
-}
-
-impl Root {
-    fn path(&self) -> PathBuf {
-        match self {
-            Root::Local(path) => path.clone(),
-            Root::Remote(_, path) => path.into(),
-        }
-    }
-
-    fn is_same_place(&self, other: &Root) -> bool {
-        match (self, other) {
-            (Root::Local(a), Root::Local(b)) => a == b,
-            (Root::Remote(a, p), Root::Remote(b, q)) => a.host == b.host && p == q,
-            _ => false,
-        }
-    }
-
-    fn join(&self, folder: &Path, name: &str) -> PathBuf {
-        match self {
-            Root::Local(_) => folder.join(name),
-            // Always with slashes, whatever this computer uses.
-            Root::Remote(..) => ssh::join(&folder.to_string_lossy(), name).into(),
-        }
-    }
-
-    /// What is in a folder, other folders first.
-    fn list(&self, folder: &Path) -> Result<Vec<Entry>, SshError> {
-        let mut entries = vec![];
-        match self {
-            Root::Local(_) => {
-                for entry in std::fs::read_dir(folder)?.flatten() {
-                    let path = entry.path();
-                    // Follows links, unlike the type in the entry.
-                    let is_folder = path.is_dir();
-                    entries.push(Entry { name: crate::workspace::name(&path), path, is_folder });
-                }
-            }
-            Root::Remote(connection, _) => {
-                for name in connection.list(&folder.to_string_lossy())?.1 {
-                    let (name, is_folder) = match name.strip_suffix('/') {
-                        Some(name) => (name.to_owned(), true),
-                        None => (name, false),
-                    };
-                    entries.push(Entry { path: self.join(folder, &name), name, is_folder });
-                }
-            }
-        }
-        entries.retain(|e| e.name != ".git" && e.name != ".DS_Store");
-        entries.sort_by_cached_key(|e| (!e.is_folder, e.name.to_lowercase(), e.name.clone()));
-        Ok(entries)
-    }
+    context_menus::bind_tree_keys(cx);
 }
 
 /// By the custom of Unix, which many programs follow on other systems too.
@@ -99,19 +65,33 @@ pub(crate) fn is_hidden(name: &str) -> bool {
     name.starts_with('.')
 }
 
-#[derive(Clone, PartialEq)]
-struct Entry {
-    name: String,
-    path: PathBuf,
-    is_folder: bool,
-}
-
 struct Row {
     entry: Entry,
     depth: usize,
 }
 
+/// What the user wants with a file or folder, which the window does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Wish {
+    NewFile,
+    NewFolder,
+    OpenBeside,
+    OpenInTerminal,
+    Reveal,
+    Cut,
+    Copy,
+    Paste,
+    CopyPath,
+    CopyRelativePath,
+    Rename,
+    Delete,
+}
+
 pub enum TreeEvent {
+    /// The entry is the selected one, or else the folder that is shown.
+    Wanted(Wish),
+    /// A right click at a place in the window.
+    MenuWanted(Point<Pixels>),
     Open(PathBuf),
     Failed(SshError),
     /// Show or hide what has a name with a dot in front.
@@ -129,6 +109,8 @@ pub struct FileTree {
     /// The lines on screen, following from the above.
     rows: Vec<Row>,
     selected: Option<PathBuf>,
+    /// Should be on screen as soon as it is among the rows.
+    revealed: Option<PathBuf>,
     /// The file in the active tab.
     current: Option<PathBuf>,
     /// Changes when another folder is opened, so that late answers about the old one are ignored.
@@ -155,6 +137,7 @@ impl FileTree {
             shows_hidden: true,
             rows: vec![],
             selected: None,
+            revealed: None,
             current: None,
             generation: 0,
             refreshing: None,
@@ -206,6 +189,103 @@ impl FileTree {
         if self.folders.get(folder).is_some_and(|entries| entries.iter().all(|e| e.path != path)) {
             self.read(vec![folder.into()], cx).detach();
         }
+    }
+
+    pub(crate) fn root(&self) -> Option<&Root> {
+        self.root.as_ref()
+    }
+
+    /// What the menu and its shortcuts are about: the selected entry, or else the folder that is shown.
+    pub(crate) fn target(&self) -> Option<Entry> {
+        if let Some(row) = self.selected_row() {
+            return Some(self.rows[row].entry.clone());
+        }
+        let path = self.root.as_ref()?.path();
+        Some(Entry { name: crate::workspace::name(&path), path, is_folder: true })
+    }
+
+    /// Whether a command of the menu can be used for what is selected.
+    pub(crate) fn can_do(&self, action: &dyn Action) -> bool {
+        let action = action.as_any();
+        let selected = self.selected_row().map(|row| &self.rows[row].entry);
+        if action.is::<OpenBeside>() {
+            selected.is_some_and(|entry| !entry.is_folder)
+        } else if action.is::<RevealEntry>() {
+            self.is_local()
+        } else if action.is::<Cut>()
+            || action.is::<Copy>()
+            || action.is::<Rename>()
+            || action.is::<DeleteEntry>()
+            || action.is::<CopyEntryRelativePath>()
+        {
+            selected.is_some()
+        } else {
+            self.root.is_some()
+        }
+    }
+
+    /// Opens the folders around a file or folder and selects it.
+    pub(crate) fn reveal(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let Some(root) = self.root.as_ref().map(Root::path) else { return };
+        if !path.starts_with(&root) || path == root {
+            return;
+        }
+        let around = path.ancestors().skip(1).take_while(|folder| *folder != root).map(PathBuf::from);
+        let mut folders: Vec<_> = around.collect();
+        self.expanded.extend(folders.iter().cloned());
+        folders.push(root);
+        folders.reverse();
+        self.selected = Some(path.clone());
+        self.revealed = Some(path);
+        self.update_rows(cx);
+        self.read(folders, cx).detach();
+    }
+
+    /// Keeps folders open that have another name or place now.
+    pub(crate) fn note_moved(&mut self, from: &Path, to: &Path, cx: &mut Context<Self>) {
+        let moved = |path: &PathBuf| {
+            let inside = path.strip_prefix(from).ok()?;
+            Some(if inside.as_os_str().is_empty() { to.to_owned() } else { to.join(inside) })
+        };
+        let mut open: Vec<_> = self.expanded.iter().filter_map(moved).collect();
+        open.sort();
+        self.expanded.retain(|path| !path.starts_with(from));
+        self.expanded.extend(open.iter().cloned());
+        self.read(open, cx).detach();
+    }
+
+    /// Reads a folder again in which something was changed.
+    pub(crate) fn note_changed(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        if self.folders.contains_key(&folder) {
+            self.read(vec![folder], cx).detach();
+        }
+    }
+
+    fn collapse_all(&mut self, cx: &mut Context<Self>) {
+        self.expanded.clear();
+        self.selected = None;
+        self.update_rows(cx);
+    }
+
+    fn wish(&self, action: &dyn Action, wish: Wish, cx: &mut Context<Self>) {
+        if self.can_do(action) {
+            cx.emit(TreeEvent::Wanted(wish));
+        }
+    }
+
+    /// Selects what was clicked, or nothing beside the entries, and asks for the menu.
+    fn right_click(
+        &mut self,
+        path: Option<PathBuf>,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus, cx);
+        self.selected = path;
+        cx.stop_propagation();
+        cx.emit(TreeEvent::MenuWanted(event.position));
+        cx.notify();
     }
 
     /// Reads all folders on screen again.
@@ -273,6 +353,11 @@ impl FileTree {
                 self.rows.push(row);
             }
         }
+        let at = self.revealed.as_ref().and_then(|p| self.rows.iter().position(|r| r.entry.path == *p));
+        if let Some(at) = at {
+            self.revealed = None;
+            self.scroll.scroll_to_item(at, ScrollStrategy::Nearest);
+        }
         cx.notify();
     }
 
@@ -339,6 +424,7 @@ impl FileTree {
     fn render_row(&self, index: usize, focused: bool, cx: &mut Context<Self>) -> AnyElement {
         let Row { entry, depth } = &self.rows[index];
         let path = entry.path.clone();
+        let clicked = path.clone();
         let selected = self.selected.as_ref() == Some(&entry.path);
         let (icon, color) = match (entry.is_folder, self.expanded.contains(&entry.path)) {
             (false, _) => (icons::FILE, icons::file_color(&entry.path)),
@@ -365,7 +451,8 @@ impl FileTree {
             .pr_1()
             .rounded_md()
             .hover(|row| row.bg(theme::hover()))
-            .when(self.current.as_ref() == Some(&entry.path), |row| row.bg(theme::hover()))
+            // Without the focus, while the menu is open, it still shows what that is about.
+            .when(selected || self.current.as_ref() == Some(&entry.path), |row| row.bg(theme::hover()))
             .when(selected && focused, |row| row.bg(theme::selection()))
             .child(icons::icon(icon, theme::scaled(16.), color))
             .child(div().flex_1().min_w_0().truncate().child(entry.name.clone()));
@@ -382,6 +469,12 @@ impl FileTree {
                 let dragged = DraggedFile { path: entry.path.clone(), title: entry.name.clone().into() };
                 row.on_drag(dragged, split::drawn)
             })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event, window, cx| {
+                    this.right_click(Some(clicked.clone()), event, window, cx)
+                }),
+            )
             .on_click(cx.listener(move |this, _, window, cx| {
                 window.focus(&this.focus, cx);
                 this.selected = Some(path.clone());
@@ -420,9 +513,27 @@ impl Render for FileTree {
                 .map(|i| this.render_row(i, focused, cx))
                 .collect::<Vec<_>>()
         });
-        div()
-            .key_context(CONTEXT)
-            .track_focus(&self.focus)
+        let mut root = div().key_context(CONTEXT);
+        macro_rules! wishes {
+            ($($action:ident => $wish:ident),* $(,)?) => {
+                $(root = root.on_action(
+                    cx.listener(|this, action: &$action, _, cx| this.wish(action, Wish::$wish, cx)),
+                );)*
+            };
+        }
+        wishes! {
+            NewFileHere => NewFile, NewFolderHere => NewFolder, OpenBeside => OpenBeside,
+            OpenInTerminal => OpenInTerminal, RevealEntry => Reveal, Cut => Cut, Copy => Copy, Paste => Paste,
+            CopyEntryPath => CopyPath, CopyEntryRelativePath => CopyRelativePath, Rename => Rename,
+            DeleteEntry => Delete,
+        }
+        root.track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &CollapseAll, _, cx| this.collapse_all(cx)))
+            .on_action(cx.listener(|this, _: &Refresh, _, cx| this.refresh(cx)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event, window, cx| this.right_click(None, event, window, cx)),
+            )
             .on_action(cx.listener(|this, _: &Next, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &Previous, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &First, _, cx| this.select(0, cx)))

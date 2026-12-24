@@ -103,9 +103,9 @@ impl EntityInputHandler for EditorView {
         let range = Self::from_utf16(&text, &range);
         let drawn = self.drawn.as_ref()?;
         let line_height = self.line_height();
-        let line = text.rope().byte_to_line(range.start);
-        let row = drawn.lines.get(line.checked_sub(drawn.first)?)?;
-        let y = drawn.bounds.top() + line_height * (line as f64 - self.top) as f32;
+        let index = drawn.lines.partition_point(|row| row.start() <= range.start).checked_sub(1)?;
+        let row = &drawn.lines[index];
+        let y = drawn.bounds.top() + line_height * (index as f64 - drawn.above) as f32;
         let left = drawn.text_left - self.left;
         Some(Bounds::from_corners(
             point(left + row.x(range.start), y),

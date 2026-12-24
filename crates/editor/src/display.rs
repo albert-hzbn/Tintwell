@@ -2,6 +2,8 @@
 
 use std::ops::Range;
 
+use unicode_segmentation::UnicodeSegmentation;
+
 /// Longer lines are cut on screen, since shaping them would stall every frame. Editing them works.
 const MAX_BYTES: usize = 20_000;
 
@@ -80,6 +82,11 @@ impl DisplayLine {
             }
             _ => offset.min(self.len),
         }
+    }
+
+    /// The start of the letter before a place in the displayed text.
+    pub fn before(&self, display: usize) -> usize {
+        self.text[..display].grapheme_indices(true).next_back().map_or(0, |(at, _)| at)
     }
 
     pub fn range_to_display(&self, range: Range<usize>) -> Range<usize> {

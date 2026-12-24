@@ -44,6 +44,11 @@ impl Workspace {
         self.change_settings(Settings { line_numbers, ..self.settings.clone() }, cx);
     }
 
+    pub(super) fn toggle_word_wrap(&mut self, _: &ToggleWordWrap, _: &mut Window, cx: &mut Context<Self>) {
+        let word_wrap = !self.settings.word_wrap;
+        self.change_settings(Settings { word_wrap, ..self.settings.clone() }, cx);
+    }
+
     pub(crate) fn toggle_hidden_files(&mut self, cx: &mut Context<Self>) {
         let hidden_files = !self.settings.hidden_files;
         self.change_settings(Settings { hidden_files, ..self.settings.clone() }, cx);
@@ -67,6 +72,7 @@ impl Workspace {
         for tab in &self.tabs {
             tab.editor.update(cx, |e, _| {
                 e.line_numbers = new.line_numbers;
+                e.word_wrap = new.word_wrap;
                 e.set_tab_size(new.tab_size);
             });
         }

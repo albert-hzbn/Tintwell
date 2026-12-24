@@ -2,11 +2,12 @@
 
 use editor::Selection;
 use gpui::{
-    Bounds, Context, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollEvent, Window, point,
-    px, size,
+    Bounds, Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent,
+    Window, point, px, size,
 };
 
 use super::{EditorEvent, EditorView};
+use crate::{clipboard, menu::ShowFieldMenu};
 
 /// Keys for moving and typing, the same as in VS Code. Menu items bring their own keys.
 /// Of the scroll bar.
@@ -16,8 +17,8 @@ impl EditorView {
     /// The text offset nearest to a point in the window.
     pub(super) fn offset_at(&self, position: Point<Pixels>) -> Option<usize> {
         let drawn = self.drawn.as_ref()?;
-        let line = self.top + ((position.y - drawn.bounds.top()) / self.line_height()) as f64;
-        let index = (line.max(0.) as usize).saturating_sub(drawn.first);
+        let row = drawn.above + ((position.y - drawn.bounds.top()) / self.line_height()) as f64;
+        let index = row.max(0.) as usize;
         let line = drawn.lines.get(index).or(drawn.lines.last())?;
         let offset = line.offset(position.x - drawn.text_left + self.left);
         Some(offset.min(self.editor.buffer().len()))
@@ -71,8 +72,35 @@ impl EditorView {
         {
             self.editor.select(vec![Selection::cursor(at)]);
         }
-        cx.emit(EditorEvent::MenuWanted(event.position));
+        if self.single_line {
+            // Fields are in many places, and all have the same menu.
+            window.dispatch_action(Box::new(ShowFieldMenu(event.position)), cx);
+        } else {
+            cx.emit(EditorEvent::MenuWanted(event.position));
+        }
         cx.notify();
+    }
+
+    pub(super) fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.editor.selections().iter().any(|s| !s.is_empty());
+        if self.drag.take().is_some() && selected && !self.masked {
+            clipboard::offer_selection(self.editor.copy(), cx);
+        }
+    }
+
+    /// Pastes what is selected, here or in another program, where the mouse is.
+    pub(super) fn middle_click(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(text), Some(at)) = (clipboard::selection(cx), self.offset_at(event.position)) else {
+            return;
+        };
+        window.focus(&self.focus, cx);
+        self.editor.select(vec![Selection::cursor(at)]);
+        self.paste_text(&text, false, cx);
     }
 
     pub(super) fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -98,30 +126,41 @@ impl EditorView {
     /// Where the part of the scroll bar is that can be moved, if not all lines fit.
     pub(super) fn scroll_bar(&self) -> Option<Bounds<Pixels>> {
         let bounds = self.drawn.as_ref()?.bounds;
-        let last = self.editor.buffer().snapshot().rope().len_lines().saturating_sub(1) as f32;
+        let all = self.drawn.as_ref()?.all_rows;
         let rows = bounds.size.height / self.line_height();
-        if self.single_line || self.is_cell || last + 1. <= rows {
+        if self.single_line || self.is_cell || all <= rows {
             return None;
         }
-        let height = (bounds.size.height * (rows / (last + rows))).max(px(28.));
-        let top = bounds.top() + (bounds.size.height - height) * (self.top as f32 / last).min(1.);
+        let height = (bounds.size.height * (rows / (all - 1. + rows))).max(px(28.));
+        let place = (self.top / self.scroll_end()).min(1.) as f32;
+        let top = bounds.top() + (bounds.size.height - height) * place;
         Some(Bounds::new(point(bounds.right() - px(BAR_WIDTH), top), size(px(BAR_WIDTH), height)))
+    }
+
+    /// What `top` is at most, about.
+    fn scroll_end(&self) -> f64 {
+        let lines = self.editor.buffer().snapshot().rope().len_lines();
+        // The last line may have many rows, and be the only one.
+        if self.wrap_width.is_some() { lines as f64 } else { (lines - 1).max(1) as f64 }
     }
 
     fn drag_bar(&mut self, y: Pixels, cx: &mut Context<Self>) {
         let (Some(bar), Some(grabbed), Some(drawn)) = (self.scroll_bar(), self.grabbed, &self.drawn) else {
             return;
         };
-        let last = self.editor.buffer().snapshot().rope().len_lines().saturating_sub(1) as f64;
         let room = drawn.bounds.size.height - bar.size.height;
-        self.top = ((y - grabbed - drawn.bounds.top()) / room).clamp(0., 1.) as f64 * last;
+        self.top = ((y - grabbed - drawn.bounds.top()) / room).clamp(0., 1.) as f64 * self.scroll_end();
         cx.notify();
     }
 
-    pub(super) fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         let delta = event.delta.pixel_delta(self.line_height());
         if !self.is_cell {
-            self.top -= (delta.y / self.line_height()) as f64;
+            let rows = -(delta.y / self.line_height()) as f64;
+            self.top = match self.wrapping(window) {
+                Some(wrapping) => wrapping.moved(self.top, rows),
+                None => self.top + rows,
+            };
         }
         self.left -= delta.x;
         cx.notify();

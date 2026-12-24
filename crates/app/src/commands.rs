@@ -1,4 +1,4 @@
-//! Every command that has a menu entry, with its shortcut. The menu bar, the right-click menu, the
+//! Every command that has a menu entry, with its shortcut. The menu bar, the right-click menus, the
 //! command palette and the key bindings all come from this one table, so they cannot disagree.
 
 use editor::{Editor, Side};
@@ -20,9 +20,15 @@ actions!(
         SaveAll,
         Revert,
         CopyPath,
+        CopyRelativePath,
+        ShowInTree,
         RevealFile,
         CloseTab,
         CloseAllTabs,
+        CloseOtherTabs,
+        CloseTabsToTheRight,
+        CloseTabsToTheLeft,
+        CloseSavedTabs,
         ReopenClosedTab,
         Quit,
         Find,
@@ -49,6 +55,7 @@ actions!(
         MinimizeWindow,
         MaximizeWindow,
         ToggleLineNumbers,
+        ToggleWordWrap,
         ToggleStatusBar,
         ToggleHiddenFiles,
         KeyboardShortcuts,
@@ -58,6 +65,8 @@ actions!(
         NextTerminal,
         ClearTerminal,
         CloseTerminal,
+        CloseOtherTerminals,
+        CloseAllTerminals,
         RunInTerminal,
         ConnectToHost,
         BrowseHost,
@@ -176,10 +185,16 @@ pub fn menus() -> Vec<Menu> {
                 }
                 OUTSIDE_TERMINAL {
                     "Copy Path", "secondary-k p" => CopyPath;
+                    "Copy Relative Path", "secondary-k shift-p" => CopyRelativePath;
+                    "Show in File Tree", "secondary-k l" => ShowInTree;
                     "Show in File Manager", "secondary-k r" => RevealFile;
                 }
                 OUTSIDE_TERMINAL {
                     "Close Tab", "secondary-w" => CloseTab;
+                    "Close Other Tabs", "secondary-k t" => CloseOtherTabs;
+                    "Close Tabs to the Right", "secondary-k right" => CloseTabsToTheRight;
+                    "Close Tabs to the Left", "secondary-k left" => CloseTabsToTheLeft;
+                    "Close Saved Tabs", "secondary-k w" => CloseSavedTabs;
                     "Close All Tabs", "secondary-k secondary-w" => CloseAllTabs;
                     "Reopen Closed Tab", "secondary-shift-t" => ReopenClosedTab;
                 }
@@ -286,6 +301,7 @@ pub fn menus() -> Vec<Menu> {
                     "Maximize or Restore Window", "secondary-k up" => MaximizeWindow;
                 }
                 OUTSIDE_TERMINAL {
+                    "Word Wrap", "alt-z" => ToggleWordWrap;
                     "Hidden Files", "secondary-k h" => ToggleHiddenFiles;
                     "Line Numbers", "secondary-k n" => ToggleLineNumbers;
                     "Status Bar", "secondary-k b" => ToggleStatusBar;
@@ -330,6 +346,8 @@ pub fn menus() -> Vec<Menu> {
                 ANYWHERE {
                     "Clear Terminal", "secondary-shift-backspace" => ClearTerminal;
                     "Close Terminal", "secondary-shift-w" => CloseTerminal;
+                    "Close Other Terminals", "secondary-alt-w" => CloseOtherTerminals;
+                    "Close All Terminals", "secondary-alt-x" => CloseAllTerminals;
                 }
             },
         },
@@ -389,28 +407,6 @@ pub fn menus() -> Vec<Menu> {
     menus
 }
 
-/// What a right click on text offers.
-pub fn context_menu() -> Vec<Entry> {
-    let names = [
-        &["Cut", "Copy", "Paste"][..],
-        &["Select All", "Select All Occurrences", "Toggle Line Comment"],
-        &["Edit with AI…", "Explain", "Run Line or Selection"],
-        &["Command Palette…"],
-    ];
-    let mut all: Vec<_> = menus().into_iter().flat_map(|m| m.entries).collect();
-    let mut entries = vec![];
-    for name in names.join(&"") {
-        if name.is_empty() {
-            entries.push(Entry::Separator);
-        } else if let Some(at) =
-            all.iter().position(|e| matches!(e, Entry::Command { name: n, .. } if *n == name))
-        {
-            entries.push(all.swap_remove(at));
-        }
-    }
-    entries
-}
-
 pub fn bind_keys(cx: &mut App) {
     // Second shortcuts come first, because menus show the binding that was added last.
     crate::bind(cx, "f1", Box::new(CommandPalette), OUTSIDE_TERMINAL);
@@ -418,6 +414,7 @@ pub fn bind_keys(cx: &mut App) {
     crate::bind(cx, "secondary-shift-c", Box::new(Copy), "Terminal");
     crate::bind(cx, "secondary-shift-v", Box::new(Paste), "Terminal");
     crate::bind(cx, "shift-insert", Box::new(Paste), "Terminal");
+    crate::bind(cx, "ctrl-insert", Box::new(Copy), "Terminal");
     if cfg!(target_os = "macos") {
         crate::bind(cx, "cmd-c", Box::new(Copy), "Terminal");
         crate::bind(cx, "cmd-v", Box::new(Paste), "Terminal");
@@ -442,6 +439,9 @@ pub fn bind_keys(cx: &mut App) {
 
 /// The shortcut as people write it, such as "Ctrl+K Ctrl+S".
 pub fn shortcut_text(keys: &str) -> String {
+    if keys.is_empty() {
+        return String::new();
+    }
     let mac = cfg!(target_os = "macos");
     let one = |chord: &str| {
         // A trailing "--" is Ctrl and the minus key.

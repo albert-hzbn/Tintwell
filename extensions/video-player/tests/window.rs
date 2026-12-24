@@ -56,8 +56,8 @@ fn adding_it_and_playing() {
     t.keys("left");
     t.wait("the start", |t| time(t) == 0 && picture(t) == first);
     t.drag((450., 660.), (300., 660.), 1);
-    let at = time(&mut t);
-    assert!((400..1000).contains(&at), "{at}");
+    // Under load, the answer to where the mouse went down may still be on its way.
+    t.wait("the place", |t| (400..1000).contains(&time(t)));
     t.wait("the picture", |t| picture(t) != first);
     // The button on the left plays it to its end.
     t.drag((36., 660.), (36., 660.), 1);

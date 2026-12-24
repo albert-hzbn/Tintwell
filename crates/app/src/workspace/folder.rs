@@ -8,11 +8,12 @@ use gpui::{
 };
 
 use crate::{
-    commands::{BrowseHost, OpenFolder, ToggleFileTree},
+    commands::{BrowseHost, OpenFolder, ShowInTree, ToggleFileTree},
+    context_menus::Clicked,
     problem::Severity,
     theme,
     tree::{FileTree, Root, TreeEvent},
-    workspace::{NoticeAction, Workspace},
+    workspace::{NoticeAction, Place, Workspace},
 };
 
 pub(crate) struct Sidebar {
@@ -31,6 +32,8 @@ impl Sidebar {
             TreeEvent::Open(path) => this.open_remote(path.to_string_lossy().into_owned(), window, cx),
             TreeEvent::Failed(error) => this.remote_error("Cannot show the folder", error, cx),
             TreeEvent::ToggleHidden => this.toggle_hidden_files(cx),
+            TreeEvent::Wanted(wish) => this.do_in_tree(*wish, window, cx),
+            TreeEvent::MenuWanted(at) => this.show_context_menu(Clicked::Tree, *at, window, cx),
             TreeEvent::Left => window.focus(&this.focus_handle(cx), cx),
         });
         // Other programs may have changed something. Hosts are only asked when the user wants it.
@@ -149,6 +152,27 @@ impl Workspace {
         }
     }
 
+    /// Whether the active file is on the computer that the window works on, inside the folder that is open.
+    pub(crate) fn path_in_folder(&self) -> Option<PathBuf> {
+        let is_remote = match self.active_place() {
+            Place::Remote(_) => true,
+            Place::Viewed(viewed) => viewed.remote.is_some(),
+            Place::Local(_) | Place::New => false,
+        };
+        let root = match self.remote_root() {
+            Some(root) if is_remote => root.path(),
+            None if !is_remote => self.folder.clone(),
+            _ => return None,
+        };
+        self.current_path()?.strip_prefix(root).ok().map(PathBuf::from)
+    }
+
+    fn show_in_tree(&mut self, _: &ShowInTree, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(_), Some(path)) = (self.path_in_folder(), self.current_path()) else { return };
+        self.show_tree(window, cx);
+        self.sidebar.tree.update(cx, |t, cx| t.reveal(path, cx));
+    }
+
     pub(crate) fn is_tree_local(&self, cx: &gpui::App) -> bool {
         self.sidebar.tree.read(cx).is_local()
     }
@@ -169,6 +193,8 @@ impl Workspace {
     }
 
     pub(crate) fn folder_actions(root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
-        root.on_action(cx.listener(Self::ask_for_folder)).on_action(cx.listener(Self::toggle_tree))
+        root.on_action(cx.listener(Self::ask_for_folder))
+            .on_action(cx.listener(Self::toggle_tree))
+            .on_action(cx.listener(Self::show_in_tree))
     }
 }

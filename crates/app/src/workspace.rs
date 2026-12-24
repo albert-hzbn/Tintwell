@@ -21,6 +21,7 @@ mod options;
 mod saving;
 mod status_bar;
 mod tabs;
+mod tree_files;
 
 pub use data::{data_folder, take_old_data};
 use notices::Notice;
@@ -44,6 +45,7 @@ use crate::{
     settings::Settings,
     ssh::RemoteFile,
     theme::{self, Theme},
+    tree::{Entry, Root},
     unsaved::Unsaved,
     viewer::Viewer,
     workspace::assistant::{Assistant, Chosen},
@@ -54,6 +56,7 @@ use crate::{
     workspace::panels::Panels,
     workspace::remote::Remote,
     workspace::split::{Expected, Layout, Side},
+    workspace::tree_files::{Carried, Naming, Removal},
 };
 
 /// Tells the tab of a preview from the one with the text.
@@ -153,6 +156,10 @@ pub(crate) enum Picking {
     RemoteFolder(String, Vec<String>),
     /// Where to save a text on the host.
     RemotePlace(oneshot::Sender<String>),
+    /// The name of something in the tree.
+    TreeName(Naming),
+    /// Whether something in the tree should really go, and in which ways it can.
+    TreeDelete(Root, Entry, Vec<Removal>),
 }
 
 struct OpenPicker {
@@ -188,6 +195,8 @@ pub struct Workspace {
     picker: Option<OpenPicker>,
     pub(crate) panels: Panels,
     pub(crate) sidebar: Sidebar,
+    /// Files that were copied or cut in the tree.
+    carried: Option<Carried>,
     pub(crate) assistant: Assistant,
     pub(crate) remote: Remote,
     pub(crate) zoom: f32,
@@ -249,6 +258,7 @@ impl Workspace {
             picker: None,
             panels: Panels::default(),
             sidebar,
+            carried: None,
             assistant,
             remote: Remote::default(),
             zoom: 1.,

@@ -11,11 +11,14 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 
 ## crates/app
 
+- `src/clipboard.rs`: Copying and pasting, also with what is selected on Linux, which the middle mouse button pastes.
 - `src/commands.rs`: Every command that has a menu entry, with its shortcut.
+- `src/context_menus.rs`: What a right click offers, for each thing in the window that has such a menu.
 - `src/editor_view/element.rs`: Drawing the text, its lines, colors and cursors.
 - `src/editor_view/marks.rs`: Problems and matches that are marked in the text.
 - `src/editor_view/mouse.rs`: Clicking, dragging and scrolling.
 - `src/editor_view/typing.rs`: What the system's input methods need, also for composing characters.
+- `src/editor_view/wrapping.rs`: Rows of long lines, which go on below when words are wrapped.
 - `src/editor_view.rs`: Draws an `Editor` and turns input into commands.
 - `src/file.rs`: Reading and saving files without losing anything.
 - `src/form/drawing.rs`: How fields, pictures and explanations look.
@@ -35,12 +38,14 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/preferences.rs`: The settings dialog.
 - `src/problem.rs`: What is wrong with a text, and how serious messages are.
 - `src/settings.rs`: Choices that are remembered, in a JSON file that may also be edited by hand.
+- `src/ssh/changes.rs`: Creating, renaming, copying and deleting files and folders on a host.
 - `src/ssh/config.rs`: What `~/.ssh/config` says about hosts.
 - `src/ssh/files.rs`: Files and folders on a host: listing, reading and saving.
 - `src/ssh/paths.rs`: Paths on hosts, which always have slashes.
 - `src/ssh/session.rs`: A shell on the host that stays and answers one question after the other.
 - `src/ssh/tests.rs`: Files and logins on a stand-in for a host, which runs the commands on this computer.
 - `src/ssh.rs`: Files on other computers, through the `ssh` program.
+- `src/terminal/clipboard.rs`: Copying from the terminal and pasting into it, by keyboard, mouse and menu.
 - `src/terminal/colors.rs`: The colors of the terminal, from the theme.
 - `src/terminal/element.rs`: Drawing the grid of letters.
 - `src/terminal/keys.rs`: What programs in the terminal get for each key.
@@ -48,6 +53,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/terminal.rs`: A terminal running the user's shell.
 - `src/theme.rs`: Fonts, and the colors of the chosen theme.
 - `src/themes.rs`: The color themes of VS Code.
+- `src/tree/root.rs`: The folder that the tree shows, here or on a host, and changing the files in it.
 - `src/tree.rs`: The files of the opened folder, beside the text.
 - `src/unsaved.rs`: The question about unsaved changes, asked once for all files that are about to be closed.
 - `src/viewer/forms.rs`: Forms and notebooks, which an extension describes and the editor draws.
@@ -81,6 +87,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/workspace/start.rs`: What an empty new file shows until something is typed.
 - `src/workspace/status_bar.rs`: The bar at the bottom.
 - `src/workspace/tabs.rs`: Tabs: adding, showing, moving, and what is in each of them.
+- `src/workspace/tree_files.rs`: What the menu of the file tree does: creating, renaming, copying, moving and deleting files, here, on hosts and between them.
 - `src/workspace.rs`: The window: open files in tabs, and their status.
 - `tests/dialogs.rs`: Everything that asks something: file dialogs and questions about unsaved changes.
 - `tests/window/assistant.rs`: Asking a model and editing with it, with a stand-in for its server.

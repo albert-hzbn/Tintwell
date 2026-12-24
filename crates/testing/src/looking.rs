@@ -73,10 +73,19 @@ impl Test {
         self.work(|w, _| w.terminal_count())
     }
 
+    pub fn clipboard(&mut self) -> String {
+        self.cx.update(|cx| cx.read_from_clipboard()).and_then(|c| c.text()).unwrap_or_default()
+    }
+
+    /// Puts a text on the clipboard, as another program would.
+    pub fn set_clipboard(&mut self, text: &str) {
+        self.cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned())));
+    }
+
     /// Copies, and returns the clipboard.
     pub fn copied(&mut self) -> String {
         self.keys("ctrl-c");
-        self.cx.update(|cx| cx.read_from_clipboard()).and_then(|c| c.text()).unwrap_or_default()
+        self.clipboard()
     }
 
     /// A picture of the window, twice as large as its pixels.

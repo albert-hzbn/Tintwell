@@ -1,6 +1,6 @@
 //! Drawing the text, its lines, colors and cursors.
 
-use std::ops::Range;
+use std::{ops::Range, rc::Rc};
 
 use editor::DisplayLine;
 use gpui::{
@@ -10,44 +10,66 @@ use gpui::{
 };
 use syntax::Kind;
 
-use super::{EditorEvent, EditorView, mouse::BAR_WIDTH};
+use super::{
+    EditorEvent, EditorView,
+    mouse::BAR_WIDTH,
+    wrapping::{Row, closest},
+};
 use crate::theme;
 
 /// What the last frame showed, for finding the text under the mouse.
 pub(super) struct Drawn {
     pub(super) bounds: Bounds<Pixels>,
     pub(super) text_left: Pixels,
-    pub(super) first: usize,
+    /// Rows between the first of `lines` and the top of the view.
+    pub(super) above: f64,
     pub(super) lines: Vec<DrawnLine>,
+    /// How many rows the whole text has, about if lines are wrapped.
+    pub(super) all_rows: f32,
 }
 
+/// One row, which is a whole line unless that is wrapped.
 pub(super) struct DrawnLine {
+    /// Where the line starts, and where this row does.
+    line_start: usize,
     start: usize,
-    display: DisplayLine,
+    display: Rc<DisplayLine>,
+    row: Row,
     shaped: ShapedLine,
 }
 
 impl DrawnLine {
+    pub(super) fn start(&self) -> usize {
+        self.start
+    }
+
     pub(super) fn x(&self, offset: usize) -> Pixels {
-        self.shaped.x_for_index(self.display.to_display(offset.saturating_sub(self.start)))
+        let Range { start, end } = self.row.shown;
+        let index = self.display.to_display(offset.saturating_sub(self.line_start)).clamp(start, end);
+        self.row.indent + self.shaped.x_for_index(index - start)
+    }
+
+    fn right(&self) -> Pixels {
+        self.row.indent + self.shaped.width()
     }
 
     pub(super) fn offset(&self, x: Pixels) -> usize {
-        // A placeholder is longer than the empty text it stands for.
-        let index = self.shaped.closest_index_for_x(x).min(self.display.text.len());
-        self.start + self.display.from_display(index)
+        self.line_start + self.display.from_display(closest(&self.shaped, &self.display, &self.row, x))
     }
 }
 
 pub(super) struct EditorElement(pub(super) Entity<EditorView>);
 
 pub(super) struct Frame {
-    first: usize,
+    /// The lines of the text that are drawn.
+    shown: Range<usize>,
+    above: f64,
     lines: Vec<DrawnLine>,
-    numbers: Vec<ShapedLine>,
+    /// Line numbers, and the row of each.
+    numbers: Vec<(usize, ShapedLine)>,
     text_left: Pixels,
-    top: f64,
     left: Pixels,
+    all_rows: f32,
 }
 
 impl Element for EditorElement {
@@ -92,7 +114,7 @@ impl Element for EditorElement {
                 let top = bounds.top() + view.line_height() * line;
                 cx.emit(EditorEvent::Reveal(top..top + view.line_height()));
             }
-            view.colors.show(frame.first..frame.first + frame.lines.len());
+            view.colors.show(frame.shown.clone());
             view.color(cx);
             frame
         })
@@ -115,13 +137,13 @@ impl Element for EditorElement {
         let line_height = view.line_height();
         let (single_line, is_cell) = (view.single_line, view.is_cell);
         let selections = view.editor.selections().to_vec();
-        let end = frame.lines.last().map_or(0, |l| l.start + l.display.text.len());
+        let end = frame.lines.last().map_or(0, |l| l.line_start + l.display.text.len());
         let begin = frame.lines.first().map_or(0, |l| l.start);
         let from = view.matches.partition_point(|m| m.end < begin);
         let to = view.matches.partition_point(|m| m.start <= end);
         let matches = view.matches[from.min(to)..to].to_vec();
 
-        let y = |index: usize| bounds.top() + line_height * ((frame.first + index) as f64 - frame.top) as f32;
+        let y = |index: usize| bounds.top() + line_height * (index as f64 - frame.above) as f32;
         let across = |y| Bounds::new(point(bounds.left(), y), size(bounds.size.width, line_height));
         let text_area =
             Bounds::from_corners(point(frame.text_left - px(4.), bounds.top()), bounds.bottom_right());
@@ -153,7 +175,8 @@ impl Element for EditorElement {
                     let left = line.x(range.start);
                     // A selected line break shows as a little extra width.
                     let right = match next {
-                        Some(next) if range.end >= next => line.shaped.width() + px(6.),
+                        Some(next) if range.end >= next && line.row.is_last => line.right() + px(6.),
+                        Some(next) if range.end >= next => line.right(),
                         _ => line.x(range.end),
                     };
                     let area = Bounds::from_corners(
@@ -163,8 +186,14 @@ impl Element for EditorElement {
                     window.paint_quad(fill(area, color));
                 }
                 // Missing glyphs are drawn as boxes, so errors here only concern the GPU atlas.
-                let _ =
-                    line.shaped.paint(point(origin, y(i)), line_height, TextAlign::Left, None, window, cx);
+                let _ = line.shaped.paint(
+                    point(origin + line.row.indent, y(i)),
+                    line_height,
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
             }
             for (i, line) in frame.lines.iter().enumerate().filter(|_| focused) {
                 let next = frame.lines.get(i + 1).map(|l| l.start);
@@ -174,15 +203,15 @@ impl Element for EditorElement {
                 }
             }
         });
-        for (i, number) in frame.numbers.iter().enumerate() {
-            let at = point(frame.text_left - px(16.) - number.width(), y(i));
+        for (i, number) in &frame.numbers {
+            let at = point(frame.text_left - px(16.) - number.width(), y(*i));
             let _ = number.paint(at, line_height, TextAlign::Left, None, window, cx);
         }
 
-        let (first, text_left) = (frame.first, frame.text_left);
+        let (above, text_left, all_rows) = (frame.above, frame.text_left, frame.all_rows);
         let lines = std::mem::take(&mut frame.lines);
         let bar = self.0.update(cx, |view, _| {
-            view.drawn = Some(Drawn { bounds, text_left, first, lines });
+            view.drawn = Some(Drawn { bounds, text_left, above, lines, all_rows });
             view.scroll_bar().map(|bar| (bar, view.grabbed.is_some()))
         });
         if let Some((bar, is_grabbed)) = bar {
@@ -205,15 +234,6 @@ impl EditorView {
         let rows = (bounds.size.height / line_height) as f64;
         let cursor = self.editor.newest().head;
         let cursor_line = rope.byte_to_line(cursor);
-        if self.is_cell {
-            self.top = 0.;
-        } else if self.reveal {
-            let line = cursor_line as f64;
-            self.top = self.top.min(line).max(line + 1. - rows.max(1.));
-        }
-        // Allow scrolling until only the last line is left, as VS Code does.
-        self.top = self.top.clamp(0., (count - 1) as f64);
-
         let style = window.text_style();
         let font_size = px(self.font_size() * self.zoom);
         let run = |len: usize, color: Hsla| TextRun {
@@ -228,6 +248,16 @@ impl EditorView {
             window.text_system().shape_line(SharedString::from(text), font_size, runs, None)
         };
 
+        let digits = count.to_string().len().max(3);
+        let widest = shape(window, "0".repeat(digits), &[run(digits, style.color)]);
+        let gutter = if self.line_numbers { widest.width() + px(32.) } else { px(6.) };
+        let text_left = bounds.left() + gutter;
+        let width = bounds.right() - text_left;
+        // The scroll bar and the cursor at the end of a row need some space.
+        let wraps = self.word_wrap && !self.single_line && !self.is_cell;
+        self.wrap_width = wraps.then(|| (width - px(BAR_WIDTH + 4.)).max(px(40.)));
+        self.scroll_into_place(rows, window);
+
         self.resolve_marks();
         let mut first = self.top as usize;
         let mut last = (first + rows.ceil() as usize + 1).min(count);
@@ -238,9 +268,15 @@ impl EditorView {
             last = ((seen.bottom() - bounds.top()) / line_height).max(0.).ceil() as usize;
             (first, last) = (first.min(count), last.clamp(first.min(count), count));
         }
-        let mut lines = vec![];
+        let wrapping = self.wrapping(window);
+        let mut above = if self.is_cell { -(first as f64) } else { self.top - first as f64 };
+        let mut lines: Vec<DrawnLine> = vec![];
         let mut numbers = vec![];
         for index in first..last {
+            if wrapping.is_some() && lines.len() as f64 > above + rows + 1. {
+                last = index;
+                break;
+            }
             let start = rope.line_to_byte(index);
             let content = rope.line(index).to_string();
             let content = content.trim_end_matches(['\n', '\r']);
@@ -278,30 +314,92 @@ impl EditorView {
             } else {
                 shape(window, display.text.clone(), &runs)
             };
-            lines.push(DrawnLine { start, display, shaped });
+            let top_row = lines.len();
+            if let Some(wrapping) = &wrapping {
+                let parts = wrapping.rows(&display);
+                // What is above the view is left out, since a line may have hundreds of rows.
+                let mut hidden = 0;
+                if index == first {
+                    above *= parts.len() as f64;
+                    hidden = above as usize;
+                    above = above.fract();
+                }
+                let room = (rows + above).ceil() as usize + 1;
+                let (display, line_start) = (Rc::new(display), start);
+                let mut cursor = shaped.cursor();
+                for (i, row) in parts.into_iter().enumerate().take(hidden + room) {
+                    let shaped = cursor.take_until(row.shown.end);
+                    if i >= hidden {
+                        let start = start + display.from_display(row.shown.start);
+                        lines.push(DrawnLine { line_start, start, display: display.clone(), row, shaped });
+                    }
+                }
+                if hidden > 0 {
+                    continue;
+                }
+            } else {
+                let row = Row { shown: 0..display.text.len(), indent: px(0.), is_last: true };
+                lines.push(DrawnLine { line_start: start, start, display: Rc::new(display), row, shaped });
+            }
 
             let number = (index + 1).to_string();
             let color = if index == cursor_line { theme::text() } else { theme::line_number() };
             if self.line_numbers {
                 let runs = [run(number.len(), color.into())];
-                numbers.push(shape(window, number, &runs));
+                numbers.push((top_row, shape(window, number, &runs)));
             }
         }
 
-        let digits = count.to_string().len().max(3);
-        let widest = shape(window, "0".repeat(digits), &[run(digits, style.color)]);
-        let gutter = if self.line_numbers { widest.width() + px(32.) } else { px(6.) };
-        let text_left = bounds.left() + gutter;
-        let width = bounds.right() - text_left;
         if std::mem::take(&mut self.reveal)
+            && !wraps
             && let Some(line) = cursor_line.checked_sub(first).and_then(|i| lines.get(i))
         {
             let x = line.x(cursor);
             self.left = self.left.min(x).max(x + px(24.) - width);
         }
         let widest = lines.iter().map(|l| l.shaped.width()).fold(px(0.), Pixels::max);
-        self.left = self.left.min(widest - width / 2.).max(px(0.));
-        Frame { first, lines, numbers, text_left, top: self.top, left: self.left }
+        self.left = if wraps { px(0.) } else { self.left.min(widest - width / 2.).max(px(0.)) };
+        // While all rows are in view, they are counted.
+        let all_rows = match &wrapping {
+            Some(_) if self.top == 0. && last == count && lines.len() as f64 <= rows => lines.len() as f32,
+            Some(wrapping) => wrapping.estimate().max(rows as f32 + 1.),
+            None => count as f32,
+        };
+        Frame { shown: first..last, above, lines, numbers, text_left, left: self.left, all_rows }
+    }
+
+    /// Keeps the view within the text, and moves it to the cursor if that is wanted.
+    fn scroll_into_place(&mut self, rows: f64, window: &Window) {
+        let text = self.editor.snapshot();
+        let last = text.rope().len_lines() - 1;
+        let cursor = self.editor.newest().head;
+        if self.is_cell {
+            self.top = 0.;
+        } else if let Some(wrapping) = self.wrapping(window) {
+            let line = (self.top.max(0.) as usize).min(last);
+            let height = wrapping.height(line);
+            // While its line gets longer, the row at the top stays where it is.
+            if self.top_rows.0 == line && self.top_rows.1 != height {
+                let row = (self.top - line as f64) * self.top_rows.1 as f64;
+                self.top = line as f64 + row.min(height as f64 - 1.) / height as f64;
+            }
+            if self.reveal {
+                let place = wrapping.place(cursor);
+                self.top = self.top.min(place).max(wrapping.moved(place, 1. - rows.max(1.)));
+            }
+            // Until only the last row is left.
+            let end = last as f64 + 1. - 1. / wrapping.height(last) as f64;
+            self.top = self.top.clamp(0., end);
+            let line = self.top as usize;
+            self.top_rows = (line, wrapping.height(line));
+        } else {
+            if self.reveal {
+                let line = text.rope().byte_to_line(cursor) as f64;
+                self.top = self.top.min(line).max(line + 1. - rows.max(1.));
+            }
+            // Allow scrolling until only the last line is left, as VS Code does.
+            self.top = self.top.clamp(0., last as f64);
+        }
     }
 }
 

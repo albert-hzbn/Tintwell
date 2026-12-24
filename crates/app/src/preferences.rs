@@ -88,6 +88,7 @@ enum Row {
     Font(SharedString),
     Theme(&'static Theme),
     LineNumbers,
+    WordWrap,
     StatusBar,
     HiddenFiles,
     TabSize,
@@ -182,7 +183,9 @@ impl Preferences {
                 rows.into_iter().chain(fonts.into_iter().map(Row::Font)).collect()
             }
             Section::Themes => theme::all().map(Row::Theme).collect(),
-            Section::Editor => vec![Row::LineNumbers, Row::StatusBar, Row::TabSize, Row::HiddenFiles],
+            Section::Editor => {
+                vec![Row::LineNumbers, Row::StatusBar, Row::TabSize, Row::HiddenFiles, Row::WordWrap]
+            }
             Section::Extensions => {
                 let extensions = self.extensions.iter().cloned().map(Row::Extension);
                 extensions.chain([Row::AddFromFolder]).collect()
@@ -217,7 +220,7 @@ impl Preferences {
 
     /// The name of a row, what it is about, and how it is changed.
     fn describe(&self, row: &Row) -> (SharedString, SharedString, Control) {
-        let Settings { fonts, line_numbers, status_bar, hidden_files, tab_size } = &self.settings;
+        let Settings { fonts, line_numbers, word_wrap, status_bar, hidden_files, tab_size } = &self.settings;
         let kind = |theme: &Theme| match (theme.high, theme.light) {
             (true, _) => "high contrast",
             (_, true) => "light",
@@ -240,6 +243,9 @@ impl Preferences {
                 (theme.label.into(), kind(theme).into(), Control::Chosen(self.is_chosen(row)))
             }
             Row::LineNumbers => ("Line numbers".into(), "".into(), Control::Switch(*line_numbers)),
+            Row::WordWrap => {
+                ("Word wrap".into(), "long lines go on in the next row".into(), Control::Switch(*word_wrap))
+            }
             Row::StatusBar => ("Status bar".into(), "".into(), Control::Switch(*status_bar)),
             Row::HiddenFiles => (
                 "Hidden files".into(),
@@ -287,6 +293,7 @@ impl Preferences {
             Row::Font(name) => self.settings.fonts.family = name.to_string(),
             Row::Theme(theme) => return cx.emit(PreferencesEvent::ThemeChosen(theme)),
             Row::LineNumbers => self.settings.line_numbers ^= true,
+            Row::WordWrap => self.settings.word_wrap ^= true,
             Row::StatusBar => self.settings.status_bar ^= true,
             Row::HiddenFiles => self.settings.hidden_files ^= true,
             Row::Extension(listed) => return self.press_extension(listed, cx),
@@ -317,6 +324,7 @@ impl Preferences {
             Row::WindowSize => settings.fonts.window_size += by,
             Row::TabSize => settings.tab_size = settings.tab_size.saturating_add_signed(by as isize),
             Row::LineNumbers => settings.line_numbers = by > 0.,
+            Row::WordWrap => settings.word_wrap = by > 0.,
             Row::StatusBar => settings.status_bar = by > 0.,
             Row::HiddenFiles => settings.hidden_files = by > 0.,
             _ => return,

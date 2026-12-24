@@ -3,8 +3,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, CursorStyle, FontWeight, IntoElement, MouseButton, SharedString, div,
-    prelude::*, px,
+    AnyElement, Context, CursorStyle, FontWeight, IntoElement, MouseButton, SharedString, div, prelude::*, px,
 };
 
 use super::{LeaveAssistant, Send, Turn};
@@ -159,7 +158,7 @@ impl Workspace {
                                 .justify_end()
                                 .gap_1()
                                 .child(button(id("copy"), "Copy").on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()));
+                                    crate::clipboard::copy(copied.to_string(), cx);
                                 }))
                                 .child(button(id("insert"), "Insert").on_click(
                                     cx.listener(move |t, _, w, cx| t.insert_code(&inserted, w, cx)),
@@ -172,7 +171,7 @@ impl Workspace {
         let whole = turn.answer.clone();
         let copy = (!working && !whole.is_empty()).then(|| {
             div().flex().child(button(("copy-answer", index), "Copy answer").on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(whole.clone()));
+                crate::clipboard::copy(whole.clone(), cx);
             }))
         });
         div()

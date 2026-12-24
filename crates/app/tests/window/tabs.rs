@@ -133,3 +133,37 @@ fn window_buttons() {
     t.click_at(880., 13.);
     assert_eq!(t.text(), "x");
 }
+
+#[test]
+fn closing_several_tabs() {
+    let mut t = Test::new("close-tabs", "a.txt", "a\n");
+    for name in ["b.txt", "c.txt", "d.txt", "e.txt"] {
+        std::fs::write(t.folder.join(name), name).unwrap();
+        t.open(name);
+    }
+    // The menu is about the tab that was clicked, which is the third.
+    let (x, y) = (300., TOP - 18.);
+    t.press(gpui::MouseButton::Right, x, y);
+    t.screenshot();
+    assert_eq!(t.text(), "c.txt");
+    t.keys("escape");
+    t.choose(x, y, "Close Tabs to the Right");
+    assert_eq!(t.titles(), ["a.txt", "b.txt", "c.txt"]);
+    t.choose(x, y, "Copy Relative Path");
+    assert_eq!(t.clipboard(), "c.txt");
+    t.choose(x, y, "Close Tabs to the Left");
+    assert_eq!(t.titles(), ["c.txt"]);
+    t.open("a.txt");
+    t.open("b.txt");
+    t.keys("x ctrl-k w");
+    assert_eq!(t.titles(), ["b.txt •"], "only what is saved goes");
+    t.open("a.txt");
+    // Those with changes ask first.
+    t.keys("ctrl-k t");
+    assert!(t.work(|w, _| w.question().is_some()));
+    t.keys("escape");
+    assert_eq!(t.titles().len(), 2);
+    t.open("b.txt");
+    t.keys("ctrl-k t");
+    assert_eq!(t.titles(), ["b.txt •"]);
+}

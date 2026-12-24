@@ -96,6 +96,10 @@ impl Workspace {
                     let _ = sender.send(text.to_owned());
                 }
             }
+            (Picking::TreeName(naming), _) => self.tree_named(naming, text, window, cx),
+            (Picking::TreeDelete(root, entry, ways), Some(index)) => {
+                self.remove_in_tree(root, entry, ways[index], window, cx)
+            }
             (Picking::Instruction, _) => self.edit_with_ai(text.to_owned(), window, cx),
             (Picking::Line, _) => {
                 let mut parts = text.split(':').map(|n| n.trim().parse::<usize>().unwrap_or(0));

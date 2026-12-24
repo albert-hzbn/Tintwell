@@ -18,6 +18,12 @@ Look at `ToggleHiddenFiles` as an example.
 `every_menu_entry_works_and_so_does_its_shortcut` checks that no shortcuts collide and that each one arrives. Commands on
 the text itself, such as "Upper Case", are functions of `Editor` in `crates/editor/src/lines.rs`.
 
+## An entry of a right-click menu
+
+`crates/app/src/context_menus.rs` has what each thing in the window offers. Commands of the menu bar are named there as they are
+called in it. Those that only the tree has are actions in `crates/app/src/tree.rs`, with their shortcuts in the same table, and
+`crates/app/src/workspace/tree_files.rs` does the work. `Test::choose` opens such a menu and picks an entry.
+
 ## A setting
 
 Look at `hidden_files` as an example.

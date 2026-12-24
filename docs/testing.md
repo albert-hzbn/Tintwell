@@ -62,6 +62,7 @@ They are `#[ignore]`d and say what they need. Run one with `-- --ignored`, for e
 
 ```sh
 SSH_PROGRAM=/usr/bin/ssh SSH_HOST=me@host cargo test -p app --test window a_real_ssh_server -- --ignored
+SSH_PROGRAM=/usr/bin/ssh SSH_HOST=me@host SSH_ANSWER=passphrase cargo test -p app --test window a_real_login -- --ignored
 REAL_MODEL=name cargo test -p app --test window a_real_local_model -- --ignored    # with LM Studio running
 PDF=/path/to/file.pdf cargo test -p pdf-reader --test window -- --ignored
 ```

@@ -7,12 +7,14 @@ use std::{
 
 use editor::Editor;
 use gpui::{
-    AnyElement, App, Context, Entity, Focusable, IntoElement, MouseButton, Window, div, prelude::*, px,
+    AnyElement, App, Context, Entity, Focusable, IntoElement, MouseButton, MouseDownEvent, Window, div,
+    prelude::*, px,
 };
 use text::Buffer;
 
 use super::{PREVIEW, Place, Tab, TabId, Workspace, name, split};
 use crate::{
+    context_menus::Clicked,
     editor_view::{EditorEvent, EditorView},
     file::{self},
     icons,
@@ -29,6 +31,7 @@ impl Workspace {
         let editor = cx.new(|cx| EditorView::new(Editor::new(Buffer::new(text)), cx));
         editor.update(cx, |e, cx| {
             e.line_numbers = self.settings.line_numbers;
+            e.word_wrap = self.settings.word_wrap;
             e.set_tab_size(self.settings.tab_size);
             e.set_zoom(self.zoom, cx);
         });
@@ -42,7 +45,7 @@ impl Workspace {
                 }
                 cx.notify();
             }
-            EditorEvent::MenuWanted(at) => this.show_context_menu(*at, window, cx),
+            EditorEvent::MenuWanted(at) => this.show_context_menu(Clicked::Text, *at, window, cx),
             EditorEvent::Reveal(_) => {}
         });
         let title = match &file {
@@ -366,6 +369,15 @@ impl Workspace {
                     MouseButton::Middle,
                     cx.listener(move |this, _, window, cx| this.close_tabs(vec![id], window, cx)),
                 )
+                // The commands in the menu are about the active tab, so this one becomes it.
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.activate_tab(id, window, cx);
+                        this.show_context_menu(Clicked::Tab, event.position, window, cx);
+                    }),
+                )
         });
         let tabs: Vec<_> = tabs.collect();
         div()
@@ -375,6 +387,12 @@ impl Workspace {
             .flex()
             .overflow_x_scroll()
             .bg(theme::panel())
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.show_context_menu(Clicked::TabRow, event.position, window, cx)
+                }),
+            )
             .children(tabs)
             .child(div().flex_1().h_full().border_b_1().border_color(theme::border()))
     }

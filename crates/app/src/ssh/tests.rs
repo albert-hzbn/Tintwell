@@ -159,3 +159,27 @@ fn reasons_leave_out_what_was_typed() {
     assert_eq!(reason(screen), Some("Connection closed by 10.0.0.1 port 22"));
     assert_eq!(reason("Code: 123456\n"), None);
 }
+
+#[test]
+fn files_change_places_but_replace_nothing() {
+    let (folder, connection) = host("changes");
+    let at = |name: &str| folder.join(name).to_str().unwrap().to_owned();
+    let odd = at("it's -a \"$HOME\" *");
+    connection.write_new(&odd, b"\0one".to_vec(), true).unwrap();
+    assert_eq!(fs::read(&odd).unwrap(), b"\0one");
+    assert_eq!(fs::metadata(&odd).unwrap().permissions().mode() & 0o100, 0o100);
+    assert_eq!(connection.write_new(&odd, vec![], false), Err(SshError::Exists));
+    connection.create_folder(&at("in")).unwrap();
+    assert_eq!(connection.create_folder(&at("in")), Err(SshError::Exists));
+    // Not into the folder, as `mv` alone would do.
+    assert_eq!(connection.rename(&odd, &at("in")), Err(SshError::Exists));
+    connection.rename(&odd, &at("in/b")).unwrap();
+    connection.copy(&at("in"), &at("in copy")).unwrap();
+    assert_eq!(connection.copy(&at("in"), &at("in copy")), Err(SshError::Exists));
+    assert_eq!(fs::read(at("in copy/b")).unwrap(), b"\0one");
+    assert!(connection.is_folder(&at("in")).unwrap() && !connection.is_folder(&at("in/b")).unwrap());
+    connection.delete(&at("in/b")).unwrap();
+    assert!(folder.join("in").exists() && !folder.join("in/b").exists());
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 2, "no temporary files stay");
+    fs::remove_dir_all(folder).unwrap();
+}

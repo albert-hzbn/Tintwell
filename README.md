@@ -97,9 +97,14 @@ pictures, videos, things in space, forms or notebooks, nothing else. They run wi
 
 ## Settings
 
-File > Settings (`Ctrl+,`) has the font and its size, the size of menus and lists, themes, line numbers, the status bar, the
+File > Settings (`Ctrl+,`) has the font and its size, the size of menus and lists, themes, line numbers, word wrap, the status bar, the
 tab size and extensions, and opens the files for SSH hosts and AI models. Changes count at once. They are kept in
 `settings.json` in the editor's data folder, which can be edited too, under VS Code's names where it has the same setting.
+
+## Word wrap
+
+View > Word Wrap (`Alt+Z`), also in the right-click menu of a text, lets long lines go on in the next row. It is remembered.
+The arrow keys, Home and End then go by rows; pressed again, Home and End go to the ends of the line. The text itself does not change.
 
 ## Themes
 
@@ -116,9 +121,24 @@ language in the status bar changes it. The grammars come from the
 
 ## Terminal
 
-Ctrl+` shows it. Keys that programs in it need, such as Ctrl+C and Alt+F, go to the program
-inside. The shortcuts for tabs, zoom, AI and the terminal itself still work there. Copy and paste are Ctrl+Shift+C and
-Ctrl+Shift+V.
+Ctrl+` shows it. Keys that programs in it need, such as Alt+F, go to the program inside. The shortcuts for tabs, zoom,
+AI and the terminal itself still work there.
+
+`Ctrl+V` and `Ctrl+Shift+V` paste, also into a shell on an SSH host. `Ctrl+Shift+C` copies, and so does `Ctrl+C` while something
+is selected; otherwise it stops the program as usual. On Linux the middle mouse button pastes what is selected. In Vim, use
+`Ctrl+Q` where you would press `Ctrl+V` to select a block.
+
+## Right click
+
+Texts, tabs, the space beside the tabs, the file tree, the terminal and its tabs, fields, and what extensions show each
+have a menu of their own.
+
+- **Tabs:** close this one, the others, those to the right or left, the saved ones or all, copy the path, show the file in the
+  tree, or split the view. Tabs with unsaved changes ask first.
+- **File tree:** create, rename, cut, copy, paste and delete files and folders, open them to the side or in a terminal, and copy
+  their paths. It works the same on SSH hosts. A file copied here can be pasted on a host and the other way round: copy
+  it, connect or disconnect, and paste. Files copied in a file manager can be pasted if it also copies their paths as text. Pasting
+  never replaces a file. On this computer, Delete offers the trash first; on a host there is only deleting for good.
 
 ## SSH
 
@@ -158,6 +178,10 @@ Only `host` is required:
 the better choice**: any program you run and any backup can read it. The editor keeps the file readable for you
 alone, gives the password only to `ssh` and only for that host's own question, and does not send this file to AI
 models. A saved password needs OpenSSH 8.4 or later. If it is wrong, `ssh` asks in the terminal as usual.
+
+One login is enough for a host: new terminals, other folders and choosing the host again use it until you disconnect or
+close the window. If a new terminal asks again, the server allows few sessions for each login (`MaxSessions` in its
+`sshd_config`), which only its administrator can change. An `ssh` that you type yourself is a login of its own.
 
 A login may take ten minutes, also behind a jump host, and a connection survives
 about three minutes without a network. The host needs nothing but a POSIX shell with the usual tools.

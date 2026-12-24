@@ -15,6 +15,7 @@ use gpui::{AppContext, Context, Entity, Focusable, InteractiveElement, PathPromp
 
 use crate::{
     commands::{OpenPreview, ShowExtensions},
+    context_menus::Clicked,
     kernel::{self, Kernel},
     picker::{Picker, PickerItem},
     preferences::Listed,
@@ -400,7 +401,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         match event {
-            ViewerEvent::MenuWanted(at) => self.show_context_menu(*at, window, cx),
+            ViewerEvent::MenuWanted(at) => {
+                // The cells of a notebook are texts.
+                let cells = self.active_viewer().is_some_and(|v| v.read(cx).notebook().is_some());
+                let clicked = if cells { Clicked::Text } else { Clicked::Pages };
+                self.show_context_menu(clicked, *at, window, cx)
+            }
             ViewerEvent::TextReady => self.text_ready(id, cx),
             ViewerEvent::Fill(fill) => self.fill_form(id, fill, window, cx),
             ViewerEvent::Start(start) => self.start_kernel(id, start, cx),

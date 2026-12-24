@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use futures::channel::oneshot;
 use gpui::{Context, Entity, Focusable, Task, Window, prelude::*};
 
-use super::{Place, TabId, Workspace, short_folder};
+use super::{Place, Tab, TabId, Workspace, short_folder};
 use crate::{
     commands::*,
     unsaved::{Answer, Unsaved, UnsavedFile},
@@ -20,6 +20,17 @@ impl Workspace {
         self.close_tabs(self.tabs.iter().map(|t| t.id).collect(), window, cx);
     }
 
+    /// Closes the tabs for which this is true, given their places in the row.
+    pub(super) fn close_where(
+        &mut self,
+        closes: impl Fn(usize, &Tab) -> bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ids = self.tabs.iter().enumerate().filter(|(i, tab)| closes(*i, tab)).map(|(_, tab)| tab.id);
+        self.close_tabs(ids.collect(), window, cx);
+    }
+
     pub(super) fn close_tabs(&mut self, ids: Vec<TabId>, window: &mut Window, cx: &mut Context<Self>) {
         let allowed = self.confirm_losing(ids.clone(), false, window, cx);
         cx.spawn_in(window, async move |this, cx| {
@@ -32,7 +43,7 @@ impl Workspace {
         .detach();
     }
 
-    fn remove_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn remove_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self.index(id) else { return };
         if self.tabs.len() == 1 {
             self.add_tab(Place::New, "", window, cx);
