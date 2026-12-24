@@ -104,14 +104,10 @@ impl NotebookView {
         self.with_chosen(|cell| Act::Change { cell, kind }, cx);
     }
 
-    /// Goes to the next cell from the first or last line of one.
+    /// Goes to the next cell from the first or last row of one.
     pub(super) fn step_out(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = self.typed_in(window, cx) else { return };
-        let is_at_end = {
-            let editor = editor.read(cx).editor();
-            let line = if down { editor.snapshot().rope().len_lines() - 1 } else { 0 };
-            editor.selections().len() == 1 && editor.position().line == line
-        };
+        let is_at_end = editor.read(cx).is_at_edge(down, window);
         let next = self.chosen().map(|at| at.saturating_add_signed(if down { 1 } else { -1 }));
         let Some(view) = next.filter(|_| is_at_end).and_then(|at| self.cells.get(at)) else { return };
         let (id, kind, editor) = (view.cell.id, view.cell.kind, view.editor.clone());

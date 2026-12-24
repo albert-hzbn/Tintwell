@@ -32,7 +32,82 @@ pub(super) struct Wrapping<'a> {
     tab_size: usize,
 }
 
+/// Where the lines of a cell start, in rows. A cell is as high as its text, so its rows have to be counted,
+/// but only as far as somebody looks.
+pub(super) struct CellRows {
+    version: u64,
+    width: Pixels,
+    font: Font,
+    font_size: Pixels,
+    tab_size: usize,
+    /// One more than there are lines, once all are counted.
+    starts: Vec<usize>,
+}
+
 impl EditorView {
+    /// The starts of the lines up to a row. Lines must be wrapped.
+    pub(super) fn cell_rows(&mut self, until: usize, window: &Window) -> &[usize] {
+        let Some(wrapping) = self.wrapping(window) else { return &[0] };
+        let version = self.editor.buffer().version();
+        let known = self.cell_rows.take().filter(|known| {
+            known.version == version
+                && known.width == wrapping.width
+                && known.font == wrapping.font
+                && known.font_size == wrapping.font_size
+                && known.tab_size == wrapping.tab_size
+        });
+        let mut starts = known.map_or_else(|| vec![0], |known| known.starts);
+        while let Some(&last) = starts.last()
+            && last < until
+            && starts.len() <= wrapping.count()
+        {
+            starts.push(last + wrapping.height(starts.len() - 1));
+        }
+        let Wrapping { width, font, font_size, tab_size, .. } = wrapping;
+        &self.cell_rows.insert(CellRows { version, width, font, font_size, tab_size, starts }).starts
+    }
+
+    /// The height of a cell with wrapped lines.
+    pub(super) fn cell_height(&mut self, width: Pixels, window: &Window) -> Pixels {
+        self.wrap_width = Some(Self::cell_wrap_width(width));
+        let rows = self.cell_rows(usize::MAX, window).last().copied().unwrap_or(1);
+        self.line_height() * rows as f32
+    }
+
+    /// Cells have no scroll bar and no line numbers, only some space on both sides.
+    pub(super) fn cell_wrap_width(width: Pixels) -> Pixels {
+        (width - px(10.)).max(px(40.))
+    }
+
+    /// Whether a cell has more rows than that. `width` counts until it was drawn once.
+    pub fn is_higher_than(&mut self, rows: usize, width: Pixels, window: &Window) -> bool {
+        if !self.word_wrap {
+            return self.editor.snapshot().rope().len_lines() > rows;
+        }
+        self.wrap_width.get_or_insert(Self::cell_wrap_width(width));
+        self.cell_rows(rows + 1, window).last().is_some_and(|last| *last > rows)
+    }
+
+    /// The row of the cursor, counted from the start of a cell.
+    pub(super) fn cursor_row(&mut self, window: &Window) -> usize {
+        let head = self.editor.newest().head;
+        let line = self.editor.snapshot().rope().byte_to_line(head);
+        let Some((row, _)) = self.wrapping(window).map(|w| w.row_of(head)) else { return line };
+        self.cell_rows(usize::MAX, window).get(line).copied().unwrap_or(0) + row
+    }
+
+    /// Whether the only cursor is in the last row, or in the first.
+    pub fn is_at_edge(&self, down: bool, window: &Window) -> bool {
+        let [only] = self.editor.selections() else { return false };
+        let text = self.editor.snapshot();
+        let edge = if down { text.rope().len_lines() - 1 } else { 0 };
+        text.rope().byte_to_line(only.head) == edge
+            && self.wrapping(window).is_none_or(|wrapping| {
+                let (row, height) = wrapping.row_of(only.head);
+                if down { row + 1 == height } else { row == 0 }
+            })
+    }
+
     /// `None` while lines are not wrapped, or before the first frame.
     pub(super) fn wrapping<'a>(&self, window: &'a Window) -> Option<Wrapping<'a>> {
         let mut wrapping = Wrapping {
@@ -102,13 +177,19 @@ impl Wrapping<'_> {
         rows.partition_point(|row| row.shown.start <= display).saturating_sub(1)
     }
 
-    /// Where an offset is, as `EditorView::top` counts.
-    pub(super) fn place(&self, offset: usize) -> f64 {
+    /// The row in its line that shows an offset of the text, and how many that line has.
+    fn row_of(&self, offset: usize) -> (usize, usize) {
         let line = self.text.rope().byte_to_line(offset);
         let display = self.display(line);
         let rows = self.rows(&display);
         let row = Self::row_at(&rows, display.to_display(offset - self.text.rope().line_to_byte(line)));
-        line as f64 + row as f64 / rows.len() as f64
+        (row, rows.len())
+    }
+
+    /// Where an offset is, as `EditorView::top` counts.
+    pub(super) fn place(&self, offset: usize) -> f64 {
+        let (row, height) = self.row_of(offset);
+        self.text.rope().byte_to_line(offset) as f64 + row as f64 / height as f64
     }
 
     /// Goes a number of rows down, or up if it is negative, from the first row to the last.

@@ -75,6 +75,11 @@ impl Workspace {
                 e.word_wrap = new.word_wrap;
                 e.set_tab_size(new.tab_size);
             });
+            if new.word_wrap != self.settings.word_wrap
+                && let Some(notebook) = tab.viewer.as_ref().and_then(|v| v.read(cx).notebook().cloned())
+            {
+                notebook.update(cx, |n, cx| n.set_word_wrap(new.word_wrap, cx));
+            }
         }
         self.sidebar.tree.update(cx, |tree, cx| tree.set_hidden(new.hidden_files, cx));
         self.settings = new;

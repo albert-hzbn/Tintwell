@@ -177,6 +177,47 @@ fn a_notebook_on_a_host() {
 }
 
 #[test]
+fn long_lines_are_wrapped_in_cells() {
+    let mut t = open("wrap", "");
+    let at = |t: &mut Test| {
+        t.draw();
+        let (workspace, window) = (t.workspace.clone(), t.window);
+        t.cx.update_window(window, |_, window, cx| {
+            let notebook = workspace.read(cx).viewer().and_then(|v| v.read(cx).notebook()).unwrap();
+            let typed_in = notebook.read(cx).typed_in(window, cx).expect("a cell is typed in");
+            let position = typed_in.read(cx).editor().position();
+            (position.line, position.column)
+        })
+        .unwrap()
+    };
+    t.keys("alt-z enter");
+    let words = "a = '".to_owned() + &"word ".repeat(60) + "'";
+    let code = format!("{words}\nprint(a * 40)\nprint('short')");
+    t.set_clipboard(&code);
+    t.keys("ctrl-v ctrl-enter");
+    t.wait("the output", |t| printed(t, 0).first().is_some_and(|text| text.contains("short")));
+    wait(&mut t);
+    t.keys("ctrl-home");
+    t.screenshot();
+    // By rows within the cell.
+    t.keys("down");
+    let (line, column) = at(&mut t);
+    assert!(line == 0 && column > 40, "{line} {column}");
+    t.keys("up");
+    assert_eq!(at(&mut t), (0, 0));
+    // The output has two lines, but far more rows than are shown at first.
+    let place = look(&mut t, |n, _| n.top());
+    t.wheel((450., 300.), -3000., false);
+    t.screenshot();
+    assert_ne!(look(&mut t, |n, _| n.top()), place, "there is more than fits");
+    t.wheel((450., 300.), 9000., false);
+    // Off again, a line is a row.
+    t.keys("alt-z down");
+    assert_eq!(at(&mut t).0, 1);
+    t.screenshot();
+}
+
+#[test]
 fn it_can_be_seen_as_text() {
     let mut t = open("text", PHASE);
     t.keys("ctrl-shift-v");

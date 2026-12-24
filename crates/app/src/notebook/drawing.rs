@@ -154,10 +154,12 @@ impl NotebookView {
     fn render_text(&self, view: &Entity<EditorView>, most: Option<usize>, cx: &App) -> gpui::Div {
         let view_ = view.read(cx);
         let height = match most {
-            Some(most) => view_.line_height() * most as f32,
-            None => view_.whole_height(),
+            Some(most) => Some(view_.line_height() * most as f32),
+            // It measures itself, since that takes the width.
+            None if view_.word_wrap => None,
+            None => Some(view_.whole_height()),
         };
-        div().h(height).overflow_hidden().child(view.clone())
+        div().when_some(height, |text, height| text.h(height)).overflow_hidden().child(view.clone())
     }
 
     fn render_output(
@@ -165,6 +167,7 @@ impl NotebookView {
         at: usize,
         view: &CellView,
         output: &(u64, OutputView),
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = view.cell.id;
@@ -177,17 +180,22 @@ impl NotebookView {
             }
             OutputView::Text(text, is_problem) => {
                 let lines = text.read(cx).editor().snapshot().rope().len_lines();
-                let is_cut = lines > FEW_LINES + 6 && !view.is_long;
+                let width = px(self.width());
+                let is_cut = !view.is_long
+                    && text.update(cx, |text, _| text.is_higher_than(FEW_LINES + 6, width, window));
                 let shown = self.render_text(text, is_cut.then_some(FEW_LINES), cx);
                 let more = is_cut.then(|| {
-                    button(format!("more-{id}-{at}"), format!("Show all {lines} lines")).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            if let Some(index) = this.index(id) {
-                                this.cells[index].is_long = true;
-                                cx.notify();
-                            }
-                        }),
-                    )
+                    let label = match lines > FEW_LINES {
+                        true => format!("Show all {lines} lines"),
+                        // Few lines, but long ones.
+                        false => "Show all".to_owned(),
+                    };
+                    button(format!("more-{id}-{at}"), label).on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(index) = this.index(id) {
+                            this.cells[index].is_long = true;
+                            cx.notify();
+                        }
+                    }))
                 });
                 let color = if *is_problem { theme::danger() } else { gpui::rgba(0) };
                 div()
@@ -199,7 +207,12 @@ impl NotebookView {
         }
     }
 
-    pub(super) fn render_cell(&mut self, index: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_cell(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(view) = self.cells.get(index) else { return div().into_any_element() };
         let cell = &view.cell;
         let id = cell.id;
@@ -238,7 +251,7 @@ impl NotebookView {
             .outputs
             .iter()
             .enumerate()
-            .map(|(at, output)| self.render_output(at, view, output, cx))
+            .map(|(at, output)| self.render_output(at, view, output, window, cx))
             .collect();
 
         let can_run = is_code && self.about.can_run;

@@ -8,6 +8,7 @@ mod wrapping;
 
 use element::{Drawn, EditorElement};
 use marks::Mark;
+use wrapping::CellRows;
 
 use std::ops::Range;
 
@@ -153,6 +154,7 @@ pub struct EditorView {
     wrap_width: Option<Pixels>,
     /// The line at the top and its number of rows, to stay there when that number changes.
     top_rows: (usize, usize),
+    cell_rows: Option<CellRows>,
     zoom: f32,
     /// Where the scroll bar was grabbed, from its top.
     grabbed: Option<Pixels>,
@@ -194,6 +196,7 @@ impl EditorView {
             word_wrap: false,
             wrap_width: None,
             top_rows: (0, 1),
+            cell_rows: None,
             zoom: 1.,
             grabbed: None,
             drawn: None,
@@ -223,6 +226,7 @@ impl EditorView {
         self.editor = Editor::new(Buffer::new(text));
         self.colors = Highlighter::new("plaintext", self.editor.snapshot());
         self.matches.clear();
+        self.cell_rows = None;
         self.marks.clear();
         self.mark_ranges.0 = u64::MAX;
         cx.notify();
@@ -282,7 +286,7 @@ impl EditorView {
         px((self.font_size() * 22. / 15. * self.zoom).round())
     }
 
-    /// The height of all lines.
+    /// The height of all lines, if they are not wrapped.
     pub fn whole_height(&self) -> Pixels {
         self.line_height() * self.editor.buffer().snapshot().rope().len_lines() as f32
     }

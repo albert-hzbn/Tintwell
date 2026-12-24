@@ -103,7 +103,8 @@ tab size and extensions, and opens the files for SSH hosts and AI models. Change
 
 ## Word wrap
 
-View > Word Wrap (`Alt+Z`), also in the right-click menu of a text, lets long lines go on in the next row. It is remembered.
+View > Word Wrap (`Alt+Z`), also in the right-click menu of a text, lets long lines go on in the next row, also in
+the cells of notebooks. It is remembered.
 The arrow keys, Home and End then go by rows; pressed again, Home and End go to the ends of the line. The text itself does not change.
 
 ## Themes

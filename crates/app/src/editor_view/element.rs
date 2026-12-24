@@ -4,9 +4,9 @@ use std::{ops::Range, rc::Rc};
 
 use editor::DisplayLine;
 use gpui::{
-    App, Bounds, Element, ElementId, ElementInputHandler, Entity, FontStyle, FontWeight, GlobalElementId,
-    Hsla, InspectorElementId, LayoutId, Pixels, ShapedLine, SharedString, Style, TextAlign, TextRun,
-    UnderlineStyle, Window, fill, point, px, relative, size,
+    App, AvailableSpace, Bounds, Element, ElementId, ElementInputHandler, Entity, FontStyle, FontWeight,
+    GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, ShapedLine, SharedString, Size, Style,
+    TextAlign, TextRun, UnderlineStyle, Window, fill, point, px, relative, size,
 };
 use syntax::Kind;
 
@@ -93,7 +93,26 @@ impl Element for EditorElement {
     ) -> (LayoutId, ()) {
         let mut style = Style::default();
         style.size.width = relative(1.).into();
+        // Around a cell with wrapped lines there is no height, so that the cell is asked for its own.
         style.size.height = relative(1.).into();
+        let view = self.0.read(cx);
+        if view.is_cell && view.word_wrap {
+            let view = self.0.clone();
+            let measure = move |known: Size<Option<Pixels>>,
+                                space: Size<AvailableSpace>,
+                                window: &mut Window,
+                                cx: &mut App| {
+                let width = known.width.or(match space.width {
+                    AvailableSpace::Definite(width) => Some(width),
+                    _ => None,
+                });
+                view.update(cx, |view, _| match (width, known.height) {
+                    (Some(width), None) => size(width, view.cell_height(width, window)),
+                    (width, height) => size(width.unwrap_or_default(), height.unwrap_or(view.line_height())),
+                })
+            };
+            return (window.request_measured_layout(style, measure), ());
+        }
         (window.request_layout(style, [], cx), ())
     }
 
@@ -110,7 +129,7 @@ impl Element for EditorElement {
             let had_reveal = view.reveal;
             let frame = view.lay_out(bounds, window);
             if view.is_cell && had_reveal {
-                let line = view.editor.position().line as f32;
+                let line = view.cursor_row(window) as f32;
                 let top = bounds.top() + view.line_height() * line;
                 cx.emit(EditorEvent::Reveal(top..top + view.line_height()));
             }
@@ -254,8 +273,16 @@ impl EditorView {
         let text_left = bounds.left() + gutter;
         let width = bounds.right() - text_left;
         // The scroll bar and the cursor at the end of a row need some space.
-        let wraps = self.word_wrap && !self.single_line && !self.is_cell;
-        self.wrap_width = wraps.then(|| (width - px(BAR_WIDTH + 4.)).max(px(40.)));
+        let wraps = self.word_wrap && !self.single_line;
+        self.wrap_width = match (self.is_cell, self.wrap_width) {
+            _ if !wraps => None,
+            (false, _) => Some((width - px(BAR_WIDTH + 4.)).max(px(40.))),
+            (true, before) => {
+                // The layout is rounded to pixels after a cell was measured, which must not break other lines.
+                let now = Self::cell_wrap_width(bounds.size.width);
+                Some(before.filter(|before| (*before - now).abs() < px(2.)).unwrap_or(now))
+            }
+        };
         self.scroll_into_place(rows, window);
 
         self.resolve_marks();
@@ -266,10 +293,20 @@ impl EditorView {
             let seen = window.content_mask().bounds.intersect(&bounds);
             first = ((seen.top() - bounds.top()) / line_height).max(0.) as usize;
             last = ((seen.bottom() - bounds.top()) / line_height).max(0.).ceil() as usize;
+            if wraps {
+                // Rows, of which the lines are wanted.
+                let starts = self.cell_rows(last, window);
+                first = starts.partition_point(|start| *start <= first).saturating_sub(1);
+                last = starts.partition_point(|start| *start < last);
+            }
             (first, last) = (first.min(count), last.clamp(first.min(count), count));
         }
         let wrapping = self.wrapping(window);
-        let mut above = if self.is_cell { -(first as f64) } else { self.top - first as f64 };
+        let mut above = match self.is_cell {
+            true if wraps => -(self.cell_rows(0, window).get(first).copied().unwrap_or(0) as f64),
+            true => -(first as f64),
+            false => self.top - first as f64,
+        };
         let mut lines: Vec<DrawnLine> = vec![];
         let mut numbers = vec![];
         for index in first..last {
@@ -319,7 +356,7 @@ impl EditorView {
                 let parts = wrapping.rows(&display);
                 // What is above the view is left out, since a line may have hundreds of rows.
                 let mut hidden = 0;
-                if index == first {
+                if index == first && !self.is_cell {
                     above *= parts.len() as f64;
                     hidden = above as usize;
                     above = above.fract();

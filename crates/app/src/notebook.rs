@@ -109,6 +109,7 @@ pub struct NotebookView {
     python: Option<Entity<EditorView>>,
     pub chosen_python: String,
     zoom: f32,
+    word_wrap: bool,
     /// Of the window.
     font: gpui::Font,
     /// How wide the view was drawn.
@@ -139,6 +140,7 @@ impl NotebookView {
             python: None,
             chosen_python: String::new(),
             zoom: 1.,
+            word_wrap: false,
             font: theme::code_font(),
             wide: 800.,
         }
@@ -181,16 +183,30 @@ impl NotebookView {
         self.zoom
     }
 
-    pub fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
-        self.zoom = zoom.clamp(0.4, 5.);
-        for view in &self.cells {
+    /// The texts of all cells, and those that they have printed.
+    fn texts(&self) -> impl Iterator<Item = &Entity<EditorView>> {
+        self.cells.iter().flat_map(|view| {
             let texts = view.outputs.iter().filter_map(|(_, output)| match output {
                 OutputView::Text(text, _) => Some(text),
                 OutputView::Blocks(_) => None,
             });
-            for text in std::iter::once(&view.editor).chain(texts) {
-                text.update(cx, |text, cx| text.set_zoom(self.zoom, cx));
-            }
+            std::iter::once(&view.editor).chain(texts)
+        })
+    }
+
+    pub fn set_word_wrap(&mut self, word_wrap: bool, cx: &mut Context<Self>) {
+        self.word_wrap = word_wrap;
+        for text in self.texts() {
+            text.update(cx, |text, _| text.word_wrap = word_wrap);
+        }
+        self.list.remeasure();
+        cx.notify();
+    }
+
+    pub fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
+        self.zoom = zoom.clamp(0.4, 5.);
+        for text in self.texts() {
+            text.update(cx, |text, cx| text.set_zoom(self.zoom, cx));
         }
         self.list.remeasure();
         cx.notify();

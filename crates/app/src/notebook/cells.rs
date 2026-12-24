@@ -130,11 +130,12 @@ impl NotebookView {
     }
 
     fn editor_for(&self, text: &str, language: &'static str, cx: &mut Context<Self>) -> Entity<EditorView> {
-        let zoom = self.zoom;
+        let (zoom, word_wrap) = (self.zoom, self.word_wrap);
         cx.new(|cx| {
             let mut view = EditorView::new(editor::Editor::new(text::Buffer::new(text)), cx);
             view.is_cell = true;
             view.line_numbers = false;
+            view.word_wrap = word_wrap;
             view.set_language(language, cx);
             view.set_zoom(zoom, cx);
             view

@@ -10,7 +10,7 @@ Last checked 2026-12-24, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
   command palette. Every entry has a shortcut, and a test checks that each one runs its command.
 - **Right-click menus** for texts, fields, tabs, the file tree, terminals and what extensions show. Several tabs or
   terminals can be closed at once.
-- **Word wrap:** by words, with rows that start under the text of their line. In large files the size of the scroll bar is an
+- **Word wrap:** by words, also in the cells of notebooks and what they print, with rows that start under the text of their line. In large files the size of the scroll bar is an
   estimate, since not all rows are counted.
 - **Copy and paste:** in texts, fields and terminals, by keyboard, menu and, on Linux, the middle mouse button. Tests paste
   from here into a shell on a stand-in for an SSH host. The clipboard of a real desktop was not part of the tests.
@@ -116,14 +116,14 @@ What to keep in mind:
 
 - Eight crates, a test kit and seven extensions. No file has more than 700 lines, apart from the generated themes, and each says
   what it is for. A test checks that, and that the documents name only files that exist.
-- 268 tests ran on Linux with `tools/check.sh`, 85 of them in the real window without a display. Nine more need a
+- 269 tests ran on Linux with `tools/check.sh`, 86 of them in the real window without a display. Nine more need a
   server, a model or files, and are run by hand.
 - On 23 December 2026 the large files were split by topic, and the two test kits became one. What the editor does was not
   meant to change, and all tests from before still pass.
 
 ## Known gaps
 
-- No search across files or Git. Cells of notebooks do not wrap their lines.
+- No search across files or Git.
 - Grammars and themes are built in; extensions cannot bring more. One icon for all files, and no icon themes.
 - Extensions can only show files as pages, pictures, videos, things in space, forms or notebooks. They cannot add commands, languages or problems yet, and nothing checks
   or confines them. Checking JSON for mistakes went away with VS Code's extension host, so Next Problem

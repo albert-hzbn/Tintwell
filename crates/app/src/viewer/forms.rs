@@ -42,6 +42,8 @@ impl Viewer {
         }
         if self.notebook.is_none() {
             let view = cx.new(|cx| NotebookView::new(self.focus.clone(), cx));
+            let word_wrap = self.text.read(cx).word_wrap;
+            view.update(cx, |view, cx| view.set_word_wrap(word_wrap, cx));
             cx.subscribe_in(&view, window, |this, _, event: &NotebookEvent, window, cx| match event {
                 NotebookEvent::Work => this.work(window, cx),
                 NotebookEvent::Start(start) => cx.emit(ViewerEvent::Start(start.clone())),
