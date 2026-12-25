@@ -1,7 +1,7 @@
 {
   "id": "vasp-input",
   "name": "VASP Input",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Writes INCAR and KPOINTS, and shows what each setting does",
   "program": "vasp-input",
   "protocol": 1,

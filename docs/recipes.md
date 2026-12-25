@@ -45,19 +45,21 @@ Look at `hidden_files` as an example.
 - **Colors for a language:** the grammars come from the crate `two-face`. Names of files that it does not know, and
   comments, are in `crates/app/src/file.rs`.
 
-## A VASP setting
+## A setting of VASP or Quantum ESPRESSO
 
-Look at `NELM` as an example. All in `extensions/vasp-input/src/`.
+Look at `NELM` or `electron_maxstep` as an example. Both extensions, `extensions/vasp-input/src/` and
+`extensions/espresso-input/src/`, have the same files. What they share, such as pictures, is in `crates/calculation`.
 
-1. `settings.rs`: its group in the INCAR and the words behind it, in `about`. If it is part of a suggestion, set it in `tags_for`.
-2. `fields/groups.rs`: a control with its usual range, in the function for its group: `make.number`, `make.choice` or
-   `make.switch`.
+1. `settings.rs`: where it goes in the file and the words behind it. If it is part of a suggestion, set it there too.
+2. `fields/groups.rs`: a control with its usual range, in the function for its group: `make.number`, `make.choice` and so on.
 3. `fields/changes.rs`: what a new value does to the files, and which values are refused.
-4. `fields/explanations.rs`: a title, one or two paragraphs in plain words, and a picture. Pictures are in `draw/`.
-5. `fields/problems.rs`: a warning, if some values do not fit the structure.
-6. A test in `main.rs`, where `Desk` stands in for the editor.
+4. `fields/explanations.rs`: a title, one or two paragraphs in plain words, and a picture. Pictures are in
+   `crates/calculation/src/draw/`.
+5. `fields/problems.rs`: a warning if some values do not fit the structure, and in `fix` the value that solves it.
+6. A test beside `main.rs`, where `Desk` stands in for the editor.
 
-Take facts from the VASP manual, and name what is only common advice as such.
+Take facts from the manual of the program, and name what is only common advice as such. For Quantum ESPRESSO, ask the real program too:
+`PW=/path/to/pw.x PSEUDO=/path/to/pseudo cargo test -p espresso-input -- --ignored`.
 
 ## Something on SSH hosts
 

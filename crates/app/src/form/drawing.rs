@@ -15,7 +15,7 @@ use crate::{picker, theme};
 /// How wide a drawing is compared to its height, which are 100 and 56.
 const SIZE: (f32, f32) = (100., 56.);
 
-fn color(ink: Ink) -> Rgba {
+pub(super) fn color(ink: Ink) -> Rgba {
     match ink {
         Ink::Text => theme::text(),
         Ink::Faint => theme::muted(),
@@ -178,6 +178,7 @@ impl FormView {
             .children(hint)
             .children(below)
             .children(problem)
+            .children(self.render_better(field, "better", cx).map(|better| div().flex().child(better)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 if this.input.as_ref().is_none_or(|(typed, _)| *typed != id) {
                     this.input = None;
@@ -208,11 +209,9 @@ impl FormView {
             let words = div().flex().flex_wrap().justify_between().gap_x_2();
             div().flex().flex_col().child(words.child(meter.name.clone()).child(label)).child(line)
         });
-        let notes = self.form.notes.iter().map(|note| {
-            let color = if note.is_problem { color(Ink::Careful) } else { theme::muted() };
-            let mark = if note.is_problem { "⚠ " } else { "" };
-            div().text_color(color).child(format!("{mark}{}", note.text))
-        });
+        // The problems are above the fields.
+        let notes = self.form.notes.iter().filter(|note| !note.is_problem);
+        let notes = notes.map(|note| div().text_color(theme::muted()).child(note.text.clone()));
         let title = div().text_size(theme::scaled(18.)).font_weight(FontWeight::BOLD);
         div()
             .id("details")

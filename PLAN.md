@@ -95,11 +95,11 @@ when one fails, and simple to add, remove and write. [docs/extensions.md](docs/e
 `tools/extensions/new.sh` starts one.
 
 - **Done:** adding, removing and updating; showing files as pages, pictures, videos, things in space, forms and notebooks;
-  previews beside texts; files on SSH hosts. Seven come with the editor: PDF Reader, Image Viewer, Video Player, Structure
-  Viewer, VASP Input, Mesh Viewer and Jupyter Notebook.
+  previews beside texts; files on SSH hosts. Eight come with the editor: PDF Reader, Image Viewer, Video Player, Structure
+  Viewer, VASP Input, Quantum ESPRESSO Input, Mesh Viewer and Jupyter Notebook.
 - **Next, by demand:** tables, commands, formatters, themes and grammars, and problems and completions from language servers.
 - **For simulations:** volume drawing and streamlines in the Mesh Viewer; charge densities, bands and densities of states;
-  input for Quantum ESPRESSO with the same forms as for VASP; following a calculation that runs on a host.
+  following a calculation that runs on a host.
 - **Before others publish extensions:** say what an extension may do and confine it to that, sign it, and
   provide a list to find it in. WebAssembly is an option for those that need no native code.
 

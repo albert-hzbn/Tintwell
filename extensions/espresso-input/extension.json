@@ -1,0 +1,12 @@
+{
+  "id": "espresso-input",
+  "name": "Quantum ESPRESSO Input",
+  "version": "1.0.0",
+  "description": "Writes inputs for pw.x, and shows what each setting does",
+  "program": "espresso-input",
+  "protocol": 1,
+  "opens": [],
+  "preview_texts": ["&control", "&system"],
+  "preview_label": "Edit with Pictures",
+  "creates": [{ "name": "Quantum ESPRESSO calculation", "file": "pw.in" }]
+}

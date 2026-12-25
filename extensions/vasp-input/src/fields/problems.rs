@@ -1,12 +1,10 @@
 //! What is wrong or risky, for one setting and for all together.
 
+use calculation::{controls::written, crystal::Lattice, points::Points, task::Task};
 use extension::form::Note;
 
 use super::{algorithm, is_near};
-use crate::{
-    kpoints::Points,
-    settings::{Setup, Task, moments},
-};
+use crate::settings::{Setup, moments};
 
 /// What is wrong or risky about a setting.
 pub(super) fn problem(setup: &Setup, id: &str) -> Option<String> {
@@ -16,6 +14,7 @@ pub(super) fn problem(setup: &Setup, id: &str) -> Option<String> {
     let few = setup.points.total(&setup.crystal) < 4;
     let smearing = setup.number("ISMEAR", 1.) as i32;
     let text = match id {
+        "structure" => "VASP needs a POSCAR. Choose the file to make it from".into(),
         "ENCUT" => match setup.needed_cutoff() {
             Some(needed) if setup.cutoff() < needed - 0.5 => {
                 format!("POTCAR asks for at least {needed:.0} eV")
@@ -33,13 +32,13 @@ pub(super) fn problem(setup: &Setup, id: &str) -> Option<String> {
         "ISMEAR" if smearing == -5 && few && is_grid => "Tetrahedra need at least 4 k-points".into(),
         "ISMEAR" if smearing == -5 && !is_grid => "Tetrahedra need an even grid, not lines".into(),
         "ISMEAR" if smearing == -5 && is_metal && setup.moves() => {
-            "Forces in metals are wrong with tetrahedra. Use “Metals”".into()
+            "Forces in metals are wrong with tetrahedra. Use Methfessel-Paxton".into()
         }
         "ISMEAR" if smearing > 0 && !is_metal && !setup.crystal.is_example => {
-            "Only right for metals. If this has a gap, use “Gauss”".into()
+            "Only right for metals. If this has a gap, use Gaussian".into()
         }
         "SIGMA" if smearing >= 0 && setup.number("SIGMA", 0.2) > if smearing > 0 { 0.25 } else { 0.11 } => {
-            "So soft an edge changes the energies".into()
+            "So wide a smearing changes the energies".into()
         }
         "ISPIN" if !setup.has_spins() && setup.crystal.may_be_magnetic() && !setup.crystal.is_example => {
             "This has elements that are often magnetic".into()
@@ -56,17 +55,14 @@ pub(super) fn problem(setup: &Setup, id: &str) -> Option<String> {
         }
         "center" => match setup.points {
             Points::Grid { has_gamma: false, .. }
-                if matches!(
-                    setup.crystal.lattice(),
-                    crate::crystal::Lattice::Hexagonal | crate::crystal::Lattice::FaceCentered
-                ) =>
+                if matches!(setup.crystal.lattice(), Lattice::Hexagonal | Lattice::FaceCentered) =>
             {
                 "This lattice needs its grid at Γ, or its symmetry gets lost".into()
             }
             _ => return None,
         },
         "ALGO" if setup.functional() == "hse" && algorithm(setup).contains("Fast") => {
-            "HSE06 does not work with this. Use “All” or “Damped”".into()
+            "HSE06 does not work with this. Use All or Damped".into()
         }
         "functional" if task == Task::Bands && matches!(setup.functional(), "hse" | "r2scan") => {
             "Bands from a kept density only work with PBE and PBEsol".into()
@@ -89,15 +85,45 @@ pub(super) fn problem(setup: &Setup, id: &str) -> Option<String> {
     Some(text)
 }
 
+/// A value that solves the problem of a setting. The usual values solve most others.
+pub(super) fn fix(setup: &Setup, id: &str) -> Option<String> {
+    let value = match id {
+        "structure" if setup.found.len() == 1 => &setup.found[0],
+        "ISPIN" | "LCHARG" => "on",
+        "MAGMOM" => {
+            let mut other = setup.clone();
+            other.set_moments(false);
+            return other.incar.get("MAGMOM").map(str::to_owned);
+        }
+        "center" => "gamma",
+        "ALGO" if setup.crystal.is_metal() => "Damped",
+        "ALGO" => "All",
+        "functional" => "pbe",
+        "LREAL" => ".FALSE.",
+        "SIGMA" => return Some(written(if setup.number("ISMEAR", 1.) > 0. { 0.2 } else { 0.05 })),
+        "ISMEAR" if setup.crystal.is_metal() && setup.moves() => "1",
+        "ISMEAR" => "0",
+        "EDIFFG" => "-0.02",
+        "POTIM" => "2",
+        _ => return None,
+    };
+    Some(value.into())
+}
+
 /// What else has to be there, in the order in which it matters.
 pub(super) fn notes(setup: &Setup) -> Vec<Note> {
     let mut notes = vec![];
     let mut add = |is_problem: bool, text: String| notes.push(Note { text, is_problem });
     if setup.crystal.is_example {
-        add(
-            true,
-            "There is no POSCAR in this folder. All suggestions are for silicon until there is one.".into(),
-        );
+        // Otherwise the field for the structure says it.
+        if setup.found.is_empty() {
+            add(
+                true,
+                "There is no POSCAR in this folder. Put one here, or a CIF file to make it from. Until then, \
+                 all suggestions are for silicon."
+                    .into(),
+            );
+        }
     } else {
         let mut wanted: Vec<_> = setup.crystal.kinds.iter().map(|kind| kind.symbol.as_str()).collect();
         wanted.dedup();

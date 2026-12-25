@@ -6,7 +6,7 @@ use extension::form::{Align, Drawing, Ink};
 use glam::DVec3;
 
 use super::{SECOND, Shown};
-use crate::{crystal::Crystal, kpoints::Points};
+use crate::{crystal::Crystal, points::Points};
 
 /// What is in the Brillouin zone, turning around.
 pub fn zone(crystal: &Crystal, points: &Points, axis: Option<usize>) -> Shown {
@@ -65,7 +65,7 @@ pub fn zone(crystal: &Crystal, points: &Points, axis: Option<usize>) -> Shown {
         }
         rounded(picture)
     };
-    let example = if crystal.is_example { " of silicon, as there is no POSCAR" } else { "" };
+    let example = if crystal.is_example { " of silicon, as there is no structure yet" } else { "" };
     let caption = match points {
         Points::Lines { count } => {
             format!("The Brillouin zone{example}, and the way through it with {count} points on each part.")
@@ -74,7 +74,7 @@ pub fn zone(crystal: &Crystal, points: &Points, axis: Option<usize>) -> Shown {
             format!("The Brillouin zone{example}. {} of its {total} k-points are drawn.", places.len())
         }
         Points::Grid { .. } => format!("The Brillouin zone{example} with its {total} k-points."),
-        Points::Other => format!("The Brillouin zone{example}. The k-points in KPOINTS were chosen by hand."),
+        Points::Other => format!("The Brillouin zone{example}. The k-points were chosen by hand."),
     };
     Shown { pictures: (0..frames).map(draw).collect(), stays: (7000 / frames) as u32, caption }
 }

@@ -22,6 +22,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/editor_view.rs`: Draws an `Editor` and turns input into commands.
 - `src/file.rs`: Reading and saving files without losing anything.
 - `src/form/drawing.rs`: How fields, pictures and explanations look.
+- `src/form/folding.rs`: Which groups are open, and the list of what has to be checked above them.
 - `src/form/numbers.rs`: Values and their places on sliders.
 - `src/form.rs`: Shows the form of an extension: its fields on the left, and what the chosen one does on the right.
 - `src/hosts.rs`: SSH hosts that the user has saved, in a JSON file that is meant to be edited by hand.
@@ -81,6 +82,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/workspace/opening.rs`: Opening files of this computer, and remembering them.
 - `src/workspace/options.rs`: The settings: using, changing and remembering them, and the dialog.
 - `src/workspace/panels.rs`: The terminals below the text.
+- `src/workspace/previews.rs`: Which extensions can show the active text in another way, and showing it with one of them.
 - `src/workspace/remote.rs`: Working on another computer: its files in tabs, its folders in the lists, its shell in the terminal.
 - `src/workspace/saving.rs`: Saving texts here and on hosts, and going back to what was saved.
 - `src/workspace/split.rs`: Several files at once: how the space for them is divided, and dragging tabs and files into it.
@@ -124,6 +126,22 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/text.rs`: Reading text as the C++ readers do: std::getline lines, istream words, and the strtod / std::stod / std::stoll conversions with their prefix rules.
 - `src/trajectory.rs`: Trajectories (the C++ io/Trajectory): LAMMPS dump frames (element or type columns, Cartesian or scaled positions, orthogonal or triclinic boxes, atoms sorted by id).
 - `src/xyz.rs`: XYZ and extended XYZ (the first frame): count, comment with Lattice, Properties and pbc keys, one line per atom (the C++ readXyz).
+
+## crates/calculation
+
+- `src/controls.rs`: Building the controls of a form, and writing their numbers.
+- `src/crystal.rs`: What a structure says about the calculation, and its reciprocal lattice.
+- `src/draw/electrons.rs`: Pictures for how the electrons are worked out.
+- `src/draw/levels.rs`: Pictures for how levels are filled, and for the physics.
+- `src/draw/motion.rs`: Pictures for how atoms move.
+- `src/draw/results.rs`: Pictures for the tasks, and for what is written.
+- `src/draw/zone.rs`: The Brillouin zone with its points.
+- `src/draw.rs`: Pictures of what the settings do.
+- `src/effort.rs`: How exact, slow and large a calculation gets, compared with the suggested one.
+- `src/folder.rs`: The files beside the one that a form is for, on this computer or copied from a host.
+- `src/lib.rs`: What the extensions for VASP and Quantum ESPRESSO have in common: the crystal and its k-points, tasks, controls, estimates, and pictures of what settings do.
+- `src/points.rs`: K-points: even grids, and lines between special places of the Brillouin zone.
+- `src/task.rs`: What a calculation is for, and how good it should be.
 
 ## crates/editor
 
@@ -178,6 +196,25 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/lib.rs`: Text storage with an authored edit log.
 - `src/position.rs`: Places as lines and columns, in letters and in UTF-16 units.
 - `tests/buffer.rs`: Undo, overlays, anchors and who wrote what, compared with a simple text.
+
+## extensions/espresso-input
+
+- `src/atoms.rs`: The kinds of atoms in an input, and putting another structure into it.
+- `src/fields/changes.rs`: What a change in the form does to the input.
+- `src/fields/controls.rs`: Building one control of the form, with what is wrong with its value.
+- `src/fields/effort.rs`: How exact, slow and large a calculation gets, compared with the suggested one.
+- `src/fields/explanations.rs`: What each setting means, in words and with its picture.
+- `src/fields/groups.rs`: Which controls there are, in groups, and their usual ranges.
+- `src/fields/problems.rs`: What is wrong or risky, for one setting and for all together.
+- `src/fields.rs`: The form: its fields, what happens when one changes, and what each one does in plain words.
+- `src/input.rs`: The text of an input for pw.x.
+- `src/kpoints.rs`: The card with the k-points.
+- `src/main.rs`: Writes inputs for pw.x of Quantum ESPRESSO, with pictures of what each setting does.
+- `src/pseudo.rs`: Pseudopotentials: which files there are for an element, and what they say about themselves.
+- `src/settings.rs`: What can be set, what is there now, and what is suggested.
+- `src/shelf.rs`: Finds the files of pseudopotentials: in the folder that the input names, or in the usual places.
+- `src/tests.rs`: What the form does with inputs, from the first one to all its suggestions.
+- `tests/window.rs`: Drives the editor's real window with the real extension.
 
 ## extensions/image-viewer
 
@@ -236,15 +273,8 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 
 ## extensions/vasp-input
 
-- `src/crystal.rs`: What the structure in the POSCAR says about the calculation, and its reciprocal lattice.
-- `src/draw/electrons.rs`: Pictures for how the electrons are worked out.
-- `src/draw/levels.rs`: Pictures for how levels are filled, and for the physics.
-- `src/draw/motion.rs`: Pictures for how atoms move.
-- `src/draw/results.rs`: Pictures for the tasks, and for what is written.
-- `src/draw/zone.rs`: The Brillouin zone with its points.
-- `src/draw.rs`: Pictures of what the settings do.
 - `src/fields/changes.rs`: What a change in the form does to the files.
-- `src/fields/controls.rs`: Building one control of the form.
+- `src/fields/controls.rs`: Building one control of the form, with what is wrong with its value and what would be better.
 - `src/fields/effort.rs`: How exact, slow and large a calculation gets, compared with the suggested one.
 - `src/fields/explanations.rs`: What each setting means, in words and with its picture.
 - `src/fields/groups.rs`: Which controls there are, in groups, and their usual ranges.
@@ -253,6 +283,8 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/incar.rs`: The text of an INCAR.
 - `src/kpoints.rs`: The text of a KPOINTS file.
 - `src/main.rs`: Writes the input files of VASP, INCAR and KPOINTS, with pictures of what each setting does.
+- `src/poscar.rs`: The text of a POSCAR: reading it, and making one from another file with a structure.
+- `src/potcar.rs`: What a POTCAR says about each kind of atom.
 - `src/settings.rs`: What can be set, what is there now, and what is suggested.
 - `tests/window.rs`: Drives the editor's real window with the real extension.
 

@@ -1,66 +1,31 @@
 //! Writes the input files of VASP, INCAR and KPOINTS, with pictures of what each setting does.
 
-mod crystal;
-mod draw;
 mod fields;
 mod incar;
 mod kpoints;
+mod poscar;
+mod potcar;
 mod settings;
 
 use std::{path::Path, time::SystemTime};
 
-use crystal::{Crystal, Potential};
+use calculation::{
+    crystal::Crystal,
+    folder::{Folder, Trouble},
+    points::Points,
+    task::Quality,
+};
 use extension::{
     Answer, Ask, Session, Text,
-    form::{Fill, Form},
+    form::{Fill, Form, Note},
     serve,
 };
 use incar::Incar;
-use kpoints::Points;
+use potcar::Potential;
 use settings::Setup;
 
 fn main() {
     serve(view);
-}
-
-/// Why there is no form.
-enum Trouble {
-    /// The editor has to get this file first.
-    Needs(String),
-    Failed(String),
-}
-
-/// The files beside the one that was opened.
-struct Folder<'a> {
-    path: &'a Path,
-    /// The names on the host, if they come from one and have to be asked for.
-    beside: Option<&'a [String]>,
-}
-
-enum Found {
-    Text(String),
-    None,
-    /// The editor has to get it first.
-    Missing(String),
-}
-
-impl Folder<'_> {
-    fn read(&self, name: &str, texts: &[(String, String)]) -> Result<Found, String> {
-        if let Some((_, text)) = texts.iter().find(|(open, _)| open == name) {
-            return Ok(Found::Text(text.clone()));
-        }
-        let path = self.path.with_file_name(name);
-        match std::fs::read(&path) {
-            Ok(bytes) => Ok(Found::Text(String::from_utf8_lossy(&bytes).into_owned())),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                match self.beside.is_some_and(|names| names.iter().any(|other| other == name)) {
-                    true => Ok(Found::Missing(name.to_owned())),
-                    false => Ok(Found::None),
-                }
-            }
-            Err(error) => Err(format!("{name} cannot be read: {error}")),
-        }
-    }
 }
 
 /// The names of the INCAR and the KPOINTS. The one that was opened may be called `INCAR.relax`.
@@ -78,37 +43,45 @@ struct Kept(Option<(Option<SystemTime>, Vec<Potential>)>);
 
 impl Kept {
     fn get(&mut self, folder: &Folder) -> Result<Vec<Potential>, Trouble> {
-        let time = std::fs::metadata(folder.path.with_file_name("POTCAR")).and_then(|m| m.modified()).ok();
+        let time = std::fs::metadata(folder.beside("POTCAR")).and_then(|m| m.modified()).ok();
         if let Some((old, all)) = &self.0
             && *old == time
             && time.is_some()
         {
             return Ok(all.clone());
         }
-        let all = match folder.read("POTCAR", &[]).map_err(Trouble::Failed)? {
-            Found::Text(text) => crystal::potentials(&text),
-            Found::None => vec![],
-            Found::Missing(name) => return Err(Trouble::Needs(name)),
-        };
+        let text = folder.text("POTCAR", &[])?;
+        let all = text.map_or(vec![], |text| potcar::potentials(&text));
         self.0 = Some((time, all.clone()));
         Ok(all)
     }
 }
 
+/// Makes a POSCAR from another file, and fits the settings to it if nobody has changed them.
+fn take_structure(setup: &mut Setup, folder: &Folder, name: &str) -> Result<Option<String>, Trouble> {
+    if !setup.found.iter().any(|found| found == name) {
+        return Ok(None);
+    }
+    let text = poscar::write(&folder.structure(name)?, name);
+    let crystal = poscar::read(&text).map_err(Trouble::Failed)?;
+    if setup.is_untouched() {
+        let (task, quality) = (setup.task(), setup.quality().unwrap_or(Quality::Normal));
+        *setup = Setup::suggested(crystal, setup.potentials.clone());
+        setup.set_task(task);
+        setup.set_quality(quality);
+    } else {
+        setup.crystal = crystal;
+    }
+    Ok(Some(text))
+}
+
 fn fill(folder: &Folder, names: &[String; 2], kept: &mut Kept, fill: Fill) -> Result<Form, Trouble> {
-    let read = |name: &str| -> Result<Option<String>, Trouble> {
-        match folder.read(name, &fill.texts).map_err(Trouble::Failed)? {
-            // An empty one is as good as none.
-            Found::Text(text) => Ok(Some(text).filter(|text| !text.trim().is_empty())),
-            Found::None => Ok(None),
-            Found::Missing(name) => Err(Trouble::Needs(name)),
-        }
-    };
-    let (incar, points) = (read(&names[0])?, read(&names[1])?);
+    let read = |name: &str| folder.text(name, &fill.texts);
+    let (incar, points, poscar) = (read(&names[0])?, read(&names[1])?, read("POSCAR")?);
     let mut trouble = None;
-    let crystal = match read("POSCAR")? {
+    let crystal = match &poscar {
         None => Crystal::example(),
-        Some(text) => Crystal::read(&text).unwrap_or_else(|reason| {
+        Some(text) => poscar::read(text).unwrap_or_else(|reason| {
             trouble = Some(format!("POSCAR cannot be read: {}.", reason.trim_end_matches('.')));
             Crystal::example()
         }),
@@ -133,22 +106,38 @@ fn fill(folder: &Folder, names: &[String; 2], kept: &mut Kept, fill: Fill) -> Re
                 // What VASP does without the file.
                 None => Points::Grid { has_gamma, counts: crystal.grid(spacing), shift: [0.; 3] },
             };
-            Setup { incar, points, has_points, crystal, potentials }
+            Setup { incar, points, has_points, crystal, potentials, found: vec![] }
         }
     };
+    if poscar.is_none() {
+        setup.found = folder.structures();
+    }
     let before = setup.points.clone();
     let mut wrong = None;
+    let mut new_poscar = None;
     if let Some((id, value)) = &fill.set {
         let mut changed = setup.clone();
-        match fields::apply(&mut changed, id, value) {
+        let done = match id.as_str() {
+            "structure" => match take_structure(&mut changed, folder, value) {
+                Ok(text) => {
+                    new_poscar = text;
+                    Ok(())
+                }
+                Err(Trouble::Failed(why)) => Err(why),
+                Err(needs) => return Err(needs),
+            },
+            _ => fields::apply(&mut changed, id, value),
+        };
+        match done {
             Ok(()) => setup = changed,
             Err(why) => wrong = Some((id.clone(), value.clone(), why)),
         }
     }
     let mut form = fields::form(&setup, &fill.chosen, wrong);
     if let Some(text) = trouble {
-        form.notes.insert(0, extension::form::Note { text, is_problem: true });
+        form.notes.insert(0, Note { text, is_problem: true });
     }
+    form.files.extend(new_poscar.map(|text| ("POSCAR".to_owned(), text)));
     let text = setup.incar.text();
     // Line ends and the like do not make it another text.
     let is_same = incar.as_deref().is_some_and(|old| Incar::new(old) == setup.incar);
@@ -169,7 +158,13 @@ fn view(session: Session) {
     let beside = session.beside.map(<[String]>::to_vec);
     let names = names(&path);
     let mut kept = Kept::default();
-    session.show_form(names.to_vec(), move |ask| match ask {
+    let mut files = names.to_vec();
+    let folder = Folder { path: &path, beside: beside.as_deref() };
+    // It can be made from one of these, and then its text belongs to the form too.
+    if !folder.names().iter().any(|name| name == "POSCAR") && !folder.structures().is_empty() {
+        files.push("POSCAR".into());
+    }
+    session.show_form(files, move |ask| match ask {
         Ask::Fill(ask) => {
             let folder = Folder { path: &path, beside: beside.as_deref() };
             match fill(&folder, &names, &mut kept, ask) {
@@ -185,6 +180,7 @@ fn view(session: Session) {
 
 #[cfg(test)]
 mod tests {
+    use calculation::{controls::written, task::TASKS};
     use extension::form::Control;
 
     use super::*;
@@ -322,6 +318,82 @@ mod tests {
         assert!(problem("ENCUT", ("ENCUT", "250")).contains("Too low"));
     }
 
+    #[test]
+    fn a_poscar_is_made_from_another_file() {
+        let mut desk = Desk::new("structure");
+        let cif = "data_NiO\n_cell_length_a 4.2\n_cell_length_b 4.2\n_cell_length_c 4.2\n_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\n_symmetry_space_group_name_H-M 'F m -3 m'\nloop_\n_atom_site_label\n_atom_site_type_symbol\n_atom_site_fract_x\n_atom_site_fract_y\n_atom_site_fract_z\nNi1 Ni 0 0 0\nO1 O 0.5 0.5 0.5\n";
+        std::fs::write(desk.folder.join("NiO.cif"), cif).unwrap();
+        std::fs::write(desk.folder.join("broken.cif"), "data_x\n").unwrap();
+        let form = desk.ask("", Some(("task", "energy")));
+        assert_eq!(form.groups[0].fields[0].id, "structure");
+        assert!(!form.groups[0].fields[0].problem.is_empty());
+        let form = desk.ask("structure", Some(("structure", "broken.cif")));
+        assert!(form.groups[0].fields[0].problem.contains("broken.cif") && form.files.is_empty());
+        // The settings follow the material, and the task stays.
+        let form = desk.ask("structure", Some(("structure", "NiO.cif")));
+        assert_eq!(form.groups[0].fields[0].value, "energy");
+        assert!(desk.text("POSCAR").contains("Ni O\n4 4\nDirect\n"), "{}", desk.text("POSCAR"));
+        assert!(desk.text("INCAR").contains("MAGMOM   = 4*5 4*0.6"), "{}", desk.text("INCAR"));
+        // Settings of the user do not follow.
+        let mut desk = Desk::new("structure-own");
+        std::fs::write(desk.folder.join("NiO.cif"), cif).unwrap();
+        desk.ask("", None);
+        desk.ask("", Some(("ENCUT", "444")));
+        let before = desk.text("INCAR").to_owned();
+        desk.ask("", Some(("structure", "NiO.cif")));
+        assert_eq!(desk.text("INCAR"), before);
+        assert!(!desk.text("POSCAR").is_empty());
+    }
+
+    /// Taking what is suggested never leaves the same problem.
+    #[test]
+    fn suggestions_solve_problems() {
+        const COPPER: &str = "Cu\n3.6\n0 .5 .5\n.5 0 .5\n.5 .5 0\nCu\n1\nDirect\n0 0 0\n";
+        let mut count = 0;
+        for (poscar, sets) in [
+            (COPPER, &[("ISMEAR", "-5"), ("center", "around"), ("SIGMA", "0.5"), ("ENCUT", "250")][..]),
+            (COPPER, &[("functional", "hse"), ("ALGO", "Fast"), ("LREAL", "Auto"), ("EDIFFG", "0.01")]),
+            (SALT, &[("ISMEAR", "1"), ("ISPIN", "off"), ("EDIFF", "0.01"), ("ENCUT", "250")]),
+            (SALT, &[("MAGMOM", "3*1"), ("SIGMA", "0.4"), ("task", "cell"), ("ENCUT", "400")]),
+            (SALT, &[("task", "energy"), ("LCHARG", "off"), ("task", "md"), ("POTIM", "5")]),
+        ] {
+            let mut desk = Desk::new("solve");
+            std::fs::write(desk.folder.join("POSCAR"), poscar).unwrap();
+            desk.ask("", None);
+            for (id, value) in sets {
+                let form = desk.ask(id, Some((id, value)));
+                let fields = form.groups.iter().flat_map(|group| &group.fields);
+                for field in fields.filter(|field| !field.problem.is_empty()) {
+                    let better = field.suggested.clone();
+                    let better = better.unwrap_or_else(|| panic!("nothing better for {}", field.id));
+                    let before = desk.texts.clone();
+                    let form = desk.ask(&field.id, Some((&field.id, &better)));
+                    let mut after = form.groups.iter().flat_map(|group| &group.fields);
+                    let after = after.find(|other| other.id == field.id);
+                    let problem = after.map_or("", |after| &after.problem);
+                    assert_eq!(problem, "", "{} = {better}", field.id);
+                    desk.texts = before;
+                    count += 1;
+                }
+            }
+        }
+        assert!(count > 10, "only {count} problems");
+        // What nobody has changed needs no advice.
+        let mut desk = Desk::new("fresh");
+        std::fs::write(desk.folder.join("POSCAR"), SALT).unwrap();
+        for (_, task, _) in TASKS {
+            let form = desk.ask("task", Some(("task", task)));
+            for field in form.groups.iter().flat_map(|group| &group.fields) {
+                assert_eq!(
+                    (&field.suggested, field.problem.as_str()),
+                    (&None, ""),
+                    "{} for {task}",
+                    field.id
+                );
+            }
+        }
+    }
+
     /// Every field in every task can be explained and moved to both ends, and the editor can draw it.
     #[test]
     fn every_field_has_its_picture() {
@@ -330,7 +402,7 @@ mod tests {
             if !poscar.is_empty() {
                 std::fs::write(desk.folder.join("POSCAR"), poscar).unwrap();
             }
-            for (_, task, _) in settings::TASKS {
+            for (_, task, _) in TASKS {
                 let form = desk.ask("task", Some(("task", task)));
                 assert_eq!(form.groups[0].fields[0].value, task);
                 let start = desk.texts.clone();
@@ -339,7 +411,7 @@ mod tests {
                         Control::Switch => vec!["on".into(), "off".into()],
                         Control::Choice(all) => all.iter().map(|(value, _)| value.clone()).collect(),
                         Control::Number(range) => {
-                            vec![settings::written(range.from), settings::written(range.to)]
+                            vec![written(range.from), written(range.to)]
                         }
                         Control::Words => vec![field.value.clone()],
                     };

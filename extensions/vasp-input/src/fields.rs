@@ -10,9 +10,14 @@ mod problems;
 pub use changes::apply;
 pub use explanations::details;
 pub use groups::groups;
-use problems::notes;
+use problems::{fix, notes};
 
-use extension::form::Form;
+use calculation::{
+    controls::{self as shared, counted, written},
+    points::Points,
+    task::Quality,
+};
+use extension::form::{Form, Group};
 
 use crate::settings::Setup;
 
@@ -45,8 +50,28 @@ fn is_near(setup: &Setup) -> Option<bool> {
     }
 }
 
+/// Adds what would be better to each field.
+fn suggest(setup: &Setup, groups: &mut [Group]) {
+    // These are a choice of the user, or have controls that say it better.
+    const FREE: [&str; 9] =
+        ["task", "quality", "spacing", "TEBEG", "NSW", "ISIF", "IBRION", "center", "structure"];
+    let quality = setup.quality().unwrap_or(Quality::Normal);
+    let mut usual = setup.usual();
+    usual.set_quality(quality);
+    shared::suggest(groups, &self::groups(&usual), &FREE, |id| fix(setup, id));
+    let mut fields = groups.iter_mut().flat_map(|group| &mut group.fields);
+    if let (Points::Grid { counts, .. }, Some(field)) =
+        (&setup.points, fields.find(|field| field.id == "spacing"))
+    {
+        // The exact distance depends on the cell, so the number of points counts.
+        let spacing = setup.spacing_for(setup.task(), quality);
+        field.suggested = (setup.crystal.grid(spacing) != *counts).then(|| written(spacing));
+    }
+}
+
 pub fn form(setup: &Setup, chosen: &str, wrong: Option<Wrong>) -> Form {
     let mut groups = groups(setup);
+    suggest(setup, &mut groups);
     let mut fields = groups.iter_mut().flat_map(|group| &mut group.fields);
     if let Some((id, value, why)) = wrong
         && let Some(field) = fields.find(|field| field.id == id)
@@ -60,7 +85,7 @@ pub fn form(setup: &Setup, chosen: &str, wrong: Option<Wrong>) -> Form {
     let crystal = &setup.crystal;
     let about = match crystal.is_example {
         true => "INCAR and KPOINTS, without a structure yet".to_owned(),
-        false => format!("INCAR and KPOINTS for {}, {} atoms", crystal.formula(), crystal.atoms()),
+        false => format!("INCAR and KPOINTS for {}, {}", crystal.formula(), counted(crystal.atoms())),
     };
     Form {
         about,

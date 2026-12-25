@@ -3,7 +3,7 @@
 ```
  crates/text ── crates/editor ──┐                      extensions/* (programs of their own)
  crates/syntax ─────────────────┼── crates/app            │  use crates/extension to talk to the editor,
- crates/ai ─────────────────────┤      │                  │  and crates/space or crates/atomforge
+ crates/ai ─────────────────────┤      │                  │  and crates/space, atomforge or calculation
  crates/extension ──────────────┘      └── stdin/stdout ──┘
                                 crates/testing drives the window of crates/app in all tests
 ```
@@ -22,6 +22,7 @@ library that draws the window. [modules.md](modules.md) has every file.
 - **`crates/extension`** has both sides of the protocol for extensions. The editor uses `Store` (which there are) and
   `Process` (one that runs), and extensions use `serve`.
 - **`crates/space`** draws things in space without a graphics card, and **`crates/atomforge`** reads atomic structures.
+- **`crates/calculation`** has what the forms for VASP and Quantum ESPRESSO share: what a crystal needs, k-points, and pictures.
 - **`crates/app`** is the window.
 - **`crates/testing`** is for tests only, see [testing.md](testing.md).
 

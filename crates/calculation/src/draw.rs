@@ -6,8 +6,8 @@ mod motion;
 mod results;
 mod zone;
 
-pub use electrons::{cutoff, grid, projection, rounds, ways_to_the_electrons};
-pub use levels::{functional, hubbard, layers, levels, moments, spins};
+pub use electrons::{cutoff, grid, projection, rounds, smooth, ways_to_the_electrons};
+pub use levels::{COLD, functional, hubbard, layers, levels, moments, spins};
 pub use motion::{downhill, forces, freedom, heat};
 pub use results::{cores, files, sampled_states, shells, task};
 pub use zone::zone;

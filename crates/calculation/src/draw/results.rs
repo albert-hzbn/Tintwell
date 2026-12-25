@@ -10,15 +10,16 @@ use super::{
     motion::{crystal, freedom, heat, resting},
     still,
 };
-use crate::settings::{Setup, Task};
+use crate::task::Task;
 
-pub fn task(setup: &Setup) -> Shown {
-    match setup.task() {
+/// What a task does. Heat has a temperature in K, and the states are worked out at so many energies.
+pub fn task(task: Task, temperature: f64, states: f64) -> Shown {
+    match task {
         Task::Relax => freedom(2),
         Task::Cell => freedom(3),
-        Task::Heat => heat(setup.number("TEBEG", 0.)),
+        Task::Heat => heat(temperature),
         Task::Bands => bands(),
-        Task::Dos => sampled_states(setup.number("NEDOS", 301.)),
+        Task::Dos => sampled_states(states),
         Task::Energy => {
             let mut picture = crystal(&resting(), |p| p, None);
             for [x, y] in resting() {
@@ -63,7 +64,7 @@ fn bands() -> Shown {
 pub fn sampled_states(count: f64) -> Shown {
     let plot = Plot { x: (-8., 6.), y: (0., 1.5) };
     let count = count.clamp(10., 20_000.);
-    // Real ones have sharp peaks. This is a tenth of the range that VASP covers.
+    // Real ones have sharp peaks. This is a tenth of the usual range.
     let value = |x: f64| {
         let sharp = |at: f64, height: f64| height * (-((x - at) / 0.05).powi(2)).exp();
         states(x, 0.) + sharp(-1.6, 0.45) + sharp(-0.9, 0.4) + sharp(-4.4, 0.6) + sharp(3.1, 0.5)
@@ -108,7 +109,7 @@ pub fn shells(on: bool) -> Shown {
 }
 
 /// How large the files get, in MB.
-pub fn files(waves: f64, density: f64, chosen: usize, are_on: [bool; 2]) -> Shown {
+pub fn files(names: [&str; 2], sizes: [f64; 2], chosen: usize, are_on: [bool; 2]) -> Shown {
     let mut picture = Drawing::default();
     let place = |size: f64| (24. + (size.max(0.01).log10() + 2.) * 9.) as f32;
     for (power, name) in [(-1., "0.1 MB"), (1., "10 MB"), (3., "1 GB"), (5., "100 GB")] {
@@ -116,7 +117,7 @@ pub fn files(waves: f64, density: f64, chosen: usize, are_on: [bool; 2]) -> Show
         picture.dashes([x, 5.], [x, 44.], Ink::Faint);
         picture.words([x, 48.], name, Ink::Faint, Align::Middle);
     }
-    for (index, (name, size)) in [("WAVECAR", waves), ("CHGCAR", density)].into_iter().enumerate() {
+    for (index, (name, size)) in names.into_iter().zip(sizes).enumerate() {
         let y = 15. + index as f32 * 18.;
         let color = if index == chosen { Ink::Accent } else { Ink::Faint };
         picture.words([22., y], name, color, Align::Right);

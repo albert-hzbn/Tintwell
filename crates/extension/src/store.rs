@@ -88,9 +88,13 @@ impl Store {
         self.find(|m| m.opens(file))
     }
 
-    /// The same for a text that the user wants to see as a picture or pages.
-    pub fn for_preview(&self, file: &Path) -> Option<Known> {
-        self.find(|m| m.previews(file))
+    /// All that can show a text as a picture, pages or a form, the best one first. `start` is how it begins.
+    pub fn for_preview(&self, file: &Path, start: &str) -> Vec<Known> {
+        let fits = |known: &Known| known.manifest().is_some_and(|m| m.previews(file, start));
+        let mut all: Vec<_> = self.list().into_iter().filter(fits).collect();
+        let knows = |known: &Known| known.manifest().is_some_and(|m| m.knows_text(start));
+        all.sort_by_key(|known| std::cmp::Reverse((known.is_usable(), knows(known))));
+        all
     }
 
     /// The same for a text that is changed in it.
@@ -196,6 +200,24 @@ mod tests {
     }
 
     #[test]
+    fn texts_are_known_by_their_words() {
+        let folder = Folder::new("texts");
+        let with =
+            |more: &'static str| move |m: String| m.replace("\"opens\"", &format!("{more}, \"opens\""));
+        folder.extension("a", "1", with(r#""previews": ["in"]"#));
+        folder.extension("b", "1", with(r#""preview_texts": ["&system"]"#));
+        let store = folder.store();
+        let ids = |start: &str| -> Vec<String> {
+            store.for_preview(Path::new("pw.in"), start).into_iter().map(|known| known.id).collect()
+        };
+        assert_eq!(ids("! note\n  &SYSTEM ibrav=0\n"), ["b", "a"]);
+        assert_eq!(ids("units metal # &system\n"), ["a"]);
+        // What was added comes before what is only offered.
+        store.add_shipped("a").unwrap();
+        assert_eq!(ids("&system\n"), ["a", "b"]);
+    }
+
+    #[test]
     fn adding_updating_and_removing() {
         let folder = Folder::new("add");
         folder.extension("one", "1", |m| m);
@@ -203,7 +225,10 @@ mod tests {
         let known = store.for_file(Path::new("x/file.ABC")).unwrap();
         assert!(!known.is_usable() && !known.has_update());
         assert!(store.for_file(Path::new("abc")).is_none());
-        assert!(store.for_preview(Path::new("file.abc")).is_none(), "the manifest does not name previews");
+        assert!(
+            store.for_preview(Path::new("file.abc"), "").is_empty(),
+            "the manifest does not name previews"
+        );
 
         let manifest = store.add_shipped("one").unwrap();
         assert!(store.program(&manifest).is_file());

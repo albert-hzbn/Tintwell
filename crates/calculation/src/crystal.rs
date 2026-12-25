@@ -1,11 +1,11 @@
-//! What the structure in the POSCAR says about the calculation, and its reciprocal lattice.
+//! What a structure says about the calculation, and its reciprocal lattice.
 
 use std::f64::consts::TAU;
 
-use atomforge::{Structure, poscar};
+use atomforge::Structure;
 use glam::{DMat3, DVec3};
 
-/// The kinds of atoms in the order of the POSCAR, which the POTCAR has to have too.
+/// Atoms of one element that follow each other in the file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Kind {
     pub symbol: String,
@@ -22,39 +22,8 @@ pub struct Crystal {
     pub reciprocal: [DVec3; 3],
     /// How much empty space there is along each edge, in Å.
     pub gaps: [f64; 3],
-    /// Whether this only stands in for a POSCAR that is missing.
+    /// Whether this only stands in for a structure that is missing.
     pub is_example: bool,
-}
-
-/// What a POTCAR says about each kind of atom.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Potential {
-    pub symbol: String,
-    /// The energy cutoff that it needs, in eV.
-    pub cutoff: f64,
-    pub electrons: f64,
-}
-
-pub fn potentials(potcar: &str) -> Vec<Potential> {
-    let mut all: Vec<Potential> = vec![];
-    for line in potcar.lines() {
-        let line = line.trim();
-        if let Some(rest) = line.strip_prefix("VRHFIN") {
-            let symbol = rest.trim_start_matches([' ', '=']).split(':').next().unwrap_or_default().trim();
-            all.push(Potential { symbol: symbol.to_owned(), ..Default::default() });
-        }
-        let value = |name: &str| -> Option<f64> {
-            let rest = line.split(name).nth(1)?.trim_start_matches([' ', '=']);
-            rest.split([' ', ';']).next()?.parse().ok()
-        };
-        let Some(last) = all.last_mut() else { continue };
-        if line.starts_with("ENMAX") {
-            last.cutoff = value("ENMAX").unwrap_or(0.);
-        } else if line.starts_with("POMASS") {
-            last.electrons = value("ZVAL").unwrap_or(0.);
-        }
-    }
-    all
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -72,7 +41,7 @@ pub enum Lattice {
 pub type Special = (&'static str, [f64; 3]);
 
 impl Crystal {
-    /// Silicon with two atoms, to show something if there is no POSCAR.
+    /// Silicon with two atoms, to show something if there is no structure.
     pub fn example() -> Crystal {
         let half = 5.43 / 2.;
         let edges = [DVec3::new(0., half, half), DVec3::new(half, 0., half), DVec3::new(half, half, 0.)];
@@ -80,9 +49,7 @@ impl Crystal {
         Crystal { kinds: vec![kind], edges, reciprocal: reciprocal(edges), gaps: [0.; 3], is_example: true }
     }
 
-    pub fn read(text: &str) -> Result<Crystal, String> {
-        let mut structure = Structure::default();
-        poscar::read(text, &mut structure)?;
+    pub fn of(structure: &Structure) -> Result<Crystal, String> {
         let mut kinds: Vec<Kind> = vec![];
         for atom in &structure.atoms {
             match kinds.last_mut().filter(|kind| kind.symbol == atom.symbol) {
@@ -94,11 +61,11 @@ impl Crystal {
         }
         let edges = structure.cell_vectors.map(DVec3::from);
         if kinds.is_empty() {
-            return Err("POSCAR has no atoms".into());
+            return Err("there are no atoms in it".into());
         }
         let reciprocal = reciprocal(edges);
         if !reciprocal.iter().all(|edge| edge.is_finite() && edge.length() > 1e-6) {
-            return Err("the cell in POSCAR is flat".into());
+            return Err("its cell is flat".into());
         }
         let gaps = std::array::from_fn(|axis| {
             let along = |position: [f64; 3]| DVec3::from(position).dot(reciprocal[axis]) / TAU;
@@ -366,19 +333,5 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn a_poscar_and_a_potcar_say_what_there_is() {
-        let text = "FeO\n4.3\n0 .5 .5\n.5 0 .5\n.5 .5 0\nFe O\n1 1\nDirect\n0 0 0\n.5 .5 .5\n";
-        let crystal = Crystal::read(text).unwrap();
-        assert_eq!((crystal.formula().as_str(), crystal.atoms()), ("FeO", 2));
-        assert!(crystal.may_be_magnetic() && !crystal.is_metal());
-        // 2π √3 / 4.3 for each edge.
-        assert_eq!(crystal.grid(0.25), [11; 3]);
-        let potcar = "  PAW_PBE Fe 06Sep2000\n   VRHFIN =Fe:  d7 s1\n   ENMAX  =  267.882; ENMIN  =  200.911 eV\n   POMASS =   55.847; ZVAL   =    8.000    mass and valenz\n  PAW_PBE O\n   VRHFIN =O: s2p4\n   ENMAX  =  400.000; ENMIN  =  300.000 eV\n   POMASS =   16.000; ZVAL   =    6.000    mass and valenz\n";
-        let all = potentials(potcar);
-        assert_eq!(all[0], Potential { symbol: "Fe".into(), cutoff: 267.882, electrons: 8. });
-        assert_eq!((all.len(), all[1].cutoff), (2, 400.));
     }
 }

@@ -62,10 +62,31 @@ pub fn cutoff(energy: f64) -> Shown {
     still(picture, caption)
 }
 
-pub fn grid(energy: f64, is_accurate: bool) -> Shown {
+/// An orbital near an atom, and the smooth one that stands in for it.
+pub fn smooth() -> Shown {
+    const EDGE: f64 = 0.9;
+    let plot = Plot { x: (0., 3.), y: (-0.7, 0.75) };
+    let mut picture = plot.axes("distance from the atom, in Å", "orbital");
+    let outside = |x: f64| 1.35 * x * (-x * 1.15).exp();
+    let real = |x: f64| {
+        let inside = (1. - x / EDGE).max(0.);
+        outside(x) - 1.6 * inside.powi(2) * (x * 14.).sin()
+    };
+    let simple = |x: f64| {
+        let inside = (1. - x / EDGE).max(0.);
+        outside(x) * (1. - inside.powi(2) * 0.6)
+    };
+    picture.dashes(plot.at(EDGE, -0.65), plot.at(EDGE, 0.7), Ink::Faint);
+    picture.line(plot.curve(240, real), Ink::Faint, 0.6).line(plot.curve(240, simple), Ink::Accent, 0.9);
+    let caption = "An example. Gray: the real orbital. Colored: the smooth one, which is the same outside of \
+                   the dashed line and needs far fewer waves.";
+    still(picture, caption)
+}
+
+/// `reach` says how much shorter waves the grid can show than those of the orbitals. Two is exact.
+pub fn grid(energy: f64, reach: f64) -> Shown {
     let plot = Plot { x: (0., LENGTH), y: (-0.75, 0.75) };
-    let times = if is_accurate { 2. } else { 1.5 };
-    let count = (2. * times * (energy / 3.81).sqrt() * LENGTH / TAU).ceil().max(4.) as usize;
+    let count = (2. * reach * (energy / 3.81).sqrt() * LENGTH / TAU).ceil().max(4.) as usize;
     let mut picture = plot.axes("place", "orbital on the grid");
     picture.line(plot.curve(200, orbital), Ink::Faint, 0.6);
     let points: Vec<_> = (0..=count)

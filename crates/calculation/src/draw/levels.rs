@@ -16,6 +16,9 @@ fn erfc(x: f64) -> f64 {
     if x < 0. { 2. - tail } else { tail }
 }
 
+/// The smearing of Marzari and Vanderbilt, which VASP does not number.
+pub const COLD: i32 = 100;
+
 /// How full a level is at an energy above the last filled one.
 pub fn filling(way: i32, width: f64, energy: f64) -> f64 {
     let x = energy / width.max(1e-6);
@@ -23,6 +26,10 @@ pub fn filling(way: i32, width: f64, energy: f64) -> f64 {
         -5 | -4 => (energy < 0.) as u8 as f64,
         -1 => 1. / (x.min(700.).exp() + 1.),
         0 => erfc(x) / 2.,
+        COLD => {
+            let x = -x - 0.5f64.sqrt();
+            1. - erfc(x) / 2. + (-x * x).exp() / (2. * PI).sqrt()
+        }
         // Methfessel and Paxton. More than the first order looks nearly the same.
         _ => erfc(x) / 2. - x * (-x * x).exp() / (2. * PI.sqrt()),
     }
@@ -84,7 +91,7 @@ pub fn spins(on: bool) -> Shown {
     still(picture, caption)
 }
 
-/// The moments at first, as arrows on the atoms in the order of the POSCAR.
+/// The moments at first, as arrows on the atoms in their order in the file.
 pub fn moments(crystal: &Crystal, moments: &[f64]) -> Shown {
     const MOST: usize = 40;
     let names: Vec<&str> =
@@ -198,7 +205,7 @@ mod tests {
 
     #[test]
     fn levels_are_filled_as_they_should() {
-        for way in [-5, -1, 0, 1] {
+        for way in [-5, -1, 0, 1, COLD] {
             assert!((filling(way, 0.1, -2.) - 1.).abs() < 1e-6 && filling(way, 0.1, 2.).abs() < 1e-6);
         }
         assert!((filling(0, 0.2, 0.) - 0.5).abs() < 1e-6);

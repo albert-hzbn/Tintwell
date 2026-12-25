@@ -13,6 +13,7 @@ license = "Apache-2.0"
 ai = { path = "crates/ai" }
 app = { path = "crates/app" }
 atomforge = { path = "crates/atomforge" }
+calculation = { path = "crates/calculation" }
 editor = { path = "crates/editor" }
 extension = { path = "crates/extension" }
 space = { path = "crates/space" }

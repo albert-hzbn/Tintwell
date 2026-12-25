@@ -46,7 +46,7 @@ dot. The choice is remembered. Go to File finds them in any case, and Git's own 
 ## Extensions
 
 View > Extensions (`Ctrl+Shift+X`) lists them. Enter adds one, or offers to remove one that was added. Opening a
-file that one of them can show offers to add it. So far there are seven:
+file that one of them can show offers to add it. So far there are eight:
 
 - **PDF Reader** shows PDF files. The arrow keys, Page Up and Page Down, Space, and Home and End move; Ctrl+G
   goes to a page. Zoom, Find and copying work as in texts. It handles files with a password and files on
@@ -62,9 +62,15 @@ file that one of them can show offers to add it. So far there are seven:
   XYZ, CIF, PDB and more. The mouse turns the structure, the wheel zooms, and Shift with the mouse moves it. Files such
   as POSCAR open as text, and "Open Preview" shows them. Files with several steps play like a video.
 - **VASP Input** writes INCAR and KPOINTS. Open one of them and click "Edit with Pictures" at the lower right, or start
-  with File > New from Extension (`Ctrl+K Ctrl+N`) in a folder with a POSCAR. Each setting has a control, a picture of
-  what it does, a green range of usual values, and warnings where values do not fit the structure. The files are open
-  beside it, can be changed by hand, and are saved with `Ctrl+S`. The suggestions are a start and not a check of results.
+  with File > New from Extension (`Ctrl+K Ctrl+N`) in a folder with a POSCAR, or with a CIF or XYZ file to make one from.
+  Choose what to calculate and how exact it should be; everything else follows and stays folded until you open it or click
+  "Show all settings". What does not fit the structure is listed at the top, with a button that sets a better value. Each
+  setting has a picture of what it does and a green range of usual values. The files are open beside it, can be changed
+  by hand, and are saved with `Ctrl+S`. The suggestions are a start and not a check of results.
+- **Quantum ESPRESSO Input** does the same for `pw.x`, in one file such as `pw.in`. It takes the structure from a CIF, POSCAR
+  or XYZ file in the folder, finds pseudopotentials there, in `pseudo`, in `~/espresso/pseudo` or in those of the system, and
+  sets the cutoffs that they ask for. An input that you have is known by its text, whatever its name is, and only the
+  settings that you change are written. Densities of states and bands need a single energy first, with the same name.
 - **Mesh Viewer** shows what simulations write for VTK (`.vtk`, `.vtu`, `.vtp`, `.vti`, `.vtr`, `.vts`, their parallel
   forms, `.pvd` and `.vtm`): surfaces, edges, slices, contours, arrows and particles, colored by any field, and moved by
   a displacement. Numbered files and `.pvd` lists become steps that play. From SSH hosts, only the steps you look at are copied.
@@ -87,7 +93,7 @@ An extension is a folder with a program and an `extension.json`. "Add from a fol
 ```
 
 Endings in `"previews"` instead of `"opens"` are for files that stay texts and get a preview, and `"preview_names"` does the
-same for names such as `poscar`. Endings in `"edits"` are for texts that the extension shows in its own way while they are
+same for names such as `poscar`, and `"preview_texts"` for first words of lines such as `&system`. If several fit, there is a button for each. Endings in `"edits"` are for texts that the extension shows in its own way while they are
 changed, and `"creates"` lists files for New from Extension.
 
 The program starts when a file needs it, serves all tabs with such files, and ends with the last of them. It
@@ -222,8 +228,9 @@ Claude model's safety checks decline a request, the API may let another Claude m
 | `crates/ai` | Language models, local and hosted |
 | `crates/extension` | Adding, removing and running extensions, and what is needed to write one |
 | `crates/space`, `crates/atomforge` | For extensions: draws things in space; reads atomic structures, translated from AtomForge |
+| `crates/calculation` | For extensions: what the forms for VASP and Quantum ESPRESSO have in common |
 | `crates/testing` | Drives the real window in tests |
-| `extensions` | The seven extensions, each a program of its own |
+| `extensions` | The eight extensions, each a program of its own |
 | `tools` | Checking, building and installing, starting an extension, themes, and the comparison with VS Code |
 
 ```sh

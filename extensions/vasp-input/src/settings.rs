@@ -1,9 +1,17 @@
 //! What can be set, what is there now, and what is suggested.
 
+use calculation::{
+    controls::written,
+    crystal::{Crystal, tight_shell, usual_moment},
+    effort::{Work, steps_to_relax},
+    points::Points,
+    task::{self, QUALITIES, Quality, Task},
+};
+
 use crate::{
-    crystal::{Crystal, Potential, tight_shell, usual_moment},
     incar::{ACCURACY, FILLING, Incar, MAGNETISM, MOTION, OUTPUT, PHYSICS, SPEED},
-    kpoints::{self, Points},
+    kpoints,
+    potcar::Potential,
 };
 
 /// The files and what they are about.
@@ -15,39 +23,9 @@ pub struct Setup {
     pub has_points: bool,
     pub crystal: Crystal,
     pub potentials: Vec<Potential>,
+    /// Files that a POSCAR could be made from.
+    pub found: Vec<String>,
 }
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Task {
-    Relax,
-    Cell,
-    Energy,
-    Dos,
-    Bands,
-    Heat,
-}
-
-pub const TASKS: [(Task, &str, &str); 6] = [
-    (Task::Relax, "relax", "Relax the atoms"),
-    (Task::Cell, "cell", "Relax atoms and cell"),
-    (Task::Energy, "energy", "Energy only"),
-    (Task::Dos, "dos", "Density of states"),
-    (Task::Bands, "bands", "Band structure"),
-    (Task::Heat, "md", "Molecular dynamics"),
-];
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Quality {
-    Quick,
-    Normal,
-    Precise,
-}
-
-pub const QUALITIES: [(Quality, &str, &str); 3] = [
-    (Quality::Quick, "quick", "Quick test"),
-    (Quality::Normal, "normal", "Normal"),
-    (Quality::Precise, "precise", "Precise"),
-];
 
 /// The group of a setting in the INCAR, and what is written behind it.
 fn about(tag: &str) -> (&'static str, &'static str) {
@@ -90,17 +68,6 @@ fn about(tag: &str) -> (&'static str, &'static str) {
         "NCORE" => (SPEED, "cores that share a band"),
         "KPAR" => (SPEED, "groups for the k-points"),
         _ => (OUTPUT, ""),
-    }
-}
-
-/// A number as in an INCAR.
-pub fn written(value: f64) -> String {
-    let size = value.abs();
-    if size > 0. && size < 0.001 {
-        let power = (size.log10() + 1e-9).floor() as i32;
-        format!("{}E-{:02}", (value / 10f64.powi(power) * 100.).round() / 100., -power)
-    } else {
-        format!("{}", (value * 1e6).round() / 1e6)
     }
 }
 
@@ -213,19 +180,7 @@ impl Setup {
 
     /// The distance of the k-points that is suggested, in 1/Å.
     pub fn spacing_for(&self, task: Task, quality: Quality) -> f64 {
-        let spacing = match (quality, self.crystal.is_metal()) {
-            (Quality::Quick, true) => 0.3,
-            (Quality::Normal, true) => 0.2,
-            (Quality::Precise, true) => 0.14,
-            (Quality::Quick, false) => 0.45,
-            (Quality::Normal, false) => 0.3,
-            (Quality::Precise, false) => 0.22,
-        };
-        match task {
-            Task::Dos => spacing / 1.6,
-            Task::Heat => spacing * 1.8,
-            _ => spacing,
-        }
+        task::spacing(task, quality, self.crystal.is_metal())
     }
 
     fn grid_for(&self, task: Task, quality: Quality) -> [usize; 3] {
@@ -342,7 +297,7 @@ impl Setup {
             incar.set("SYSTEM", &crystal.formula(), "Calculation", "");
         }
         let points = Points::Other;
-        let mut setup = Setup { incar, points, has_points: true, crystal, potentials };
+        let mut setup = Setup { incar, points, has_points: true, crystal, potentials, found: vec![] };
         setup.set("ENCUT", "520");
         setup.set("PREC", "Accurate");
         setup.set("EDIFF", "1E-05");
@@ -356,6 +311,20 @@ impl Setup {
         setup.set("LWAVE", ".FALSE.");
         setup.set("LCHARG", ".TRUE.");
         setup
+    }
+
+    /// Whether these are only the suggestions for an example, which nobody has changed.
+    pub fn is_untouched(&self) -> bool {
+        let mut fresh = Setup::suggested(Crystal::example(), self.potentials.clone());
+        fresh.set_task(self.task());
+        fresh.set_quality(self.quality().unwrap_or(Quality::Normal));
+        let settings = |setup: &Setup| {
+            let mut lines: Vec<_> = setup.incar.text().lines().map(str::to_owned).collect();
+            lines.retain(|line| line.contains('='));
+            lines.sort();
+            lines
+        };
+        self.crystal.is_example && settings(self) == settings(&fresh)
     }
 
     pub fn set_spins(&mut self, on: bool) {
@@ -455,28 +424,29 @@ impl Setup {
         along.map(|i| self.crystal.reciprocal[i].length() / counts[i] as f64).reduce(f64::max)
     }
 
-    /// How much work and memory it takes, compared with nothing in particular.
-    pub fn effort(&self) -> (f64, f64) {
-        let waves = self.cutoff().powf(1.5);
-        let spins = if self.has_spins() { 2. } else { 1. };
-        let points = self.points.worked_out(&self.crystal) as f64;
-        let limit = self.number("EDIFF", 1e-4).abs().clamp(1e-12, 0.1);
-        let rounds = (4. - limit.log10() * 2.).min(self.number("NELM", 60.).max(1.));
-        let exact = match self.functional() {
-            // A rough number. It grows with the k-points.
-            "hse" => 20. * points.sqrt(),
-            "r2scan" => 1.5,
-            _ => 1.,
-        };
-        let steps = match self.task() {
-            Task::Heat => self.number("NSW", 0.),
-            Task::Relax | Task::Cell => {
-                let wanted = self.number("EDIFFG", -0.02).abs().clamp(1e-4, 1.);
-                (6. - 6. * wanted.log10()).min(self.number("NSW", 0.)).max(1.)
-            }
-            _ => 1.,
-        };
-        (waves * spins * points * rounds * exact * steps, waves * spins * points)
+    /// What decides how long it takes.
+    pub fn work(&self) -> Work {
+        let points = self.points.worked_out(&self.crystal);
+        Work {
+            cutoff: self.cutoff(),
+            has_spins: self.has_spins(),
+            points,
+            limit: self.number("EDIFF", 1e-4),
+            most_rounds: self.number("NELM", 60.),
+            functional: match self.functional() {
+                // A rough number. It grows with the k-points.
+                "hse" => 20. * (points as f64).sqrt(),
+                "r2scan" => 1.5,
+                _ => 1.,
+            },
+            steps: match self.task() {
+                Task::Heat => self.number("NSW", 0.),
+                Task::Relax | Task::Cell => {
+                    steps_to_relax(self.number("EDIFFG", -0.02), self.number("NSW", 0.))
+                }
+                _ => 1.,
+            },
+        }
     }
 
     /// The same calculation as it is suggested.
@@ -495,13 +465,16 @@ impl Setup {
 
 #[cfg(test)]
 mod tests {
+    use calculation::task::TASKS;
+
     use super::*;
+    use crate::poscar;
 
     const RUST: &str = "Fe2O3\n1\n5.03 0 0\n-2.515 4.356 0\n0 0 13.75\nFe O\n12 18\nDirect\n";
 
     fn rust() -> Crystal {
         let rows: String = (0..30).map(|i| format!("0 0 {}\n", i as f64 / 30.)).collect();
-        Crystal::read(&format!("{RUST}{rows}")).unwrap()
+        poscar::read(&format!("{RUST}{rows}")).unwrap()
     }
 
     #[test]
@@ -543,12 +516,12 @@ mod tests {
         let setup = Setup::suggested(rust(), vec![iron, oxygen]);
         assert_eq!(setup.incar.get("ENCUT"), Some("520"));
         let copper = "Cu\n3.61\n0 .5 .5\n.5 0 .5\n.5 .5 0\nCu\n1\nDirect\n0 0 0\n";
-        let setup = Setup::suggested(Crystal::read(copper).unwrap(), vec![]);
+        let setup = Setup::suggested(poscar::read(copper).unwrap(), vec![]);
         assert_eq!((setup.incar.get("ISMEAR"), setup.incar.get("ISPIN")), (Some("1"), None));
         assert!(matches!(setup.points, Points::Grid { counts: [16, 16, 16], .. }), "{:?}", setup.points);
         // Nothing goes on between layers that are far apart.
         let layer = "C\n1\n2.46 0 0\n-1.23 2.13 0\n0 0 20\nC\n2\nDirect\n0 0 .5\n.333333 .666667 .5\n";
-        let setup = Setup::suggested(Crystal::read(layer).unwrap(), vec![]);
+        let setup = Setup::suggested(poscar::read(layer).unwrap(), vec![]);
         assert!(matches!(setup.points, Points::Grid { counts: [_, _, 1], .. }), "{:?}", setup.points);
     }
 
@@ -571,7 +544,6 @@ mod tests {
             assert_eq!(setup.functional(), name);
         }
         assert_eq!(setup.incar.get("ALGO"), Some("Normal"));
-        assert_eq!([1e-5, 0.02, 520., -0.05].map(written), ["1E-05", "0.02", "520", "-0.05"]);
     }
 
     #[test]
@@ -580,9 +552,9 @@ mod tests {
         let time = |tag: &str, value: &str| {
             let mut other = setup.clone();
             other.set(tag, value);
-            other.effort().0 / setup.effort().0
+            other.work().effort().0 / setup.work().effort().0
         };
         assert!(time("ENCUT", "800") > 1.5 && time("ISPIN", "2") == 2. && time("EDIFF", "1E-08") > 1.2);
-        assert_eq!(setup.usual().effort(), setup.effort());
+        assert_eq!(setup.usual().work().effort(), setup.work().effort());
     }
 }

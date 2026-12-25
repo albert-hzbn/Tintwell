@@ -1,9 +1,11 @@
 //! What a change in the form does to the files.
 
-use crate::{
-    kpoints::Points,
-    settings::{QUALITIES, Quality, Setup, TASKS, moments},
+use calculation::{
+    points::Points,
+    task::{QUALITIES, Quality, TASKS},
 };
+
+use crate::settings::{Setup, moments};
 
 /// Changes a field. An empty value takes the setting out.
 pub fn apply(setup: &mut Setup, id: &str, value: &str) -> Result<(), String> {

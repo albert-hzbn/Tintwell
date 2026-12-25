@@ -1,5 +1,9 @@
 //! What each setting means, in words and with its picture.
 
+use calculation::{
+    draw::{self, Shown},
+    task::Task,
+};
 use extension::form::Details;
 
 use super::{
@@ -7,10 +11,7 @@ use super::{
     effort::{meters, sizes},
     is_near, precision,
 };
-use crate::{
-    draw::{self, Shown},
-    settings::{Setup, Task, moments},
-};
+use crate::settings::{Setup, moments};
 
 pub fn details(setup: &Setup, id: &str) -> Details {
     let number = |tag: &str, otherwise: f64| setup.number(tag, otherwise);
@@ -23,6 +24,16 @@ pub fn details(setup: &Setup, id: &str) -> Details {
         _ => 0.34,
     };
     let (title, text, shown): (&str, &[&str], Shown) = match id {
+        "structure" => (
+            "Structure",
+            &[
+                "VASP reads the cell and the atoms from a file called POSCAR. There is none in this folder, but \
+                 there are other files with a structure.",
+                "Choose one, and a POSCAR gets made from it, with the atoms of each element next to each other. \
+                 The suggestions then fit your material. Nothing is saved before you say so.",
+            ],
+            zone(None),
+        ),
         "quality" => (
             "Quality",
             &[
@@ -34,7 +45,7 @@ pub fn details(setup: &Setup, id: &str) -> Details {
             draw::cutoff(setup.cutoff()),
         ),
         "spacing" => (
-            "Distance of the k-points",
+            "K-point spacing",
             &[
                 "Electrons in a crystal are waves that go on from cell to cell. Each k-point is one direction and \
                  length of such a wave. All of them together fill the Brillouin zone, and VASP takes the average \
@@ -54,7 +65,7 @@ pub fn details(setup: &Setup, id: &str) -> Details {
             zone(id.as_bytes().get(1).map(|digit| (digit - b'1') as usize)),
         ),
         "center" => (
-            "Center of the grid",
+            "Grid type",
             &[
                 "Γ is the middle of the zone. With an even number of points, the grid of Monkhorst and Pack goes \
                  around it, and otherwise both are the same.",
@@ -63,7 +74,7 @@ pub fn details(setup: &Setup, id: &str) -> Details {
             zone(None),
         ),
         "line" => (
-            "Points on each line",
+            "Points per line",
             &[
                 "For the bands, VASP does not need an even grid. It goes along lines between special places of \
                  the zone, and gives the energies there.",
@@ -90,15 +101,15 @@ pub fn details(setup: &Setup, id: &str) -> Details {
             draw::cutoff(setup.cutoff()),
         ),
         "PREC" => (
-            "Grids",
+            "Precision",
             &[
                 "The density of the electrons is kept on a grid in space. With “Accurate” it is so dense that \
                  nothing gets lost, which gives better forces.",
             ],
-            draw::grid(setup.cutoff(), precision(setup) == "Accurate"),
+            draw::grid(setup.cutoff(), if precision(setup) == "Accurate" { 2. } else { 1.5 }),
         ),
         "EDIFF" => (
-            "Limit for the electrons",
+            "Electronic convergence",
             &[
                 "The electrons make a field, and the field moves the electrons. VASP goes around until both fit. \
                  It is done when the energy changes less than this limit.",
@@ -107,17 +118,17 @@ pub fn details(setup: &Setup, id: &str) -> Details {
             draw::rounds(limit, most, speed),
         ),
         "NELM" => (
-            "Most steps for the electrons",
+            "Max. electronic steps",
             &[
                 "If the electrons do not find their place, this stops them. It costs nothing if they are done \
                  before.",
-                "When a calculation always gets here, the result is no good. Try another way to the electrons or \
-                 a wider edge, and look at the structure, instead of only allowing more steps.",
+                "When a calculation always gets here, the result is no good. Try another algorithm or \
+                 more smearing, and look at the structure, instead of only allowing more steps.",
             ],
             draw::rounds(limit, most, speed),
         ),
         "ALGO" => (
-            "Way to the electrons",
+            "Electronic algorithm",
             &[
                 "“Normal” is careful and nearly always works. “Fast” starts like it and then takes a short cut. \
                  “All” changes all orbitals together, which helps for materials with a gap and for hard cases. \
@@ -127,7 +138,7 @@ pub fn details(setup: &Setup, id: &str) -> Details {
             draw::ways_to_the_electrons(&algorithm(setup).to_ascii_lowercase()),
         ),
         "LREAL" => (
-            "Projection",
+            "Real-space projection",
             &[
                 "Near each atom, VASP has to add what the smooth waves leave out. It can do that exactly with all \
                  waves, or only in a ball around each atom.",
@@ -136,20 +147,20 @@ pub fn details(setup: &Setup, id: &str) -> Details {
             draw::projection(setup.crystal.atoms(), is_near(setup) != Some(false)),
         ),
         "ISMEAR" | "SIGMA" => (
-            if id == "SIGMA" { "Width of the edge" } else { "Edge between full and empty" },
+            if id == "SIGMA" { "Smearing width" } else { "Smearing" },
             &[
                 "Electrons fill the levels from below. In a metal there are levels right at the edge, and a tiny \
-                 change makes them jump between full and empty. A soft edge calms that.",
-                "“Gauss” with 0.05 eV is safe for everything. “Metals” (Methfessel-Paxton) gives good forces in \
-                 metals, but nonsense if there is a gap. “Tetrahedra” give exact energies and states, but wrong \
+                 change makes them jump between full and empty. Smearing softens that edge.",
+                "Gaussian with 0.05 eV is safe for everything. Methfessel-Paxton gives good forces in \
+                 metals, but nonsense if there is a gap. Tetrahedra give exact energies and states, but wrong \
                  forces in metals.",
-                "A wide edge converges faster with few k-points. If it is too wide, the energy is wrong: in \
+                "A wide smearing converges faster with few k-points. If it is too wide, the energy is wrong: in \
                  OUTCAR, “entropy T*S” should be less than 0.001 eV for each atom.",
             ],
             draw::levels(number("ISMEAR", 1.) as i32, number("SIGMA", 0.2)),
         ),
         "ISPIN" => (
-            "Spins",
+            "Magnetic",
             &[
                 "Every electron has a spin, up or down. Without this, both kinds are the same everywhere, which is \
                  right for most materials and takes half the time.",
@@ -159,7 +170,7 @@ pub fn details(setup: &Setup, id: &str) -> Details {
             draw::spins(setup.has_spins()),
         ),
         "MAGMOM" | "order" => (
-            "Moments at the start",
+            "Starting moments",
             &[
                 "This is a first guess of how strong a magnet each atom is, and which way it points. VASP then \
                  finds the nearest state that is stable, not always the best one.",
@@ -183,7 +194,7 @@ pub fn details(setup: &Setup, id: &str) -> Details {
             draw::functional(setup.functional()),
         ),
         "IVDW" => (
-            "Van der Waals forces",
+            "Van der Waals correction",
             &[
                 "Atoms attract each other weakly, even when no bond is between them. PBE does not know that.",
                 "Switch it on for layers such as graphite, for molecules in crystals or on surfaces. D3-BJ is a \
@@ -203,22 +214,22 @@ pub fn details(setup: &Setup, id: &str) -> Details {
         ),
         "IBRION" | "POTIM" | "NSW" if setup.task() != Task::Heat => (
             match id {
-                "IBRION" => "Way to the best places",
-                "POTIM" => "Size of a step",
-                _ => "Most steps of the atoms",
+                "IBRION" => "Relaxation method",
+                "POTIM" => "Step size",
+                _ => "Max. ionic steps",
             },
             &[
-                "The forces show each atom the way down, like a ball on a hill. “Careful” tries a step and then \
-                 goes to the lowest place on that line. “Fast” learns from the steps before, but gets lost if it \
-                 starts far away. “With friction” rolls and slows down.",
-                "The size of a step matters for “Fast” and “With friction”: with small ones it takes forever, \
+                "The forces show each atom the way down, like a ball on a hill. Conjugate gradient tries a step and then \
+                 goes to the lowest place on that line. Quasi-Newton learns from the steps before, but gets lost if \
+                 it starts far away. Damped rolls and slows down.",
+                "The size of a step matters for Quasi-Newton and Damped: with small ones it takes forever, \
                  and with large ones it jumps over the lowest place.",
                 "If it stops because of the most steps, copy CONTCAR to POSCAR and start again.",
             ],
             draw::downhill(setup.way(), number("POTIM", 0.5), number("NSW", 0.)),
         ),
         "NSW" | "POTIM" => (
-            if id == "NSW" { "Most steps of the atoms" } else { "Time of a step" },
+            if id == "NSW" { "Number of steps" } else { "Time step" },
             &[
                 "Atoms swing about once in 100 fs, and hydrogen in 10 fs. A step has to be much shorter: 1 to 2 \
                  fs, or 0.5 fs with hydrogen. If it is too long, the atoms get hotter and fly apart.",
@@ -238,7 +249,7 @@ pub fn details(setup: &Setup, id: &str) -> Details {
             draw::freedom(setup.freedom()),
         ),
         "EDIFFG" => (
-            "Limit for the forces",
+            "Force convergence",
             &[
                 "At the best place there is no force on an atom. This says how small they have to be. -0.02 is \
                  good for most, and vibrations need -0.001.",
@@ -259,7 +270,7 @@ pub fn details(setup: &Setup, id: &str) -> Details {
             draw::heat(number("TEBEG", 0.)),
         ),
         "LORBIT" => (
-            "States of each atom",
+            "Projected states",
             &[
                 "VASP then also says to which atom and shell each level belongs, in PROCAR and DOSCAR. It costs \
                nearly nothing.",
@@ -267,7 +278,7 @@ pub fn details(setup: &Setup, id: &str) -> Details {
             draw::shells(number("LORBIT", 0.) >= 10.),
         ),
         "NEDOS" => (
-            "Points of the density of states",
+            "Energy points",
             &[
                 "The states are given at so many energies. With few, sharp peaks get lost or too low. More cost \
                nearly nothing.",
@@ -275,7 +286,7 @@ pub fn details(setup: &Setup, id: &str) -> Details {
             draw::sampled_states(number("NEDOS", 301.)),
         ),
         "LWAVE" | "LCHARG" => {
-            let (waves, density) = sizes(setup);
+            let sizes = sizes(setup);
             let on = ["LWAVE", "LCHARG"].map(|tag| setup.incar.is_on(tag).unwrap_or(true));
             let text: &[&str] = if id == "LWAVE" {
                 &[
@@ -288,11 +299,11 @@ pub fn details(setup: &Setup, id: &str) -> Details {
                    from a calculation of the energy.",
                 ]
             };
-            let title = if id == "LWAVE" { "Keep the orbitals" } else { "Keep the density" };
-            (title, text, draw::files(waves, density, (id == "LCHARG") as usize, on))
+            let title = if id == "LWAVE" { "Wavefunctions" } else { "Charge density" };
+            (title, text, draw::files(["WAVECAR", "CHGCAR"], sizes, (id == "LCHARG") as usize, on))
         }
         "KPAR" | "NCORE" => (
-            "Speed",
+            "Parallel run",
             &[
                 "Many cores can share the work in two ways. Groups for k-points hardly have to talk to each \
                  other, so they help most, but each group needs its own memory. Within a group, several cores can \
@@ -302,7 +313,7 @@ pub fn details(setup: &Setup, id: &str) -> Details {
             draw::cores(number("KPAR", 1.), number("NCORE", 1.)),
         ),
         _ => (
-            "Task",
+            "What to calculate",
             match setup.task() {
                 Task::Relax => &[
                     "The atoms move until there are no forces on them. The cell stays as it is.",
@@ -333,7 +344,7 @@ pub fn details(setup: &Setup, id: &str) -> Details {
                     "XDATCAR has all steps. The structure viewer plays them.",
                 ],
             },
-            draw::task(setup),
+            draw::task(setup.task(), number("TEBEG", 0.), number("NEDOS", 301.)),
         ),
     };
     Details {

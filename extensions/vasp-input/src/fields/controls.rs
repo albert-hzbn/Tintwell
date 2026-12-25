@@ -1,32 +1,13 @@
-//! Building one control of the form.
+//! Building one control of the form, with what is wrong with its value and what would be better.
 
-use extension::form::{Control, Field, Range};
+use calculation::controls::{options, with_own, written};
+use extension::form::{Control, Field};
 
 use super::problems::problem;
-use crate::settings::{Setup, written};
+use crate::settings::Setup;
 
 pub(super) struct Maker<'a> {
     pub(super) setup: &'a Setup,
-}
-
-pub(super) fn options(all: &[(&str, &str)]) -> Vec<(String, String)> {
-    all.iter().map(|(value, name)| (value.to_string(), name.to_string())).collect()
-}
-
-pub(super) fn range(from: f64, to: f64, step: f64, unit: &str, good: (f64, f64)) -> Control {
-    Control::Number(Range { from, to, step, is_power: false, unit: unit.into(), good: Some(good) })
-}
-
-pub(super) fn powers(from: f64, to: f64, step: f64, unit: &str, good: (f64, f64)) -> Control {
-    Control::Number(Range { from, to, step, is_power: true, unit: unit.into(), good: Some(good) })
-}
-
-/// Adds the value that is set if it is none of the usual ones, so that the form does not hide it.
-pub(super) fn with_own(mut all: Vec<(String, String)>, value: &str) -> Control {
-    if !all.iter().any(|(option, _)| option == value) {
-        all.push((value.to_owned(), if value == "own" { "Your own".into() } else { value.to_owned() }));
-    }
-    Control::Choice(all)
 }
 
 impl Maker<'_> {
@@ -49,6 +30,7 @@ impl Maker<'_> {
             value,
             is_set,
             problem: problem(self.setup, id).unwrap_or_default(),
+            suggested: None,
         }
     }
 

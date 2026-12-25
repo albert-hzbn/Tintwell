@@ -44,6 +44,12 @@ pub struct Note {
 pub struct Group {
     pub name: String,
     pub fields: Vec<Field>,
+    /// Whether only its name is there at first, for settings that few people need to change.
+    #[serde(default)]
+    pub is_folded: bool,
+    /// The most important values in it, which are beside the name while it is folded.
+    #[serde(default)]
+    pub summary: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -64,6 +70,9 @@ pub struct Field {
     /// What is wrong with the value, or nothing.
     #[serde(default)]
     pub problem: String,
+    /// A better value, if there is one. The user can take it with a click.
+    #[serde(default)]
+    pub suggested: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

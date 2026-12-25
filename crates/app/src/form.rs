@@ -1,16 +1,18 @@
 //! Shows the form of an extension: its fields on the left, and what the chosen one does on the right.
 
 mod drawing;
+mod folding;
 mod numbers;
 
+use folding::Row;
 pub use numbers::number;
 use numbers::{next_value, value_at, written};
 
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use extension::form::{Control, Field, Fill, Form};
 use gpui::{
-    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, MouseButton,
+    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, MouseButton,
     MouseMoveEvent, Pixels, Render, ScrollHandle, Task, Window, actions, div, prelude::*, relative,
 };
 
@@ -48,6 +50,8 @@ pub struct FormView {
     form: Form,
     focus: FocusHandle,
     chosen: String,
+    /// The groups that the user has opened or folded, by their names.
+    folds: HashMap<String, bool>,
     /// What the extension works on now, and what it should do after that.
     asked: Option<Wish>,
     wishes: Vec<Wish>,
@@ -76,6 +80,7 @@ impl FormView {
             form: Form::default(),
             focus,
             chosen: String::new(),
+            folds: HashMap::new(),
             asked: None,
             wishes: vec![],
             input: None,
@@ -166,6 +171,7 @@ impl FormView {
     }
 
     pub fn choose(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.unfold(id);
         if self.chosen != id {
             self.chosen = id.to_owned();
             self.picture = 0;
@@ -193,11 +199,7 @@ impl FormView {
 
     /// Scrolls to a field.
     pub fn show_field(&self, id: &str) {
-        // Each group has its name and then its fields.
-        let rows = self.form.groups.iter().flat_map(|group| {
-            std::iter::once(None).chain(group.fields.iter().map(|field| Some(field.id.as_str())))
-        });
-        let row = rows.into_iter().position(|row| row == Some(id));
+        let row = self.rows().iter().position(|row| matches!(row, Row::Field(field) if field.id == id));
         row.into_iter().for_each(|row| self.scroll.scroll_to_item(row));
     }
 
@@ -276,13 +278,14 @@ impl Render for FormView {
         if self.clock.is_none() {
             self.wait_for_next_picture(cx);
         }
-        let mut rows = vec![];
-        for group in &self.form.groups {
-            let name = div().px_2().pt_2().text_color(theme::accent()).font_weight(FontWeight::BOLD);
-            rows.push(name.child(group.name.clone()).into_any_element());
-            rows.extend(group.fields.iter().map(|field| self.render_field(field, cx)));
-        }
-        let about = div().px_2().text_color(theme::muted()).child(self.form.about.clone());
+        let rows = self.rows().into_iter().map(|row| match row {
+            Row::Checks => self.render_checks(cx),
+            Row::Group(group) => self.render_group(group, cx),
+            Row::Field(field) => self.render_field(field, cx),
+        });
+        let rows: Vec<_> = rows.collect();
+        let about = div().flex_1().min_w_0().text_color(theme::muted()).child(self.form.about.clone());
+        let about = div().px_2().flex().gap_2().child(about).children(self.render_fold_all(cx));
         let list = div()
             .id("fields")
             .w(relative(0.5))

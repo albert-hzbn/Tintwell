@@ -1001,6 +1001,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cd17eb909a8c6a894926bfcc3400a4bb0e732f5a57d37b1f14e8b29e329bace8"
 
 [[package]]
+name = "calculation"
+version = "0.1.0"
+dependencies = [
+ "atomforge",
+ "extension",
+ "glam",
+]
+
+[[package]]
 name = "calloop"
 version = "0.14.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1813,6 +1822,18 @@ checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "espresso-input"
+version = "1.0.0"
+dependencies = [
+ "app",
+ "atomforge",
+ "calculation",
+ "extension",
+ "gpui",
+ "testing",
 ]
 
 [[package]]
@@ -7629,12 +7650,12 @@ dependencies = [
 
 [[package]]
 name = "vasp-input"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "app",
  "atomforge",
+ "calculation",
  "extension",
- "glam",
  "gpui",
  "image",
  "testing",

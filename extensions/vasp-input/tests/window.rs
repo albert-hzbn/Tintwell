@@ -59,6 +59,9 @@ fn a_new_calculation_can_be_changed_undone_and_saved() {
     let place = form(&mut t);
     let slider = |t: &mut Test, id: &str| t.cx.update(|cx| place.read(cx).slider(id)).expect("a slider");
     let show = |t: &mut Test, id: &str| {
+        // Its group may be folded.
+        t.cx.update(|cx| place.update(cx, |form, cx| form.choose(id, cx)));
+        wait(t);
         t.cx.update(|cx| place.read(cx).show_field(id));
         t.draw();
         t.draw();

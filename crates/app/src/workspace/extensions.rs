@@ -14,7 +14,7 @@ use extension::{Known, Manifest, Process, Store, notebook::Start};
 use gpui::{AppContext, Context, Entity, Focusable, InteractiveElement, PathPromptOptions, Window};
 
 use crate::{
-    commands::{OpenPreview, ShowExtensions},
+    commands::ShowExtensions,
     context_menus::Clicked,
     kernel::{self, Kernel},
     picker::{Picker, PickerItem},
@@ -27,11 +27,11 @@ use crate::{
 
 #[derive(Default)]
 pub(crate) struct Extensions {
-    store: Store,
+    pub(super) store: Store,
     /// How many were added.
     pub count: usize,
     /// What came with the editor or was added, for the button that shows a preview.
-    previews: Vec<Manifest>,
+    pub(super) previews: Vec<Manifest>,
     /// Tabs keep the processes that they use, so a process ends with the last of its tabs.
     running: HashMap<String, Weak<Process>>,
 }
@@ -62,6 +62,10 @@ pub(crate) struct Origin {
 
 impl PartialEq for Viewed {
     fn eq(&self, other: &Self) -> bool {
+        // Two extensions may show the same file, each in its way.
+        if self.extension != other.extension {
+            return false;
+        }
         match (&self.remote, &other.remote) {
             (None, None) => self.path == other.path,
             (a, b) => a == b,
@@ -162,24 +166,8 @@ impl Workspace {
         self.extensions.store.for_file(path)
     }
 
-    /// Shows the file of the active text as an extension draws it, in another tab.
-    fn open_preview(&mut self, _: &OpenPreview, window: &mut Window, cx: &mut Context<Self>) {
-        let id = self.tab_id();
-        if self.has_helper() {
-            return self.set_helper(id, None, window, cx);
-        }
-        if self.helper_for(id).is_some() {
-            return self.find_helper(id, true, window, cx);
-        }
-        match self.active_place() {
-            Place::Local(file) => self.preview(&file.path.clone(), window, cx),
-            Place::Remote(file) => self.preview_remote(file.path.clone(), window, cx),
-            Place::New | Place::Viewed(_) => {}
-        }
-    }
-
     /// Whether an extension helps to change the active text.
-    fn has_helper(&self) -> bool {
+    pub(super) fn has_helper(&self) -> bool {
         let is_text = matches!(self.active_place(), Place::Local(_) | Place::Remote(_));
         is_text && self.active_viewer().is_some()
     }
@@ -194,7 +182,7 @@ impl Workspace {
             .map(|manifest| manifest.name.clone())
     }
 
-    fn helper_for(&self, id: TabId) -> Option<Known> {
+    pub(super) fn helper_for(&self, id: TabId) -> Option<Known> {
         let path = match self.place_of(id)? {
             Place::Local(file) => &file.path,
             Place::Remote(file) => Path::new(&file.path),
@@ -274,40 +262,6 @@ impl Workspace {
         self.extensions.store.list()
     }
 
-    /// What the button says that shows the active text with an extension, if one can.
-    pub(crate) fn preview_label(&self) -> Option<String> {
-        if self.has_helper() {
-            return Some("Show as Text".into());
-        }
-        let path = match self.active_place() {
-            Place::Local(file) => &file.path,
-            Place::Remote(file) => Path::new(&file.path),
-            Place::New | Place::Viewed(_) => return None,
-        };
-        let previews = &self.extensions.previews;
-        if let Some(manifest) = previews.iter().find(|manifest| manifest.edits(path)) {
-            return Some(format!("Open with {}", manifest.name));
-        }
-        let manifest = previews.iter().find(|manifest| manifest.previews(path))?;
-        let label = manifest.preview_label.as_str();
-        Some(if label.is_empty() { "Preview" } else { label }.to_owned())
-    }
-
-    pub(crate) fn preview_for(&mut self, path: &Path, cx: &mut Context<Self>) -> Option<Known> {
-        let known = self.extensions.store.for_preview(path);
-        if known.is_none() {
-            let text = format!("No extension has a preview for {}", name(path));
-            self.notify(Severity::Info, text, NoticeAction::None, cx);
-        }
-        known
-    }
-
-    fn preview(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(known) = self.preview_for(path, cx) {
-            self.view_file(&known, path, window, cx);
-        }
-    }
-
     /// Shows a file with an extension, or offers to add the extension.
     pub(crate) fn view_file(
         &mut self,
@@ -349,7 +303,7 @@ impl Workspace {
             ((from.host, from.path), from.copy)
         });
         let (remote, copy) = from.unzip();
-        let is_preview = known.manifest().is_some_and(|manifest| manifest.previews(&path));
+        let is_preview = known.manifest().is_some_and(|manifest| !manifest.opens(&path));
         let viewed = Viewed {
             path,
             is_preview,
@@ -573,8 +527,18 @@ impl Workspace {
         match then {
             Then::Open(path) => self.open_path(&path, window, cx),
             Then::OpenRemote(path) => self.open_remote(path, window, cx),
-            Then::Preview(path) => self.preview(&path, window, cx),
-            Then::PreviewRemote(path) => self.preview_remote(path, window, cx),
+            Then::Preview(path) => {
+                if let Some(known) = self.extensions.store.get(&manifest.id) {
+                    self.view_file(&known, &path, window, cx);
+                }
+            }
+            Then::PreviewRemote(path) => {
+                let known = self.extensions.store.get(&manifest.id);
+                if let (Some(known), Some(connection)) = (known, self.connection()) {
+                    // It may be a file that the extension should start.
+                    self.view_remote(known, connection, path, true, window, cx);
+                }
+            }
             Then::Nothing => {
                 let text = format!("{} was added", manifest.name);
                 self.notify(Severity::Info, text, NoticeAction::None, cx);

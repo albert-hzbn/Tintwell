@@ -80,7 +80,7 @@ impl Incar {
         let setting = format!("{tag:<8} = {value}");
         let line = if comment.is_empty() { setting } else { format!("{setting:<28} # {comment}") };
         let heading = format!("# {group}");
-        match self.lines.iter().position(|line| line.trim() == heading) {
+        match self.lines.iter().position(|line| is_heading(line, group)) {
             Some(at) => {
                 let rest = &self.lines[at + 1..];
                 let end = rest.iter().position(|line| line.trim().is_empty()).unwrap_or(rest.len());
@@ -111,7 +111,7 @@ impl Incar {
             let is_blank =
                 |lines: &[String], at: usize| lines.get(at).is_none_or(|line| line.trim().is_empty());
             if let Some(above) = found.line.checked_sub(1)
-                && GROUPS.iter().any(|group| self.lines[above].trim() == format!("# {group}"))
+                && GROUPS.iter().any(|group| is_heading(&self.lines[above], group))
                 && is_blank(&self.lines, found.line)
             {
                 self.lines.remove(above);
@@ -124,13 +124,27 @@ impl Incar {
 }
 
 pub const ACCURACY: &str = "Accuracy";
-pub const FILLING: &str = "Filling of the levels";
+pub const FILLING: &str = "Smearing";
 pub const MAGNETISM: &str = "Magnetism";
-pub const PHYSICS: &str = "Physics";
-pub const MOTION: &str = "Motion of the atoms";
-pub const OUTPUT: &str = "Output";
-pub const SPEED: &str = "Speed";
+pub const PHYSICS: &str = "Functional and corrections";
+pub const MOTION: &str = "Atom movement";
+pub const OUTPUT: &str = "Output files";
+pub const SPEED: &str = "Parallel run";
 const GROUPS: [&str; 7] = [ACCURACY, FILLING, MAGNETISM, PHYSICS, MOTION, OUTPUT, SPEED];
+/// What they were called before, in files that are still around.
+const OLD_GROUPS: [(&str, &str); 5] = [
+    (FILLING, "Filling of the levels"),
+    (PHYSICS, "Physics"),
+    (MOTION, "Motion of the atoms"),
+    (OUTPUT, "Output"),
+    (SPEED, "Speed"),
+];
+
+/// Whether a line is the heading of a group.
+fn is_heading(line: &str, group: &str) -> bool {
+    let Some(name) = line.trim().strip_prefix("# ") else { return false };
+    name == group || OLD_GROUPS.contains(&(group, name))
+}
 
 #[cfg(test)]
 mod tests {
@@ -158,10 +172,17 @@ mod tests {
         incar.set("ENCUT", "520", ACCURACY, "in eV");
         incar.set("NSW", "10", MOTION, "");
         incar.set("PREC", "Accurate", ACCURACY, "");
-        let text = "# Accuracy\nENCUT    = 520               # in eV\nPREC     = Accurate\n\n# Motion of the atoms\nNSW      = 10\n";
+        let text = "# Accuracy\nENCUT    = 520               # in eV\nPREC     = Accurate\n\n# Atom movement\nNSW      = 10\n";
         assert_eq!(incar.text(), text);
         incar.remove("NSW");
-        assert!(!incar.text().contains("Motion"));
+        assert!(!incar.text().contains("movement"));
+        // The headings of older files are known too.
+        let mut old = Incar::new("# Speed\nKPAR = 2\n");
+        old.set("NCORE", "4", SPEED, "");
+        assert_eq!(old.text().matches('#').count(), 1);
+        old.remove("KPAR");
+        old.remove("NCORE");
+        assert_eq!(old.text(), "");
         assert_eq!(Incar::new("LWAVE = .FALSE.").is_on("LWAVE"), Some(false));
         assert_eq!(Incar::new("LWAVE = T").is_on("LWAVE"), Some(true));
         assert_eq!(Incar::new("EDIFF = 1d-6").number("EDIFF"), Some(1e-6));

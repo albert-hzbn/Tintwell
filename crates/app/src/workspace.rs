@@ -18,6 +18,7 @@ mod lists;
 mod notices;
 mod opening;
 mod options;
+mod previews;
 mod saving;
 mod status_bar;
 mod tabs;

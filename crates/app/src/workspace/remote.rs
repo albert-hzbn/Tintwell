@@ -427,14 +427,6 @@ impl Workspace {
         if self.remote.folder.is_empty() { "~" } else { &self.remote.folder }
     }
 
-    /// Shows a text on the host as an extension draws it.
-    pub(crate) fn preview_remote(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(connection) = self.remote.connection.clone() else { return };
-        if let Some(known) = self.preview_for(Path::new(&path), cx) {
-            self.view_remote(known, connection, path, false, window, cx);
-        }
-    }
-
     /// Copies a file from the host to show it with an extension.
     pub(crate) fn view_remote(
         &mut self,

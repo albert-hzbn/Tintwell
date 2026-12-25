@@ -60,8 +60,12 @@ Last checked 2026-12-24, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
   checked picture was the same as FFmpeg's to the last bit. On an 8-core laptop, 1080p plays with 30 pictures a second,
   one to one and a half cores (AV1 two and a half) and 60 to 150 MB. A jump takes 0.5 to 1.6 s at worst.
 - **Structure Viewer:** atoms, bonds and cells, with colors by element, several steps, and files on SSH hosts.
-- **VASP Input:** INCAR and KPOINTS from a POSCAR, with pictures and warnings. Values that it does not know stay as they
+- **VASP Input:** INCAR and KPOINTS from a POSCAR, or from a CIF or XYZ file that a POSCAR is made from. The basics come first, the rest
+  is folded, and problems are listed at the top with a button that solves them. Values that it does not know stay as they
   are. The rules are common advice, such as the cutoff in POTCAR; no calculation was run to check them.
+- **Quantum ESPRESSO Input:** the same for `pw.x`, with pseudopotentials found and read. The real `pw.x` 7.1 read and set up 120 inputs, for
+  four materials, all six tasks and five sets of options, without refusing one that the form had no warning for. Second steps
+  (densities of states and bands) were run after an energy for silicon only. No results were compared with others.
 - **Mesh Viewer:** VTK files as text and binary, packed with zlib or LZ4, with all usual cell shapes. For 27 files made with
   VTK 9.7, the points, cells, surface, slices and ranges are what VTK itself finds, and contours differ by at most 3%.
   With 2 million points, a grid shows after about 0.2 s and a list of cells after 2 s, and turning needs 10 to 60 ms a picture.
@@ -107,16 +111,16 @@ What to keep in mind:
 |---|---|
 | 0. Risky parts | Done on Linux. The host for VS Code's extensions passed and was then removed: it needed Node and doubled the memory |
 | 1. A solid text editor | Mostly done. Missing: search across files, own shortcuts, session restore, packages |
-| 2. Files of science, near and far | Done in a first version: seven extensions, and SSH |
+| 2. Files of science, near and far | Done in a first version: eight extensions, and SSH |
 | 3. A developer's editor | Not started: Git, language servers, tasks |
 | 4. AI core | Chat, and edits with Keep and Undo. Overlays and undo by step are in the core. No agents yet |
 | 5. Public beta | Not started |
 
 ## The code
 
-- Eight crates, a test kit and seven extensions. No file has more than 700 lines, apart from the generated themes, and each says
+- Nine crates, a test kit and eight extensions. No file has more than 700 lines, apart from the generated themes, and each says
   what it is for. A test checks that, and that the documents name only files that exist.
-- 269 tests ran on Linux with `tools/check.sh`, 86 of them in the real window without a display. Nine more need a
+- 294 tests ran on Linux with `tools/check.sh`, 89 of them in the real window without a display. Eleven more need a
   server, a model or files, and are run by hand.
 - On 23 December 2026 the large files were split by topic, and the two test kits became one. What the editor does was not
   meant to change, and all tests from before still pass.
@@ -136,6 +140,8 @@ What to keep in mind:
 - Videos: decoding uses only the processor, not the graphics card, so 4K is likely to skip pictures. No AVI, WMV, MPEG-2,
   subtitles, choice of sound tracks, speed, or HDR colors. AC-3 and similar sound stays silent. On macOS and Windows
   nobody has tried the sound.
+- Quantum ESPRESSO: only `pw.x`, written for version 7.1. Antiferromagnets need two kinds of the same element, which have to be written by hand.
+  Spin-orbit coupling has no field. On hosts, pseudopotentials are only checked if they are beside the input.
 - Notebooks: only Python runs. No completion, widgets, `input()`, or drawings that need a browser. Formulas are written
   with letters, so large ones are hard to read. Find works after "Show as Text". Stopping has not been tried on Windows.
 - VTK: no volume drawing, streamlines, AMR or HDF files. Curved cells are drawn straight between their corners.

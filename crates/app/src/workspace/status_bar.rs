@@ -66,9 +66,12 @@ impl Workspace {
                     }),
                 )
             }))
-            .children(self.preview_label().map(|preview| {
-                let label = div().id("preview").cursor_pointer().text_color(theme::accent()).child(preview);
-                label.on_click(|_, window, cx| window.dispatch_action(Box::new(OpenPreview), cx))
+            .children(self.preview_offers(cx).into_iter().map(|(label, extension)| {
+                let key = gpui::SharedString::from(format!("preview-{extension}"));
+                let button = div().id(key).cursor_pointer().text_color(theme::accent()).child(label);
+                button.on_click(cx.listener(move |this, _, window, cx| {
+                    this.preview_with(Some(&extension), window, cx);
+                }))
             }))
             .child(div().id("extensions").cursor_pointer().child(extensions).on_click(
                 cx.listener(|this, _, window, cx| this.show_extensions(&ShowExtensions, window, cx)),

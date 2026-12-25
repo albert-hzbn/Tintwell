@@ -28,6 +28,9 @@ pub struct Manifest {
     /// around them: `POSCAR-001` or `Si_POSCAR.old`. In lowercase letters.
     #[serde(default)]
     pub preview_names: Vec<String>,
+    /// First words of lines, such as `&system`, for texts whose names say little. In lowercase letters.
+    #[serde(default)]
+    pub preview_texts: Vec<String>,
     /// What the button for the preview says, if it is more than that.
     #[serde(default)]
     pub preview_label: String,
@@ -62,6 +65,16 @@ fn has_name(file: &Path, names: &[String]) -> bool {
             ends && !name[at + wanted.len()..].starts_with(char::is_alphabetic)
         })
     })
+}
+
+/// Whether one of the first lines starts with one of these words.
+fn has_word(start: &str, words: &[String]) -> bool {
+    const LINES: usize = 100;
+    !words.is_empty()
+        && start.lines().take(LINES).any(|line| {
+            let word = line.split_whitespace().next().unwrap_or_default().to_lowercase();
+            words.contains(&word)
+        })
 }
 
 fn invalid(text: impl Into<String>) -> io::Error {
@@ -119,7 +132,13 @@ impl Manifest {
         has_ending(file, &self.edits)
     }
 
-    pub fn previews(&self, file: &Path) -> bool {
-        has_ending(file, &self.previews) || has_name(file, &self.preview_names)
+    /// `start` is how its text begins.
+    pub fn previews(&self, file: &Path, start: &str) -> bool {
+        has_ending(file, &self.previews) || has_name(file, &self.preview_names) || self.knows_text(start)
+    }
+
+    /// Whether it is the text that is for this extension, which says more than its name.
+    pub fn knows_text(&self, start: &str) -> bool {
+        has_word(start, &self.preview_texts)
     }
 }
