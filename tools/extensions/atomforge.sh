@@ -29,6 +29,7 @@ fi
 unset CARGO_TARGET_DIR RUSTFLAGS
 (cd "$source/rust" && cargo build --release -p af-app -p af-ffi-science -p af-ffi-electronic)
 python3 "$source/rust/tools/package.py" --no-build --out "$cache/package" >/dev/null
+mkdir -p "$to"
 rm -rf "$to/atomforge"
 cp -r "$cache/package/AtomForge" "$to/atomforge"
 cp "$source/LICENSE.txt" "$to/atomforge/"
