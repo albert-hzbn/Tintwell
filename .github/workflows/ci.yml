@@ -23,6 +23,19 @@ jobs:
           cargo test --workspace --exclude app
           cargo test -p app --lib --test dialogs
           cargo test -p app --test window every_menu_entry
+  # Builds the real AtomForge, and runs the tests that drive it.
+  atomforge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libwayland-dev libxcb1-dev libfontconfig-dev libfreetype-dev mesa-vulkan-drivers fonts-dejavu-core libsymspg-dev
+      - run: tools/extensions/atomforge.sh target/debug
+      # One test opens the manual in the PDF Reader.
+      - run: |
+          cargo build -p pdf-reader
+          mkdir -p target/debug/extensions/pdf-reader
+          cp extensions/pdf-reader/extension.json target/debug/pdf-reader target/debug/extensions/pdf-reader/
+      - run: cargo test -p atomforge-app --test window -- --ignored --test-threads=2
   windows-core:
     runs-on: windows-latest
     steps:

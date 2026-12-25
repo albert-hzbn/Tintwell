@@ -71,12 +71,13 @@ Last checked 2026-12-24, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
   With 2 million points, a grid shows after about 0.2 s and a list of cells after 2 s, and turning needs 10 to 60 ms a picture.
 - **Jupyter Notebook:** text with formulas, code, pictures, tables as text, running, stopping, and saving that only changes the
   lines that it must. Tried with Python 3.12 and 3.13, with and without IPython, and with an imitation of `ssh`.
-- **AtomForge:** the whole program, built from its source at a fixed commit, drawn off-screen and shown in a tab. All 41 of its own scripts
-  that press its buttons pass this way; the one for its tutorial needs a CHGCAR that its source lacks, and got one of its test files. In the
-  editor's window, tests with the real program cover the mouse, keys, typing, copying, undo, saving, the question before closing, projects,
-  charge densities, trajectories, its theme, its manual, quitting, and files on a host, also from its
-  own dialogs, with an imitation of `ssh`. On an 8-core laptop, a window of 1800 by 1100
-  pixels takes about 50 ms a picture while a small structure turns, and 140 MB. It uses no processor time while nothing changes.
+- **AtomForge:** the whole program, built from its source at a fixed commit, drawn off-screen and shown in a tab. All 41 of its
+  own scripts that press its buttons pass this way; the one for its tutorial needs a CHGCAR that its source lacks, and got one of
+  its test files. In the editor's window, tests with the real program cover the mouse, keys, typing, copying, undo, saving, the
+  question before closing, projects, charge densities, trajectories, its theme, its manual, quitting, and files on a host, also
+  from its own dialogs, with an imitation of `ssh` and with a real OpenSSH server on the same computer. On an 8-core laptop, a
+  window of 1800 by 1100 pixels takes about 50 ms a picture while a small structure turns, and 140 MB. It uses no processor time
+  while nothing changes.
 
 ## Other systems
 
@@ -151,7 +152,7 @@ What to keep in mind:
 - Quantum ESPRESSO: only `pw.x`, written for version 7.1. Antiferromagnets need two kinds of the same element, which have to be written by hand.
   Spin-orbit coupling has no field. On hosts, pseudopotentials are only checked if they are beside the input.
 - AtomForge: tried on Linux only. Building it needs a network, Python and `libsymspg-dev`; without them the editor is built, and the
-  extension says that AtomForge is missing. On hosts, a dialog waits while a folder or a file is copied, and no real host was tried.
+  extension says that AtomForge is missing. On hosts, a dialog waits while a folder or a file is copied, and no slow or distant host was tried.
   After closing with unsaved changes it can go on for about a minute to keep them for recovery.
 - Notebooks: only Python runs. No completion, widgets, `input()`, or drawings that need a browser. Formulas are written
   with letters, so large ones are hard to read. Find works after "Show as Text". Stopping has not been tried on Windows.

@@ -364,10 +364,12 @@ fn with_host(name: &str) -> Test {
     let host = t.folder.join("host");
     std::fs::create_dir(&host).unwrap();
     std::fs::copy(package().join("examples/cu_fcc.cif"), host.join("cu_fcc.cif")).unwrap();
-    let ssh = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../crates/app/tests/fixtures/ssh");
+    // A server on this computer, which logs in without questions, can take the place of the stand-in.
+    let stand_in = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../crates/app/tests/fixtures/ssh");
+    let ssh = std::env::var_os("SSH_PROGRAM").map_or(stand_in, PathBuf::from);
     t.change(|w, _, _| w.use_ssh(ssh, "/dev/null".into()));
     t.keys("ctrl-alt-o");
-    t.type_text("box");
+    t.type_text(&std::env::var("SSH_HOST").unwrap_or("box".into()));
     t.keys("enter");
     t.wait("the host", |t| t.browsing());
     t.keys("escape");
