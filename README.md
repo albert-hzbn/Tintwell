@@ -46,7 +46,7 @@ dot. The choice is remembered. Go to File finds them in any case, and Git's own 
 ## Extensions
 
 View > Extensions (`Ctrl+Shift+X`) lists them. Enter adds one, or offers to remove one that was added. Opening a
-file that one of them can show offers to add it. So far there are eight:
+file that one of them can show offers to add it. So far there are nine:
 
 - **PDF Reader** shows PDF files. The arrow keys, Page Up and Page Down, Space, and Home and End move; Ctrl+G
   goes to a page. Zoom, Find and copying work as in texts. It handles files with a password and files on
@@ -79,8 +79,13 @@ file that one of them can show offers to add it. So far there are eight:
   `I I` stops the work, `0 0` starts Python anew, and `Ctrl+Z` undoes. It needs Python, but not Jupyter: a `.venv` near
   the file or the usual `python3`, or the one you type after a click on its name. A notebook on an SSH host runs there.
   Nothing runs before you ask for it. "Show as Text" at the lower right shows the file itself.
+- **AtomForge** is [the whole program](https://github.com/albert-hzbn/AtomForge) in a tab, to build, edit and analyse structures,
+  with its own menus, shortcuts and dialogs. "Open in AtomForge" shows a CIF, POSCAR, XYZ or other structure in it, and CHGCAR
+  and Cube files open in its workspace for charge densities. `.afproject` files open in it directly, and File > New from Extension
+  starts an empty project. A dot in the tab stands for unsaved changes, and `Ctrl+S` saves them. While it has the keyboard, it gets
+  most shortcuts; `Ctrl+Shift+P` still opens the commands of the editor. It opens files on this computer, not on SSH hosts.
 
-All of them zoom with `Ctrl +`, `Ctrl -` and `Ctrl 0`, with Ctrl and the mouse wheel, and with the buttons at the lower
+All but AtomForge zoom with `Ctrl +`, `Ctrl -` and `Ctrl 0`, with Ctrl and the mouse wheel, and with the buttons at the lower
 right. What is under the mouse stays there. For images and videos the wheel zooms without Ctrl too.
 
 An extension is a folder with a program and an `extension.json`. "Add from a folder" takes any such folder:
@@ -99,7 +104,7 @@ changed, and `"creates"` lists files for New from Extension.
 The program starts when a file needs it, serves all tabs with such files, and ends with the last of them. It
 talks over its standard input and output, as described in `crates/extension/src/message.rs`, so it can be
 written in any language; Rust programs can use `extension::serve`. Today extensions can show files as pages,
-pictures, videos, things in space, forms or notebooks, nothing else. They run with all rights of the user and are not checked, so only add those you trust.
+pictures, videos, things in space, forms, notebooks or whole programs, nothing else. They run with all rights of the user and are not checked, so only add those you trust.
 
 ## Settings
 
@@ -230,7 +235,7 @@ Claude model's safety checks decline a request, the API may let another Claude m
 | `crates/space`, `crates/atomforge` | For extensions: draws things in space; reads atomic structures, translated from AtomForge |
 | `crates/calculation` | For extensions: what the forms for VASP and Quantum ESPRESSO have in common |
 | `crates/testing` | Drives the real window in tests |
-| `extensions` | The eight extensions, each a program of its own |
+| `extensions` | The nine extensions, each a program of its own |
 | `tools` | Checking, building and installing, starting an extension, themes, and the comparison with VS Code |
 
 ```sh

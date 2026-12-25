@@ -1,0 +1,301 @@
+//! AtomForge in the window of the editor. Most of this needs the real one: `tools/extensions/atomforge.sh target/debug`.
+
+use std::{path::PathBuf, sync::Once};
+
+use gpui::PlatformInput;
+use testing::{Extension, Test, is_running};
+
+const EXTENSION: Extension = Extension {
+    id: "atomforge-app",
+    program: env!("CARGO_BIN_EXE_atomforge-app"),
+    manifest: include_str!("../extension.json"),
+};
+
+fn package() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/atomforge/package/AtomForge")
+        .canonicalize()
+        .unwrap()
+}
+
+/// A window with this extension, and AtomForge inside it.
+fn with_atomforge(name: &str) -> Test {
+    // What AtomForge remembers about the user must not change here.
+    static HOME: Once = Once::new();
+    HOME.call_once(|| {
+        let home = std::env::temp_dir().join("tintwell-atomforge-home");
+        std::fs::create_dir_all(&home).unwrap();
+        // SAFETY: tests begin with this, before they start anything that looks at it.
+        unsafe { std::env::set_var("HOME", home) };
+    });
+    let t = EXTENSION.added(name);
+    let beside = t.folder.join("added/atomforge-app/atomforge");
+    std::os::unix::fs::symlink(package(), beside).unwrap();
+    t
+}
+
+/// The same with an example of AtomForge open in it.
+fn with_example(name: &str, file: &str) -> Test {
+    let mut t = with_atomforge(name);
+    std::fs::copy(package().join("examples").join(file), t.folder.join(file)).unwrap();
+    t.open(file);
+    t.keys("ctrl-shift-v");
+    t.wait_for_pages();
+    settle(&mut t);
+    t
+}
+
+/// Waits until the picture stays the same.
+fn settle(t: &mut Test) {
+    let start = std::time::Instant::now();
+    t.wait("a moment", |_| start.elapsed().as_millis() > 700);
+}
+
+fn is_unsaved(t: &mut Test) -> bool {
+    t.titles().last().unwrap().ends_with('•')
+}
+
+/// Drags the mouse over the structure, as slowly as a hand does.
+fn turn(t: &mut Test) {
+    let (button, modifiers) = (gpui::MouseButton::Left, gpui::Modifiers::default());
+    let place =
+        |step: usize| gpui::point(gpui::px(450. + step as f32 * 12.), gpui::px(400. + step as f32 * 7.));
+    let position = place(0);
+    t.event(PlatformInput::MouseDown(gpui::MouseDownEvent {
+        button,
+        position,
+        modifiers,
+        click_count: 1,
+        first_mouse: false,
+    }));
+    for step in 1..8 {
+        let position = place(step);
+        t.event(PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position,
+            pressed_button: Some(button),
+            modifiers,
+        }));
+        let start = std::time::Instant::now();
+        t.wait("a frame", |_| start.elapsed().as_millis() > 60);
+    }
+    t.event(PlatformInput::MouseUp(gpui::MouseUpEvent {
+        button,
+        position: place(7),
+        modifiers,
+        click_count: 1,
+    }));
+    // Away from the atoms, whose names would come up.
+    let position = gpui::point(gpui::px(700.), gpui::px(330.));
+    t.event(PlatformInput::MouseMove(gpui::MouseMoveEvent { position, pressed_button: None, modifiers }));
+    settle(t);
+}
+
+/// The structure, without the messages in the corner that go away.
+fn structure(t: &mut Test) -> image::RgbaImage {
+    let picture = t.screenshot();
+    let scale = picture.width() / 900;
+    image::imageops::crop_imm(&picture, 200 * scale, 270 * scale, 500 * scale, 300 * scale).to_image()
+}
+
+fn differ(a: &image::RgbaImage, b: &image::RgbaImage) -> usize {
+    a.pixels().zip(b.pixels()).filter(|(a, b)| a != b).count()
+}
+
+/// Finds a command in the list of AtomForge, and runs it.
+fn run(t: &mut Test, command: &str) {
+    t.press_key("ctrl-k");
+    settle(t);
+    t.type_text(command);
+    settle(t);
+    t.press_key("enter");
+    settle(t);
+}
+
+/// The AtomForge that this extension has started.
+fn atomforge_of(extension: u32) -> Option<u32> {
+    let children = std::fs::read_to_string(format!("/proc/{extension}/task/{extension}/children"));
+    let mut all = children.unwrap_or_default();
+    // Any of its threads may have started it.
+    for thread in std::fs::read_dir(format!("/proc/{extension}/task")).unwrap().flatten() {
+        all += &std::fs::read_to_string(thread.path().join("children")).unwrap_or_default();
+    }
+    all.split_whitespace().next().and_then(|id| id.parse().ok())
+}
+
+/// The atoms in a CIF file.
+fn atoms(t: &Test, file: &str) -> usize {
+    let text = std::fs::read_to_string(t.folder.join(file)).unwrap_or_default();
+    text.lines().filter(|line| line.split_whitespace().nth(1) == Some("Cu")).count()
+}
+
+#[test]
+fn it_says_so_if_atomforge_was_not_built_in() {
+    let mut t = EXTENSION.with("atomforge-missing", "new.afproject", b"");
+    t.wait("a message", |t| t.view(|v| v.problem()).flatten().is_some());
+    let problem = t.view(|v| v.problem()).flatten().unwrap();
+    assert!(problem.contains("was not built into this extension"), "{problem}");
+}
+
+#[test]
+#[ignore = "needs AtomForge"]
+fn keys_edit_the_structure_and_closing_asks_about_it() {
+    let mut t = with_example("atomforge-edit", "cu_fcc.cif");
+    assert_eq!(atoms(&t, "cu_fcc.cif"), 4);
+    // The mouse chooses the atom in the middle.
+    t.click_at(450., 425.);
+    settle(&mut t);
+    assert!(!is_unsaved(&mut t));
+    t.press_key("delete");
+    t.wait("the change", is_unsaved);
+    t.screenshot();
+
+    // Closing asks, and stays when that is cancelled.
+    t.keys("ctrl-shift-p");
+    t.type_text("Close Tab");
+    t.keys("enter");
+    assert!(t.work(|w, _| w.question().is_some()));
+    t.screenshot();
+    t.keys("escape");
+    assert_eq!(t.titles().len(), 3);
+
+    t.press_key("ctrl-z");
+    t.wait("undo", |t| !is_unsaved(t));
+    t.press_key("ctrl-y");
+    t.wait("redo", is_unsaved);
+    t.press_key("ctrl-s");
+    t.wait("saving", |t| !is_unsaved(t));
+    assert_eq!(atoms(&t, "cu_fcc.cif"), 3);
+    // Its own file does not make it start again, which would lose what can be undone.
+    let extension = t.process();
+    let atomforge = atomforge_of(extension).unwrap();
+    t.keys("ctrl-pageup ctrl-pagedown");
+    t.wait_for_pages();
+    settle(&mut t);
+    assert_eq!(atomforge_of(t.process()), Some(atomforge));
+
+    // Closing with "Save" writes the file first.
+    t.press_key("ctrl-z");
+    t.wait("undo after saving", is_unsaved);
+    t.keys("ctrl-shift-p");
+    t.type_text("Close Tab");
+    t.keys("enter");
+    assert!(t.work(|w, _| w.question().is_some()));
+    t.keys("enter");
+    t.wait("the end of AtomForge", |_| !is_running(atomforge) && !is_running(extension));
+    assert_eq!(t.titles().len(), 2);
+    assert_eq!(atoms(&t, "cu_fcc.cif"), 4);
+}
+
+#[test]
+#[ignore = "needs AtomForge"]
+fn the_mouse_turns_the_view_and_opens_menus() {
+    let mut t = with_example("atomforge-mouse", "cu_ni_alloy.cif");
+    let first = structure(&mut t);
+    turn(&mut t);
+    let turned = structure(&mut t);
+    assert!(differ(&first, &turned) > 20_000);
+    t.wheel((450., 400.), 120., false);
+    settle(&mut t);
+    let zoomed = structure(&mut t);
+    assert!(differ(&turned, &zoomed) > 20_000);
+    t.click_at(98., 86.);
+    settle(&mut t);
+    assert!(differ(&zoomed, &structure(&mut t)) > 2_000, "the menu");
+    t.press_key("escape");
+}
+
+#[test]
+#[ignore = "needs AtomForge"]
+fn a_hidden_tab_rests_and_comes_back_as_it_was() {
+    let mut t = with_example("atomforge-hidden", "cu_fcc.cif");
+    let first = structure(&mut t);
+    turn(&mut t);
+    let before = structure(&mut t);
+    assert!(differ(&first, &before) > 20_000);
+    t.keys("ctrl-pageup");
+    assert_eq!(t.view(|v| v.pictures()), None);
+    settle(&mut t);
+    t.keys("ctrl-pagedown");
+    t.wait_for_pages();
+    settle(&mut t);
+    let differ = differ(&before, &structure(&mut t));
+    assert!(differ < 2000, "{differ} pixels differ");
+}
+
+#[test]
+#[ignore = "needs AtomForge"]
+fn texts_go_through_the_clipboard_both_ways() {
+    let mut t = with_example("atomforge-clipboard", "cu_fcc.cif");
+    // Its list of commands has a field to type in.
+    t.press_key("ctrl-k");
+    settle(&mut t);
+    t.type_text("bulk é");
+    t.set_clipboard("pasted");
+    t.press_key("ctrl-v");
+    t.press_key("ctrl-a");
+    settle(&mut t);
+    t.screenshot();
+    t.press_key("ctrl-c");
+    t.wait("the copy", |t| t.clipboard() == "bulk épasted");
+}
+
+#[test]
+#[ignore = "needs AtomForge"]
+fn volumes_open_in_the_electronic_workspace() {
+    let mut t = with_atomforge("atomforge-volume");
+    let file = package().join("../../AtomForge-3bf62cb71801b3b6e2fb29e919935cfe7852d3c9");
+    std::fs::copy(file.join("rust/tests/fixtures/electronic/CHGCAR"), t.folder.join("CHGCAR")).unwrap();
+    t.open("CHGCAR");
+    t.keys("ctrl-shift-v");
+    t.wait_for_pages();
+    settle(&mut t);
+    t.screenshot();
+    // Its window covers what would be empty without it.
+    let workspace = structure(&mut t);
+    t.click_at(868., 104.);
+    settle(&mut t);
+    assert!(differ(&workspace, &structure(&mut t)) > 20_000);
+}
+
+#[test]
+#[ignore = "needs AtomForge"]
+fn projects_are_saved_and_opened_again() {
+    let mut t = with_example("atomforge-project", "cu_fcc.cif");
+    run(&mut t, "save project");
+    // The button of its own dialog.
+    t.click_at(743., 606.);
+    t.wait("the project", |t| t.folder.join("project.afproject").exists());
+    settle(&mut t);
+    t.open("project.afproject");
+    t.wait_for_pages();
+    settle(&mut t);
+    let project = structure(&mut t);
+    // A new file is an empty project, and is only there when it was saved.
+    t.keys("ctrl-shift-p");
+    t.type_text("New from Extension");
+    t.keys("enter enter");
+    t.wait_for_pages();
+    settle(&mut t);
+    assert_eq!(t.titles().last().unwrap(), "Untitled.afproject");
+    assert!(differ(&project, &structure(&mut t)) > 20_000);
+    assert!(!t.folder.join("Untitled.afproject").exists());
+}
+
+#[test]
+#[ignore = "needs AtomForge"]
+fn quitting_atomforge_closes_its_tab() {
+    let mut t = with_example("atomforge-quit", "cu_fcc.cif");
+    let extension = t.process();
+    run(&mut t, "quit");
+    t.wait("the end", |t| t.titles().len() == 2);
+    t.wait("the process", |_| !is_running(extension));
+}
+
+#[test]
+#[ignore = "needs AtomForge"]
+fn its_manual_opens_in_the_editor() {
+    let mut t = with_example("atomforge-manual", "cu_fcc.cif");
+    run(&mut t, "manual");
+    // Without the extension for PDF files, the editor says that it cannot show it.
+    t.wait("the manual", |t| t.notices().iter().any(|notice| notice.contains("AtomForge-manual.pdf")));
+}

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Writes extensions/ID/LICENSES.md: the licenses of the libraries that the program of an extension contains.
-Usage: tools/extensions/licenses.py ID, after its dependencies have changed. Look at what it prints."""
+Usage: tools/extensions/licenses.py ID, after its dependencies have changed. Look at what it prints.
+For an extension that brings another program: tools/extensions/licenses.py ID FOLDER PACKAGE, with its Rust workspace."""
 import glob
 import os
 import re
@@ -13,14 +14,15 @@ The program contains these libraries. Where a choice includes Apache-2.0, that i
 (<https://www.apache.org/licenses/LICENSE-2.0>). The texts of the others follow.
 """
 SYSTEMS = ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc"]
-NAMES = re.compile(r"(LICEN[SC]E|COPYING|UNLICENSE|PATENTS|NOTICE)", re.I)
+NAMES = re.compile(r"(LICEN[SC]E|COPYING|UNLICENSE|PATENTS|NOTICE|OFL|UFL)", re.I)
 
 name = sys.argv[1]
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../..")
 packages = {}
-for system in SYSTEMS:
-    command = ["cargo", "tree", "-p", name, "-e", "normal", "--target", system, "--prefix", "none", "-f", "{p}|{l}"]
-    tree = subprocess.run(command, cwd=root, capture_output=True, text=True, check=True).stdout
+trees = [(root, name)] + ([(sys.argv[2], sys.argv[3])] if len(sys.argv) > 3 else [])
+for system, (folder, program) in [(system, tree) for system in SYSTEMS for tree in trees]:
+    command = ["cargo", "tree", "-p", program, "-e", "normal", "--target", system, "--prefix", "none", "-f", "{p}|{l}"]
+    tree = subprocess.run(command, cwd=folder, capture_output=True, text=True, check=True).stdout
     for line in tree.splitlines():
         package, license = line.replace(" (*)", "").split("|")
         words = package.split()
@@ -40,6 +42,7 @@ for (package, version), license in sorted(packages.items()):
         text += f"Its source: <https://crates.io/crates/{package}/{version}>.\n"
         continue
     files = sorted(glob.glob(f"{cargo}/registry/src/*/{package}-{version}/*"))
+    files += sorted(glob.glob(f"{cargo}/registry/src/*/{package}-{version}/fonts/*.txt"))
     files = [f for f in files if NAMES.match(os.path.basename(f)) and os.path.isfile(f)]
     if not files:
         print(f"{package} {version} ({license}) comes without the text of its license", file=sys.stderr)

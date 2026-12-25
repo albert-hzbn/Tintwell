@@ -61,6 +61,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/viewer/mouse.rs`: What the mouse does.
 - `src/viewer/pages.rs`: Pages under each other: scrolling, zooming, and which parts are drawn how sharply.
 - `src/viewer/playing.rs`: Moving pictures and videos.
+- `src/viewer/program.rs`: Programs with controls of their own: showing their picture, and passing on the keys and the mouse.
 - `src/viewer/solid.rs`: Things in space: turning, choosing, steps, and the legend.
 - `src/viewer/text.rs`: The text on pages: finding, selecting and copying it.
 - `src/viewer.rs`: Shows a file that is not text, page by page, with an extension that can draw it.
@@ -161,6 +162,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/message.rs`: Messages in both directions are a frame: the length of a JSON text and that of the bytes after it, as little-endian 32-bit numbers, then both.
 - `src/notebook.rs`: Notebooks: texts and code with what the code has printed and drawn.
 - `src/process.rs`: The editor's side: starts the program of an extension, asks it, and ends it.
+- `src/program.rs`: Programs with controls of their own.
 - `src/serve.rs`: The side of an extension: opens files when the editor asks, each on a thread of its own.
 - `src/store.rs`: The folders with extensions: those on offer, and those that were added.
 
@@ -196,6 +198,17 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/lib.rs`: Text storage with an authored edit log.
 - `src/position.rs`: Places as lines and columns, in letters and in UTF-16 units.
 - `tests/buffer.rs`: Undo, overlays, anchors and who wrote what, compared with a simple text.
+
+## extensions/atomforge-app
+
+- `eframe/src/audience.rs`: The editor, as who asks for frames and gets them.
+- `eframe/src/canvas.rs`: Drawing into memory, and reading what was drawn.
+- `eframe/src/input.rs`: What the user does, as the program understands it.
+- `eframe/src/lib.rs`: Takes the place of `eframe` when AtomForge is built for the editor: it draws off-screen instead of into a window.
+- `eframe/src/run.rs`: Runs the program: it draws when the editor asks, and only does its work when nobody looks.
+- `src/main.rs`: Shows AtomForge inside the editor.
+- `src/running.rs`: A running AtomForge: starting it, asking it for frames, and letting it end.
+- `tests/window.rs`: AtomForge in the window of the editor.
 
 ## extensions/espresso-input
 

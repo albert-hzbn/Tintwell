@@ -1,8 +1,8 @@
 //! Keys and the mouse.
 
 use gpui::{
-    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
-    ScrollDelta, ScrollEvent, point, px,
+    KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent, point, px,
 };
 
 use crate::{Test, WIDTH};
@@ -15,6 +15,13 @@ impl Test {
             self.cx.update_window(self.window, |_, window, cx| window.dispatch_keystroke(key, cx)).unwrap();
             self.draw();
         }
+    }
+
+    /// Presses a key and lets it go again, which matters to programs that look at what is held.
+    pub fn press_key(&mut self, key: &'static str) {
+        self.keys(key);
+        self.event(PlatformInput::KeyUp(KeyUpEvent { keystroke: Keystroke::parse(key).unwrap() }));
+        self.event(PlatformInput::ModifiersChanged(ModifiersChangedEvent::default()));
     }
 
     /// Types letters as an input method would send them.

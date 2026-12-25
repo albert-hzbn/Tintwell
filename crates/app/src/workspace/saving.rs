@@ -64,7 +64,15 @@ impl Workspace {
                 Place::Local(_) => Task::ready(self.write(id, false, cx)),
                 Place::Remote(_) => self.write_remote(id, false, cx),
                 Place::New => self.ask_where_to_save(id, window, cx),
-                Place::Viewed(_) => Task::ready(false),
+                Place::Viewed(_) => {
+                    let viewer = self.tabs[index].viewer.clone();
+                    let Some(viewer) = viewer.filter(|viewer| viewer.read(cx).is_program()) else {
+                        return Task::ready(false);
+                    };
+                    // It may ask for a name, and hears nothing while it is not on screen.
+                    self.activate(index, window, cx);
+                    viewer.update(cx, |viewer, cx| viewer.save_program(cx))
+                }
             },
         }
     }

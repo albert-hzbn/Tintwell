@@ -39,7 +39,9 @@ impl Workspace {
 
     /// Whether a command would do anything now.
     pub fn is_enabled(&self, action: &dyn Action, cx: &App) -> bool {
-        if action.as_any().is::<Save>() && self.active_viewer().is_some_and(|v| v.read(cx).form().is_some()) {
+        if action.as_any().is::<Save>()
+            && self.active_viewer().is_some_and(|v| v.read(cx).form().is_some() || v.read(cx).is_program())
+        {
             return true;
         }
         let is_notebook = self.active_viewer().is_some_and(|v| v.read(cx).notebook().is_some());
@@ -55,7 +57,7 @@ impl Workspace {
             }
         }
         if let Some(viewer) = self.active_viewer().filter(|_| !is_notebook)
-            && !works_in_viewer(action, viewer.read(cx).is_shown() && !viewer.read(cx).is_picture())
+            && !works_in_viewer(action, viewer.read(cx).has_pages())
         {
             return false;
         }

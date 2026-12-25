@@ -602,6 +602,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "atomforge-app"
+version = "1.0.0"
+dependencies = [
+ "app",
+ "extension",
+ "gpui",
+ "image",
+ "testing",
+]
+
+[[package]]
 name = "atomic"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

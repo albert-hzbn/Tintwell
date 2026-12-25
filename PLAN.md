@@ -94,9 +94,9 @@ An extension is a folder with a manifest and a native program. Goals, in order: 
 when one fails, and simple to add, remove and write. [docs/extensions.md](docs/extensions.md) says how to write one, and
 `tools/extensions/new.sh` starts one.
 
-- **Done:** adding, removing and updating; showing files as pages, pictures, videos, things in space, forms and notebooks;
-  previews beside texts; files on SSH hosts. Eight come with the editor: PDF Reader, Image Viewer, Video Player, Structure
-  Viewer, VASP Input, Quantum ESPRESSO Input, Mesh Viewer and Jupyter Notebook.
+- **Done:** adding, removing and updating; showing files as pages, pictures, videos, things in space, forms, notebooks and whole programs;
+  previews beside texts; files on SSH hosts. Nine come with the editor: PDF Reader, Image Viewer, Video Player, Structure
+  Viewer, VASP Input, Quantum ESPRESSO Input, Mesh Viewer, Jupyter Notebook and AtomForge.
 - **Next, by demand:** tables, commands, formatters, themes and grammars, and problems and completions from language servers.
 - **For simulations:** volume drawing and streamlines in the Mesh Viewer; charge densities, bands and densities of states;
   following a calculation that runs on a host.

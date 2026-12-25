@@ -21,5 +21,9 @@ for source in extensions/*/; do
 		[ -f "$target/$name" ] && cp "$target/$name" "$to/"
 	done
 	[ -f "$source/LICENSES.md" ] && cp "$source/LICENSES.md" "$to/"
+	# The editor works without it, so a system where AtomForge cannot be built only lacks this one.
+	if [ "$id" = atomforge-app ] && ! tools/extensions/atomforge.sh "$to"; then
+		echo "AtomForge could not be built, so its extension will only say so." >&2
+	fi
 	echo "$to"
 done

@@ -14,7 +14,10 @@ use std::{
     time::Duration,
 };
 
-use crate::message::{self, Answer, Ask, Reply, Request};
+use crate::{
+    message::{self, Answer, Ask, Reply, Request},
+    program::Driven,
+};
 
 type Then = Box<dyn FnOnce(Answer) + Send>;
 
@@ -138,6 +141,7 @@ fn checked(answer: Answer, bytes: Vec<u8>) -> Answer {
             *width > 0 && *height > 0 && *width as usize * *height as usize * 4 == bytes.len()
         }
         Answer::Shown { width, height, .. } => *width as usize * *height as usize * 4 == bytes.len(),
+        Answer::Driven(driven) => driven.width as usize * driven.height as usize * 4 == bytes.len(),
         Answer::Text(text) => text.is_valid(),
         Answer::Form(form) => form.is_valid(),
         Answer::Notebook(notebook) => notebook.is_valid(),
@@ -150,6 +154,7 @@ fn checked(answer: Answer, bytes: Vec<u8>) -> Answer {
             Answer::Shown { width, height, at, playing, again, pixels: bytes }
         }
         Answer::Seen { width, height, seen, .. } => Answer::Seen { width, height, seen, pixels: bytes },
+        Answer::Driven(driven) => Answer::Driven(Driven { pixels: bytes, ..driven }),
         answer => answer,
     }
 }

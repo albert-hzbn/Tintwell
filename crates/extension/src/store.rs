@@ -92,8 +92,10 @@ impl Store {
     pub fn for_preview(&self, file: &Path, start: &str) -> Vec<Known> {
         let fits = |known: &Known| known.manifest().is_some_and(|m| m.previews(file, start));
         let mut all: Vec<_> = self.list().into_iter().filter(fits).collect();
-        let knows = |known: &Known| known.manifest().is_some_and(|m| m.knows_text(start));
-        all.sort_by_key(|known| std::cmp::Reverse((known.is_usable(), knows(known))));
+        all.sort_by_key(|known| {
+            let rank = known.manifest().map(|m| m.rank(start));
+            std::cmp::Reverse((known.is_usable(), rank))
+        });
         all
     }
 

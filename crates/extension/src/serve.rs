@@ -108,6 +108,15 @@ impl Session<'_> {
         self.serve(0, opened, handle);
     }
 
+    /// The same for a program with controls of its own, which gets the keys and the mouse with each question.
+    pub fn show_program(self, handle: impl FnMut(Ask) -> Answer) {
+        let mut opened = Answer::opened(vec![], false);
+        if let Answer::Opened { program, .. } = &mut opened {
+            *program = true;
+        }
+        self.serve(0, opened, handle);
+    }
+
     fn serve(self, count: usize, opened: Answer, mut handle: impl FnMut(Ask) -> Answer) {
         self.answer(opened);
         for (id, ask) in self.asked {
@@ -115,7 +124,7 @@ impl Session<'_> {
             let exists = match ask {
                 Ask::Draw { page, .. } | Ask::Text { page } => page < count,
                 Ask::Look(ref look) => look.step < count,
-                Ask::Fill(_) | Ask::Work(_) => true,
+                Ask::Fill(_) | Ask::Work(_) | Ask::Drive(_) => true,
                 Ask::Watch { .. } | Ask::Play { .. } | Ask::Seek { .. } | Ask::Volume { .. } => true,
                 Ask::Close => return,
                 Ask::Open { .. } => false,
@@ -130,6 +139,7 @@ fn send(id: u64, mut answer: Answer) {
         Answer::Drawn { pixels, .. } | Answer::Shown { pixels, .. } | Answer::Seen { pixels, .. } => {
             std::mem::take(pixels)
         }
+        Answer::Driven(driven) => std::mem::take(&mut driven.pixels),
         _ => vec![],
     };
     // If the editor is gone, the input ends too, and that ends everything.

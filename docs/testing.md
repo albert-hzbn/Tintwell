@@ -65,6 +65,7 @@ SSH_PROGRAM=/usr/bin/ssh SSH_HOST=me@host cargo test -p app --test window a_real
 SSH_PROGRAM=/usr/bin/ssh SSH_HOST=me@host SSH_ANSWER=passphrase cargo test -p app --test window a_real_login -- --ignored
 REAL_MODEL=name cargo test -p app --test window a_real_local_model -- --ignored    # with LM Studio running
 PDF=/path/to/file.pdf cargo test -p pdf-reader --test window -- --ignored
+tools/extensions/atomforge.sh target/debug && cargo test -p atomforge-app -- --ignored    # builds AtomForge first
 ```
 
 GitHub's CI runs everything on Linux. On macOS it leaves out most window tests, because they press Linux shortcuts, and

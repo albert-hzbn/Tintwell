@@ -53,6 +53,7 @@ one of these, with a function that answers the questions that follow:
 | `show_solid` | A thing in space that can be turned | `Look` | `extensions/structure-viewer/src/main.rs` |
 | `show_form` | Fields that write text files | `Fill` | `extensions/espresso-input/src/main.rs` |
 | `show_notebook` | Cells that are changed and run | `Work` | `extensions/notebook/src/main.rs` |
+| `show_program` | A program with its own interface | `Drive` | `extensions/atomforge-app/src/main.rs` |
 
 Or it says why not: `refuse(reason)`, `needs_password()`, or `needs(name)` for a file beside this one, which the editor then
 copies from the host. `session.beside` has the names there.
@@ -65,6 +66,17 @@ copies from the host. `session.beside` has the names there.
 The texts are the only state: each `Fill` has them, and the answer has the fields and the texts that changed. Put what everybody
 needs into the first group, and fold the others with `is_folded` and a `summary` of their values. A field with a `problem` is listed
 above all groups, and `suggested` gives it a button that solves it. `crates/calculation/src/controls.rs` helps with this.
+
+## Whole programs
+
+A `Drive` has the size of the tab and what the mouse and the keyboard did. The `Driven` that answers it has the new picture, or none if
+nothing changed, and says how long to wait before asking again, whether there are unsaved changes, and whether the program has ended.
+`crates/extension/src/program.rs` describes both.
+
+AtomForge is made with egui. `extensions/atomforge-app/eframe` takes the place of the library that gives such programs a window: it draws
+off-screen, and talks over a socket in a private folder. `tools/extensions/atomforge.sh` gets the source of AtomForge at a fixed commit, applies
+`extensions/atomforge-app/atomforge.patch`, and builds it. For a newer AtomForge, change the commit there, run the tests in [testing.md](testing.md), and
+write the licenses again with `tools/extensions/licenses.py atomforge-app FOLDER af-app`, where `FOLDER` is `rust` in that source.
 
 ## Rules
 

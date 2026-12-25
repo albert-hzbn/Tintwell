@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use crate::{
     form::{Fill, Form},
     notebook::{Notebook, Work},
+    program::{Drive, Driven},
 };
 
 /// Enough for any picture that the editor asks for.
@@ -66,6 +67,8 @@ pub enum Ask {
     Fill(Fill),
     /// Do something in a notebook, or only show it.
     Work(Work),
+    /// Tell a program what the user did, and show how it looks then.
+    Drive(Drive),
     /// Let a video go on, or stop it where it is.
     Play {
         on: bool,
@@ -223,6 +226,9 @@ pub enum Answer {
         /// For a notebook. The editor then brings its text.
         #[serde(default)]
         notebook: bool,
+        /// For a program with controls of its own. The editor then drives it instead of asking for pages.
+        #[serde(default)]
+        program: bool,
     },
     /// The file needs a password, or another one.
     NeedsPassword,
@@ -241,6 +247,8 @@ pub enum Answer {
     Text(Text),
     Form(Box<Form>),
     Notebook(Box<Notebook>),
+    /// How a program looks. The pixels follow as for `Drawn`.
+    Driven(Driven),
     /// How a thing in space looks. The pixels follow as for `Drawn`.
     Seen {
         width: u32,
@@ -280,6 +288,7 @@ impl Answer {
             solid: None,
             form: None,
             notebook: false,
+            program: false,
         }
     }
 
@@ -288,7 +297,8 @@ impl Answer {
     }
 }
 
-pub(crate) fn write(out: &mut impl Write, message: &impl Serialize, bytes: &[u8]) -> io::Result<()> {
+/// Writes a message as JSON and then bytes, each with its length before it.
+pub fn write(out: &mut impl Write, message: &impl Serialize, bytes: &[u8]) -> io::Result<()> {
     let json = serde_json::to_vec(message)?;
     out.write_all(&(json.len() as u32).to_le_bytes())?;
     out.write_all(&(bytes.len() as u32).to_le_bytes())?;
@@ -297,7 +307,8 @@ pub(crate) fn write(out: &mut impl Write, message: &impl Serialize, bytes: &[u8]
     out.flush()
 }
 
-pub(crate) fn read<T: DeserializeOwned>(from: &mut impl Read) -> io::Result<(T, Vec<u8>)> {
+/// Reads what `write` has written.
+pub fn read<T: DeserializeOwned>(from: &mut impl Read) -> io::Result<(T, Vec<u8>)> {
     let mut length = || -> io::Result<usize> {
         let mut bytes = [0; 4];
         from.read_exact(&mut bytes)?;

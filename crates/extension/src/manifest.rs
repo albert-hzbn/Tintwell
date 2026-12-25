@@ -137,6 +137,11 @@ impl Manifest {
         has_ending(file, &self.previews) || has_name(file, &self.preview_names) || self.knows_text(start)
     }
 
+    /// How well it fits as a preview: best if it knows the text, and a simple preview before all else.
+    pub fn rank(&self, start: &str) -> u8 {
+        if self.knows_text(start) { 2 } else { self.preview_label.is_empty() as u8 }
+    }
+
     /// Whether it is the text that is for this extension, which says more than its name.
     pub fn knows_text(&self, start: &str) -> bool {
         has_word(start, &self.preview_texts)

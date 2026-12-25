@@ -1,0 +1,16 @@
+{
+  "id": "atomforge-app",
+  "name": "AtomForge",
+  "version": "1.0.0",
+  "description": "Builds, edits and analyses atomic structures and volumetric data with AtomForge",
+  "program": "atomforge-app",
+  "protocol": 1,
+  "opens": ["afproject"],
+  "previews": [
+    "cif", "xyz", "extxyz", "pdb", "sdf", "mol", "mol2", "vasp", "pwi", "gjf", "gen", "cell", "lmp", "data", "dump",
+    "lammpstrj", "cube", "cub", "xsf", "afcloud"
+  ],
+  "preview_names": ["poscar", "contcar", "chgcar", "chg", "aeccar0", "aeccar2", "parchg", "locpot", "elfcar"],
+  "preview_label": "Open in AtomForge",
+  "creates": [{ "name": "AtomForge project", "file": "Untitled.afproject" }]
+}

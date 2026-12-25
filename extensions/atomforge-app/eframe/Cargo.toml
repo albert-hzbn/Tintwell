@@ -1,0 +1,20 @@
+[package]
+name = "eframe"
+# The version that AtomForge asks for, as this takes its place.
+version = "0.37.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[features]
+default = []
+# AtomForge names these. There is only one way to draw here.
+accesskit = []
+default_fonts = ["egui/default_fonts"]
+wgpu = ["egui-wgpu/default"]
+
+[dependencies]
+egui = { version = "0.37.0", default-features = false }
+egui-wgpu = { version = "0.37.0", default-features = false }
+extension = { path = "../../../crates/extension" }
+pollster = "0.4"

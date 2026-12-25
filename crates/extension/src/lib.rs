@@ -10,6 +10,7 @@ mod manifest;
 mod message;
 pub mod notebook;
 mod process;
+pub mod program;
 mod serve;
 mod store;
 

@@ -366,6 +366,14 @@ impl Workspace {
             ViewerEvent::Start(start) => self.start_kernel(id, start, cx),
             ViewerEvent::ChoosePython(path) => self.remember_python(id, path, cx),
             ViewerEvent::Filled(files) => self.form_filled(id, files, window, cx),
+            ViewerEvent::Unsaved(is_unsaved) => {
+                if let Some(index) = self.index(id) {
+                    self.tabs[index].dirty.1 = *is_unsaved;
+                    cx.notify();
+                }
+            }
+            ViewerEvent::Ended => self.remove_tab(id, window, cx),
+            ViewerEvent::ShowElsewhere(what) => self.show_elsewhere(what, window, cx),
             ViewerEvent::Retry => {
                 let Some((extension, viewer)) = self.shown_with(id) else { return };
                 if viewer.read(cx).is_closed() {

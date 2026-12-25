@@ -1,0 +1,50 @@
+--- a/rust/crates/af-app/src/app.rs
++++ b/rust/crates/af-app/src/app.rs
+@@ -261,6 +261,19 @@
+     }
+ 
+     pub fn open_path(&mut self, path: &str) {
++        if path.to_ascii_lowercase().ends_with(".afproject") {
++            self.open_project(path);
++            self.remember(path);
++            return;
++        }
++        // Charge densities, potentials and other fields open in the electronic workspace.
++        if is_volume(path) {
++            if let Some(d) = self.dialogs.iter_mut().find(|d| d.steps().contains(&"electronic")) {
++                d.open("electronic");
++                d.drop_file(path);
++                return;
++            }
++        }
+         // Large datasets open as atom clouds (converted in the background first).
+         let p = std::path::Path::new(path);
+         if crate::large_data::opens_as_cloud(p) {
+@@ -3032,7 +3045,12 @@
+             Some(d) => format!("AtomForge - {}{}", d.title, if d.is_modified() { " *" } else { "" }),
+             None => "AtomForge".into(),
+         };
+-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
++        // Each command asks for another frame, so it is only sent when the title changes.
++        let shown = egui::Id::new("window title");
++        if ctx.data(|d| d.get_temp::<String>(shown)).as_ref() != Some(&title) {
++            ctx.data_mut(|d| d.insert_temp(shown, title.clone()));
++            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
++        }
+         let bars = crate::theme::palette(self.dark);
+         let bar = |margin: egui::Margin| egui::Frame::new().fill(bars.menu_bar).inner_margin(margin);
+         egui::Panel::top("menu").frame(bar(egui::Margin::symmetric(10, 2)).stroke(egui::Stroke::new(1.0, bars.separator))).show(root, |ui| self.menus(ui));
+@@ -4373,6 +4391,13 @@
+     }
+ }
+ 
++/// Whether a file has a volumetric field: Gaussian Cube, or a grid file of VASP by its name.
++fn is_volume(path: &str) -> bool {
++    let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_ascii_uppercase()).unwrap_or_default();
++    let grids = ["CHG", "AECCAR", "PARCHG", "LOCPOT", "ELFCAR"];
++    name.ends_with(".CUBE") || name.ends_with(".CUB") || !af_io::loader::is_supported_structure_file(path) && grids.iter().any(|g| name.starts_with(g))
++}
++
+ /// The manual beside the program, in a package, or (development) in the sources (findManualPdf).
+ fn find_manual() -> Option<PathBuf> {
+     let exe = std::env::current_exe().ok()?;

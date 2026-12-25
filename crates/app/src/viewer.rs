@@ -8,12 +8,14 @@ mod forms;
 mod mouse;
 mod pages;
 mod playing;
+mod program;
 mod solid;
 mod text;
 
 use mouse::Drag;
 use pages::{GAP, LARGEST_FIT, paint};
 use playing::{JUMP, Playing};
+use program::Program;
 use solid::{STRAIGHT, Space, TURN, Turned};
 use text::Texts;
 
@@ -74,6 +76,12 @@ pub enum ViewerEvent {
     ChoosePython(String),
     /// A form changed the texts of these files.
     Filled(Vec<(String, String)>),
+    /// A program has something that would be lost without saving, or not any more.
+    Unsaved(bool),
+    /// The user has quit the program.
+    Ended,
+    /// A program wants to show this file or web page.
+    ShowElsewhere(String),
 }
 
 enum State {
@@ -131,6 +139,7 @@ pub struct Viewer {
     clock: Option<Task<()>>,
     video: Option<Playing>,
     space: Option<Space>,
+    program: Option<Program>,
     /// The view of a form, and the names of its files.
     form: Option<(Entity<FormView>, Vec<String>)>,
     was_filled: bool,
@@ -228,6 +237,7 @@ impl Viewer {
             clock: None,
             video: None,
             space: None,
+            program: None,
             form: None,
             was_filled: false,
             notebook: None,
@@ -274,12 +284,24 @@ impl Viewer {
                     return;
                 }
                 match answer {
-                    Some(Answer::Opened { pages, picture, frames, video, solid, form, notebook }) => {
+                    Some(Answer::Opened {
+                        pages,
+                        picture,
+                        frames,
+                        video,
+                        solid,
+                        form,
+                        notebook,
+                        program,
+                    }) => {
                         this.show(pages, picture, frames, video);
                         this.show_form(form, window, cx);
                         this.show_notebook(notebook, window, cx);
                         this.space = None;
                         solid.into_iter().for_each(|solid| this.show_solid(solid));
+                        if program {
+                            this.show_program();
+                        }
                     }
                     Some(Answer::NeedsPassword) => {
                         this.state = State::Password { again: !password.is_empty() };
@@ -316,6 +338,9 @@ impl Viewer {
         self.broken.clear();
         self.drawing = false;
         self.texts = Texts::None;
+        if self.program.take().is_some_and(|program| program.is_unsaved()) {
+            cx.emit(ViewerEvent::Unsaved(false));
+        }
         self.drag = None;
         self.pan = None;
         self.clock = None;
@@ -360,7 +385,8 @@ impl Viewer {
     /// Whether another program wrote the file since it was read.
     pub fn is_outdated(&self) -> bool {
         let now = self.modified();
-        now.is_some() && now != self.changed
+        // A program has its own state, which would be lost, and often writes the file itself.
+        !self.is_program() && now.is_some() && now != self.changed
     }
 
     /// For a copy from another computer: what is in the same folder there, and how to get it.
@@ -408,6 +434,7 @@ impl Viewer {
         if self.is_playing() {
             self.play(false, cx);
         }
+        self.rest_program();
         self.old.extend(self.pictures.drain().map(|(_, p)| p.image));
         self.old.drain(..).for_each(|image| cx.drop_image(image, Some(window)));
     }
@@ -436,6 +463,11 @@ impl Viewer {
         self.pages.len()
     }
 
+    /// Whether there are pages with text, which can be searched and copied.
+    pub fn has_pages(&self) -> bool {
+        self.is_shown() && !self.is_picture && !self.is_program()
+    }
+
     pub fn is_picture(&self) -> bool {
         self.is_picture
     }
@@ -453,7 +485,7 @@ impl Viewer {
         if let Some(space) = &self.space {
             return space.seen.about.clone();
         }
-        if self.form.is_some() {
+        if self.form.is_some() || self.is_program() {
             return String::new();
         }
         match self.pages.first() {
@@ -530,6 +562,9 @@ impl Render for Viewer {
             let focused = matches!(self.state, State::Closed | State::Failed(_));
             let root = root.when(focused, |root| root.track_focus(&self.focus));
             return root.child(self.render_message(problem, cx)).into_any_element();
+        }
+        if self.is_program() {
+            return root.child(self.render_program(cx)).into_any_element();
         }
         if let Some((form, _)) = &self.form {
             return root.child(form.clone()).into_any_element();

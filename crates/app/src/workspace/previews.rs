@@ -48,7 +48,7 @@ impl Workspace {
         }
         let start = self.start_of_text(cx);
         let mut fits: Vec<_> = previews.iter().filter(|manifest| manifest.previews(&path, &start)).collect();
-        fits.sort_by_key(|manifest| !manifest.knows_text(&start));
+        fits.sort_by_key(|manifest| std::cmp::Reverse(manifest.rank(&start)));
         let label = |label: &str| if label.is_empty() { "Preview" } else { label }.to_owned();
         fits.into_iter().map(|manifest| (label(&manifest.preview_label), manifest.id.clone())).collect()
     }
@@ -56,6 +56,16 @@ impl Workspace {
     /// Shows the file of the active text as the best extension for it draws it, in another tab.
     pub(super) fn open_preview(&mut self, _: &OpenPreview, window: &mut Window, cx: &mut Context<Self>) {
         self.preview_with(None, window, cx);
+    }
+
+    /// Shows a file or a web page that a program in a tab leads to, such as its manual.
+    pub(crate) fn show_elsewhere(&mut self, what: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let path = Path::new(what.strip_prefix("file://").unwrap_or(what));
+        if what.starts_with("https://") || what.starts_with("http://") {
+            cx.open_url(what);
+        } else if path.is_absolute() && path.is_file() {
+            self.open_path(path, window, cx);
+        }
     }
 
     /// The same with one extension, or with the best one.

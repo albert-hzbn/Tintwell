@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "extensions/*"]
+# This belongs to the workspace of AtomForge, which is built with it.
+exclude = ["extensions/atomforge-app/eframe"]
 
 [workspace.package]
 version = "0.1.0"

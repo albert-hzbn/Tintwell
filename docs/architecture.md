@@ -31,7 +31,7 @@ library that draws the window. [modules.md](modules.md) has every file.
 `Workspace` in `crates/app/src/workspace.rs` is the root. It owns the tabs and everything around them, and its
 files in `crates/app/src/workspace/` have one topic each: `tabs`, `split`, `opening`, `saving`, `closing`, `remote`,
 `extensions`, `assistant` and so on. A tab always has an `EditorView`. If an extension shows the file, the tab has a
-`Viewer` in front of it, which can hold a form or a notebook.
+`Viewer` in front of it, which can hold a form, a notebook or a whole program.
 
 - **Commands** are GPUI actions. One table in `crates/app/src/commands.rs` has each with its menu, name and shortcut. The
   menus, the palette and the key bindings come from it. `crates/app/src/workspace/actions.rs` connects them to functions, and says
