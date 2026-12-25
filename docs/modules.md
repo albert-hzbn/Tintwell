@@ -15,6 +15,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/commands.rs`: Every command that has a menu entry, with its shortcut.
 - `src/context_menus.rs`: What a right click offers, for each thing in the window that has such a menu.
 - `src/editor_view/element.rs`: Drawing the text, its lines, colors and cursors.
+- `src/editor_view/guides.rs`: What can be shown besides the text: whitespace, indentation, a ruler, brackets that belong together, and other places with the selected text.
 - `src/editor_view/marks.rs`: Problems and matches that are marked in the text.
 - `src/editor_view/mouse.rs`: Clicking, dragging and scrolling.
 - `src/editor_view/typing.rs`: What the system's input methods need, also for composing characters.
@@ -36,8 +37,11 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/notebook/drawing.rs`: How cells, what they printed, and the bar above them look.
 - `src/notebook.rs`: Shows a notebook: cells with code or words, and what the code has printed and drawn.
 - `src/picker.rs`: A field with a list below it, for choosing a command, file, language or line.
+- `src/preferences/rows.rs`: The settings that the dialog offers, with their words.
 - `src/preferences.rs`: The settings dialog.
 - `src/problem.rs`: What is wrong with a text, and how serious messages are.
+- `src/search.rs`: Finds text in all files of a folder, away from the window.
+- `src/search_panel.rs`: The panel for finding text in all files, with what was found in each of them.
 - `src/settings.rs`: Choices that are remembered, in a JSON file that may also be edited by hand.
 - `src/ssh/changes.rs`: Creating, renaming, copying and deleting files and folders on a host.
 - `src/ssh/config.rs`: What `~/.ssh/config` says about hosts.
@@ -71,6 +75,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/workspace/assistant/models.rs`: Which models there are, and which one is chosen.
 - `src/workspace/assistant/panel.rs`: The panel beside the text.
 - `src/workspace/assistant.rs`: Questions to a language model beside the text, and edits by it inside the text.
+- `src/workspace/auto_save.rs`: Saving without being asked to, if the settings want that.
 - `src/workspace/closing.rs`: Closing tabs and the window, without losing what was not saved.
 - `src/workspace/copies.rs`: Copies of files on hosts, and sending back what a program such as AtomForge saves beside them.
 - `src/workspace/data.rs`: Where the editor keeps its own files.
@@ -87,6 +92,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/workspace/previews.rs`: Which extensions can show the active text in another way, and showing it with one of them.
 - `src/workspace/remote.rs`: Working on another computer: its files in tabs, its folders in the lists, its shell in the terminal.
 - `src/workspace/saving.rs`: Saving texts here and on hosts, and going back to what was saved.
+- `src/workspace/searching.rs`: Finding text in all files of the folder, and going to what was found.
 - `src/workspace/split.rs`: Several files at once: how the space for them is divided, and dragging tabs and files into it.
 - `src/workspace/start.rs`: What an empty new file shows until something is typed.
 - `src/workspace/status_bar.rs`: The bar at the bottom.
@@ -99,9 +105,11 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `tests/window/editing.rs`: Typing, selecting, the mouse and files on disk.
 - `tests/window/finding.rs`: Finding and replacing.
 - `tests/window/folders.rs`: The file tree.
+- `tests/window/helping.rs`: What the editor does by itself while typing and saving, and what it shows besides the text.
 - `tests/window/hosts.rs`: Files, terminals and saved logins on other computers, with a stand-in for `ssh`.
 - `tests/window/looks.rs`: Colors, themes, zoom and the settings dialog.
 - `tests/window/main.rs`: Drives the real window without a display.
+- `tests/window/searching.rs`: Finding text in all files of the folder.
 - `tests/window/speed.rs`: How long frames take.
 - `tests/window/tabs.rs`: Tabs, split views, and the questions before closing.
 - `tests/window/terminal.rs`: Shells in the terminal panel.
@@ -152,7 +160,9 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/lib.rs`: Editing behaviour: cursors, movement and commands.
 - `src/lines.rs`: Commands on whole lines, comments, letter case and brackets.
 - `src/motion.rs`: Where cursors go: letters, words, lines and pages.
+- `src/pairs.rs`: What typing does besides adding a letter: closing brackets and quotes, and indenting new lines.
 - `src/search.rs`: Finding text, also with regular expressions.
+- `src/tidy.rs`: Commands that put a text in order: sorting lines, indentation, line breaks, and what saving cleans up.
 - `tests/editor.rs`: Typing, moving and commands on lines, written with marks in the text for the cursors.
 
 ## crates/extension

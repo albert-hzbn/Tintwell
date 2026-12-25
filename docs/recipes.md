@@ -26,13 +26,13 @@ called in it. Those that only the tree has are actions in `crates/app/src/tree.r
 
 ## A setting
 
-Look at `hidden_files` as an example.
+Look at `hidden_files` as an example, or at `looks.whitespace` for something that is drawn in texts.
 
 1. `crates/app/src/settings.rs`: a field in `Settings`, its default, its name in the file (that of VS Code if it has the same
    setting), and reading and writing it.
 2. `crates/app/src/workspace/options.rs`: what happens when it changes, in `apply_settings`.
-3. `crates/app/src/preferences.rs`: a `Row`, how it looks in `describe`, and what a click does in `confirm`.
-4. Test it in `crates/app/tests/window/looks.rs`, and mention it in README.md under Settings.
+3. `crates/app/src/preferences/rows.rs`: an entry in `LOOKS` or `HELP` if it is on or off, or else a `Number` or a `Choice`.
+4. Add it to `every_setting_is_read_as_it_was_written` in `settings.rs`, test it in `crates/app/tests/window/helping.rs`, and mention it in README.md under Settings.
 
 ## A kind of file
 

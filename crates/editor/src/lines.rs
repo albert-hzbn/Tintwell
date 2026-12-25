@@ -36,7 +36,7 @@ pub(crate) fn line_break(text: &Snapshot) -> &'static str {
 /// How far to look for a matching bracket.
 const BRACKET_LIMIT: usize = 1_000_000;
 
-fn partner(bracket: char) -> Option<char> {
+pub(crate) fn partner(bracket: char) -> Option<char> {
     Some(match bracket {
         '(' => ')',
         '[' => ']',
@@ -48,16 +48,16 @@ fn partner(bracket: char) -> Option<char> {
     })
 }
 
-fn is_opening(c: char) -> bool {
+pub(crate) fn is_opening(c: char) -> bool {
     matches!(c, '(' | '[' | '{')
 }
 
-/// The offset of the bracket that closes the one opened just before `from`.
-fn find_closing(text: &Snapshot, from: usize, open: char) -> Option<usize> {
+/// The offset of the bracket that closes the one opened just before `from`, at most `limit` letters away.
+fn find_closing(text: &Snapshot, from: usize, open: char, limit: usize) -> Option<usize> {
     let close = partner(open)?;
     let rope = text.rope();
     let (mut at, mut depth) = (from, 0);
-    for c in rope.chars_at(rope.byte_to_char(from)).take(BRACKET_LIMIT) {
+    for c in rope.chars_at(rope.byte_to_char(from)).take(limit) {
         if c == open {
             depth += 1;
         } else if c == close {
@@ -72,7 +72,7 @@ fn find_closing(text: &Snapshot, from: usize, open: char) -> Option<usize> {
 }
 
 /// Looks backwards from `from` for an opening bracket that is not closed before it.
-fn find_opening(text: &Snapshot, from: usize, wanted: Option<char>) -> Option<(usize, char)> {
+fn find_opening(text: &Snapshot, from: usize, wanted: Option<char>, limit: usize) -> Option<(usize, char)> {
     let rope = text.rope();
     let mut at = from;
     let mut depth = [0usize; 3];
@@ -81,7 +81,7 @@ fn find_opening(text: &Snapshot, from: usize, wanted: Option<char>) -> Option<(u
         '[' | ']' => 1,
         _ => 2,
     };
-    for c in rope.chars_at(rope.byte_to_char(from)).reversed().take(BRACKET_LIMIT) {
+    for c in rope.chars_at(rope.byte_to_char(from)).reversed().take(limit) {
         at -= c.len_utf8();
         if partner(c).is_none() || wanted.is_some_and(|w| kind(w) != kind(c)) {
             continue;
@@ -97,9 +97,23 @@ fn find_opening(text: &Snapshot, from: usize, wanted: Option<char>) -> Option<(u
     None
 }
 
+/// The bracket after or before a place, and the one that belongs to it.
+fn bracket_pair(text: &Snapshot, at: usize, limit: usize) -> Option<(usize, usize)> {
+    let rope = text.rope();
+    let index = rope.byte_to_char(at);
+    let after = rope.get_char(index).filter(|c| partner(*c).is_some()).map(|c| (at, c));
+    let before = index.checked_sub(1).map(|i| rope.char(i)).filter(|c| partner(*c).is_some());
+    let (start, bracket) = after.or(before.map(|c| (at - 1, c)))?;
+    let other = match is_opening(bracket) {
+        true => find_closing(text, start + 1, bracket, limit)?,
+        false => find_opening(text, start, Some(bracket), limit)?.0,
+    };
+    Some((start, other))
+}
+
 impl Editor {
     /// Runs of neighbouring selected lines, first and last included.
-    fn line_groups(&self) -> Vec<(usize, usize)> {
+    pub(crate) fn line_groups(&self) -> Vec<(usize, usize)> {
         let mut groups: Vec<(usize, usize)> = vec![];
         for line in self.selected_lines() {
             match groups.last_mut() {
@@ -260,19 +274,23 @@ impl Editor {
     pub fn indent_lines(&mut self) -> Vec<Change> {
         let text = self.snapshot();
         let starts = self.selected_lines().into_iter().map(|l| line_range(&text, l));
-        let edits = starts.map(|r| Edit::insert(r.start, " ".repeat(self.tab_size))).collect();
+        let edits = starts.map(|r| Edit::insert(r.start, self.indent_unit())).collect();
         self.seal();
         self.change(edits)
     }
 
-    pub fn trim_trailing_whitespace(&mut self) -> Vec<Change> {
+    pub(crate) fn trailing_whitespace(&self) -> Vec<Edit> {
         let text = self.snapshot();
         let edits = (0..text.rope().len_lines()).filter_map(|line| {
             let range = line_range(&text, line);
             let kept = range.start + slice(&text, range.clone()).trim_end_matches([' ', '\t']).len();
             (kept < range.end).then(|| Edit::delete(kept..range.end))
         });
-        let edits = edits.collect();
+        edits.collect()
+    }
+
+    pub fn trim_trailing_whitespace(&mut self) -> Vec<Change> {
+        let edits = self.trailing_whitespace();
         self.seal();
         self.change(edits)
     }
@@ -384,19 +402,15 @@ impl Editor {
     /// Moves cursors that touch a bracket to its partner.
     pub fn go_to_bracket(&mut self) {
         let text = self.snapshot();
-        let rope = text.rope();
-        self.map_selections(|s| {
-            let at = rope.byte_to_char(s.head);
-            let after = rope.get_char(at).filter(|c| partner(*c).is_some()).map(|c| (s.head, c));
-            let before = at.checked_sub(1).map(|i| rope.char(i)).filter(|c| partner(*c).is_some());
-            let Some((start, bracket)) = after.or(before.map(|c| (s.head - 1, c))) else { return *s };
-            let target = if is_opening(bracket) {
-                find_closing(&text, start + 1, bracket)
-            } else {
-                find_opening(&text, start, Some(bracket)).map(|(at, _)| at)
-            };
-            target.map_or(*s, Selection::cursor)
-        });
+        let target = |s: &Selection| bracket_pair(&text, s.head, BRACKET_LIMIT).map(|(_, partner)| partner);
+        self.map_selections(|s| target(s).map_or(*s, Selection::cursor));
+    }
+
+    /// The bracket that the cursor touches and its partner, if that is not too far away to look in each frame.
+    pub fn bracket_pair(&self) -> Option<(usize, usize)> {
+        const NEAR: usize = 50_000;
+        let newest = Some(self.newest()).filter(Selection::is_empty)?;
+        bracket_pair(&self.snapshot(), newest.head, NEAR)
     }
 
     pub fn go_to_line(&mut self, line: usize, column: usize) {
@@ -426,8 +440,8 @@ impl Editor {
             let lines = line_range(&text, first).start..line_range(&text, last).end;
             consider(lines.start + indent(&slice(&text, lines.clone())).len()..lines.end);
             consider(lines);
-            if let Some((open, bracket)) = find_opening(&text, current.start, None)
-                && let Some(close) = find_closing(&text, open + 1, bracket)
+            if let Some((open, bracket)) = find_opening(&text, current.start, None, BRACKET_LIMIT)
+                && let Some(close) = find_closing(&text, open + 1, bracket, BRACKET_LIMIT)
             {
                 consider(open + 1..close);
                 consider(open..close + 1);

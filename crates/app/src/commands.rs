@@ -58,6 +58,10 @@ actions!(
         ToggleWordWrap,
         ToggleStatusBar,
         ToggleHiddenFiles,
+        ToggleWhitespace,
+        ToggleIndentGuides,
+        ToggleAutoSave,
+        FindInFiles,
         KeyboardShortcuts,
         About,
         ToggleTerminal,
@@ -100,6 +104,13 @@ actions!(
         TrimTrailingWhitespace,
         UpperCase,
         LowerCase,
+        TitleCase,
+        SortLines,
+        SortLinesDescending,
+        RemoveDuplicateLines,
+        IndentWithSpaces,
+        IndentWithTabs,
+        SwitchLineBreaks,
         DeleteLine,
         JoinLines,
         InsertLineBelow,
@@ -181,6 +192,7 @@ pub fn menus() -> Vec<Menu> {
                     "Save", "secondary-s" => Save;
                     "Save As…", "secondary-shift-s" => SaveAs;
                     "Save All", keys("cmd-alt-s", "ctrl-k s") => SaveAll;
+                    "Auto Save", "secondary-k f" => ToggleAutoSave;
                     "Revert File", "secondary-k u" => Revert;
                 }
                 OUTSIDE_TERMINAL {
@@ -225,6 +237,9 @@ pub fn menus() -> Vec<Menu> {
                     "Find Next", "f3" => FindNext;
                     "Find Previous", "shift-f3" => FindPrevious;
                 }
+                ANYWHERE {
+                    "Find in Files", "secondary-shift-f" => FindInFiles;
+                }
                 IN_DOCUMENT {
                     "Toggle Line Comment", "secondary-/" => ToggleLineComment;
                     "Toggle Block Comment", keys("alt-shift-a", "ctrl-shift-a") => ToggleBlockComment;
@@ -240,7 +255,18 @@ pub fn menus() -> Vec<Menu> {
                 IN_DOCUMENT {
                     "Upper Case", "secondary-k secondary-u" => UpperCase;
                     "Lower Case", "secondary-k secondary-l" => LowerCase;
+                    "Title Case", "secondary-k c" => TitleCase;
+                }
+                IN_DOCUMENT {
+                    "Sort Lines", "secondary-k a" => SortLines;
+                    "Sort Lines Descending", "secondary-k d" => SortLinesDescending;
+                    "Remove Duplicate Lines", "secondary-k q" => RemoveDuplicateLines;
+                }
+                IN_DOCUMENT {
                     "Trim Trailing Whitespace", "secondary-k secondary-x" => TrimTrailingWhitespace;
+                    "Indent with Spaces", "secondary-k i" => IndentWithSpaces;
+                    "Indent with Tabs", "secondary-k shift-i" => IndentWithTabs;
+                    "Switch Line Breaks (LF or CRLF)", "secondary-k j" => SwitchLineBreaks;
                 }
             },
         },
@@ -304,6 +330,8 @@ pub fn menus() -> Vec<Menu> {
                     "Word Wrap", "alt-z" => ToggleWordWrap;
                     "Hidden Files", "secondary-k h" => ToggleHiddenFiles;
                     "Line Numbers", "secondary-k n" => ToggleLineNumbers;
+                    "Whitespace", "secondary-k v" => ToggleWhitespace;
+                    "Indent Guides", "secondary-k g" => ToggleIndentGuides;
                     "Status Bar", "secondary-k b" => ToggleStatusBar;
                     "Change Language…", "secondary-k m" => ChangeLanguage;
                     "Color Theme…", "secondary-k secondary-t" => ChooseTheme;
@@ -503,6 +531,13 @@ document_commands! {
     TrimTrailingWhitespace => Editor::trim_trailing_whitespace;
     UpperCase => |e| e.transform(str::to_uppercase);
     LowerCase => |e| e.transform(str::to_lowercase);
+    TitleCase => |e| e.transform(editor::title_case);
+    SortLines => |e| e.sort_lines(false);
+    SortLinesDescending => |e| e.sort_lines(true);
+    RemoveDuplicateLines => Editor::remove_duplicate_lines;
+    IndentWithSpaces => |e| e.convert_indentation(false);
+    IndentWithTabs => |e| e.convert_indentation(true);
+    SwitchLineBreaks => Editor::switch_line_breaks;
     DeleteLine => Editor::delete_lines;
     JoinLines => Editor::join_lines;
     InsertLineBelow => |e| e.insert_line(Side::Below);

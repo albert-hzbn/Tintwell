@@ -59,7 +59,7 @@ impl Sidebar {
 impl Workspace {
     /// The file tree, while it is shown.
     pub fn file_tree(&self) -> Option<&Entity<FileTree>> {
-        self.sidebar.visible.then_some(&self.sidebar.tree)
+        (self.sidebar.visible && !self.searching.visible).then_some(&self.sidebar.tree)
     }
 
     /// The folder on this computer that the window works in.
@@ -108,6 +108,7 @@ impl Workspace {
 
     pub(crate) fn show_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sidebar.visible = true;
+        self.searching.visible = false;
         self.update_tree(cx);
         window.focus(&self.sidebar.tree.focus_handle(cx), cx);
         cx.notify();
@@ -143,7 +144,7 @@ impl Workspace {
 
     /// Shows the tree, moves the focus there, or closes it if the focus is there already.
     fn toggle_tree(&mut self, _: &ToggleFileTree, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sidebar.visible && self.sidebar.tree.focus_handle(cx).is_focused(window) {
+        if self.file_tree().is_some() && self.sidebar.tree.focus_handle(cx).is_focused(window) {
             self.sidebar.visible = false;
             window.focus(&self.focus_handle(cx), cx);
             cx.notify();
@@ -178,7 +179,10 @@ impl Workspace {
     }
 
     pub(crate) fn render_tree(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let tree = self.file_tree()?.clone();
+        let shown = match self.search_panel() {
+            Some(panel) => panel.clone().into_any_element(),
+            None => self.file_tree()?.clone().into_any_element(),
+        };
         let edge = div()
             .w(px(5.))
             .flex_none()
@@ -188,7 +192,7 @@ impl Workspace {
             .hover(|edge| edge.bg(theme::accent()))
             .cursor(CursorStyle::ResizeLeftRight)
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.sidebar.resizing = true));
-        let files = div().flex_1().min_w_0().child(tree);
+        let files = div().flex_1().min_w_0().child(shown);
         Some(div().flex_none().w(self.sidebar.width).h_full().flex().child(files).child(edge))
     }
 

@@ -1,18 +1,21 @@
 //! Draws an `Editor` and turns input into commands.
 
 mod element;
+mod guides;
 mod marks;
 mod mouse;
 mod typing;
 mod wrapping;
 
 use element::{Drawn, EditorElement};
+use guides::Pair;
+pub use guides::{CursorShape, Looks};
 use marks::Mark;
 use wrapping::CellRows;
 
 use std::ops::Range;
 
-use editor::{Editor, Motion, Selection};
+use editor::{Editor, Motion, Selection, Typing};
 use gpui::{
     App, Context, CursorStyle, EventEmitter, FocusHandle, Focusable, IntoElement, MouseButton, Pixels, Point,
     Render, SharedString, Window, actions, div, prelude::*, px,
@@ -20,7 +23,7 @@ use gpui::{
 use syntax::Highlighter;
 use text::{Anchor, Author, Bias, Buffer, Change, Edit, EditError, Snapshot};
 
-use crate::{clipboard, theme};
+use crate::{clipboard, file, theme};
 
 actions!(
     editor,
@@ -150,6 +153,9 @@ pub struct EditorView {
     pub line_numbers: bool,
     /// Lines that do not fit go on in the next row.
     pub word_wrap: bool,
+    pub looks: Looks,
+    /// The brackets at the cursor, for a version of the text and a place in it.
+    pair: Pair,
     /// The width for that, while it is done.
     wrap_width: Option<Pixels>,
     /// The line at the top and its number of rows, to stay there when that number changes.
@@ -194,6 +200,8 @@ impl EditorView {
             placeholder: SharedString::default(),
             line_numbers: true,
             word_wrap: false,
+            looks: Looks::plain(),
+            pair: Pair::default(),
             wrap_width: None,
             top_rows: (0, 1),
             cell_rows: None,
@@ -232,8 +240,30 @@ impl EditorView {
         cx.notify();
     }
 
-    pub fn set_tab_size(&mut self, size: usize) {
+    /// How the Tab key indents.
+    pub fn set_indentation(&mut self, size: usize, uses_tabs: bool) {
         self.editor.tab_size = size;
+        self.editor.uses_tabs = uses_tabs;
+    }
+
+    /// What typing does by itself. Which quotes come in pairs depends on the language.
+    pub fn set_typing(&mut self, close_pairs: bool, indent_more: bool) {
+        self.editor.typing = Typing { close_pairs, indent_more, ..self.editor.typing };
+    }
+
+    pub fn typing(&self) -> Typing {
+        self.editor.typing
+    }
+
+    /// Cleans up before saving, without moving the view.
+    pub fn tidy(&mut self, trim: bool, end_with_break: bool, cx: &mut Context<Self>) {
+        if !self.read_only {
+            let changes = self.editor.tidy(trim, end_with_break);
+            if !changes.is_empty() {
+                self.matches.clear();
+            }
+            self.report(changes, cx);
+        }
     }
 
     /// The scale of the text, where 1 is normal.
@@ -248,6 +278,8 @@ impl EditorView {
 
     pub fn set_language(&mut self, language: &'static str, cx: &mut Context<Self>) {
         self.language = language;
+        self.editor.typing.quotes = file::quotes(language);
+        self.editor.typing.colon_opens = matches!(language, "python" | "yaml");
         self.colors = Highlighter::new(language, self.editor.snapshot());
         cx.notify();
     }
@@ -283,7 +315,8 @@ impl EditorView {
     }
 
     pub fn line_height(&self) -> Pixels {
-        px((self.font_size() * 22. / 15. * self.zoom).round())
+        let height = if self.single_line { theme::LINE_HEIGHT } else { theme::line_height() };
+        px((self.font_size() * height * self.zoom).round())
     }
 
     /// The height of all lines, if they are not wrapped.
@@ -498,7 +531,7 @@ impl Render for EditorView {
         };
         let root = commands! { root, cx,
             SelectAll => moving(|e| e.select_all());
-            Backspace => |e: &mut Editor| e.delete(Motion::Left);
+            Backspace => Editor::backspace;
             Delete => |e: &mut Editor| e.delete(Motion::Right);
             DeleteWordLeft => |e: &mut Editor| e.delete(Motion::WordLeft);
             DeleteWordRight => |e: &mut Editor| e.delete(Motion::WordRight);

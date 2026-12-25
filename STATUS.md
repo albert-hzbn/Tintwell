@@ -1,6 +1,6 @@
 # Status
 
-Last checked 2026-12-24, on one Linux laptop (8 cores, 7.5 GB memory, Intel graphics, GNOME on Wayland).
+Last checked 2026-12-25, on one Linux laptop (8 cores, 7.5 GB memory, Intel graphics, GNOME on Wayland).
 
 ## What works
 
@@ -45,7 +45,15 @@ Last checked 2026-12-24, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
 - **Saved SSH hosts:** one JSON file, which also gets those in `~/.ssh/config`, with name, address, user, port, key, jump host, folder and, if wanted, a
   password. Passwords were tried with the real `ssh` against a test server, with both kinds of password login,
   a wrong password, and a jump host, which did not get the password.
-- **Settings:** a dialog for fonts, sizes, themes, line numbers, word wrap, the status bar, tabs and extensions, kept in `settings.json`.
+- **Settings:** a dialog for fonts, themes, how texts look, typing, saving and extensions, kept in `settings.json`. A test writes and reads
+  each of them.
+- **Typing:** brackets and quotes in pairs, deeper lines after brackets, and the indentation that a file has already. Tested with several
+  cursors, undo and other line breaks, but not with keyboards that compose quotes from two keys.
+- **What is shown besides the text:** indent guides, whitespace, a ruler, matching brackets, the same text elsewhere, and three cursors.
+  Seen in pictures. Typing in 50,000 lines takes as long as before.
+- **Saving by itself** after a pause or when leaving the window, and cleaning up when saving. Leaving the window was not tried by a test.
+- **Find in files:** on all cores, file by file in the order of the tree. This project takes about 0.02 s, and 1.6 GB of sources
+  5 s. Not on SSH hosts.
 - **Extensions:** the editor's own. They are added and removed in a list, run as separate native programs only
   while a file needs them, and can crash without harm. VS Code extensions are not supported any more.
 - **PDF Reader,** the first extension: drawing, zoom, search, selection, copying, passwords, files on SSH hosts.
@@ -104,7 +112,7 @@ What to keep in mind:
 
 - These numbers are from before this editor had syntax highlighting. Later it took 108 MB with a small text, and
   141 MB with a 198-page PDF, of which 11 MB are the PDF Reader. With VS Code's extension host it was 196 MB.
-- VS Code does much more: Git, search across files, a settings page, a marketplace. Part of the
+- VS Code does much more: Git, language servers, a marketplace. Part of the
   difference is work that this editor does not do yet, and it will get slower as that is added.
 - VS Code runs its extension host even without extensions.
 - The typing row compares different measurements: here key, text, layout and drawing commands in a test
@@ -117,7 +125,7 @@ What to keep in mind:
 | Phase of [PLAN.md](PLAN.md) | State |
 |---|---|
 | 0. Risky parts | Done on Linux. The host for VS Code's extensions passed and was then removed: it needed Node and doubled the memory |
-| 1. A solid text editor | Mostly done. Missing: search across files, own shortcuts, session restore, packages |
+| 1. A solid text editor | Mostly done. Missing: own shortcuts, session restore, packages |
 | 2. Files of science, near and far | Done in a first version: nine extensions, and SSH |
 | 3. A developer's editor | Not started: Git, language servers, tasks |
 | 4. AI core | Chat, and edits with Keep and Undo. Overlays and undo by step are in the core. No agents yet |
@@ -127,14 +135,15 @@ What to keep in mind:
 
 - Nine crates, a test kit and nine extensions. No file has more than 700 lines, apart from the generated themes, and each says
   what it is for. A test checks that, and that the documents name only files that exist.
-- 298 tests ran on Linux with `tools/check.sh`, 90 of them in the real window without a display. Another 25 need a
+- 318 tests ran on Linux with `tools/check.sh`, 99 of them in the real window without a display. Another 26 need a
   server, a model, files or AtomForge, and are run by hand.
 - On 23 December 2026 the large files were split by topic, and the two test kits became one. What the editor does was not
   meant to change, and all tests from before still pass.
 
 ## Known gaps
 
-- No search across files or Git.
+- No Git. Find in Files cannot replace, does not work on SSH hosts, and does not notice changes until it is started again.
+- Matching brackets are found by letters alone, also in comments and strings, and at most 50,000 letters away.
 - Grammars and themes are built in; extensions cannot bring more. One icon for all files, and no icon themes.
 - Extensions can only show files as pages, pictures, videos, things in space, forms, notebooks or whole programs. They cannot add commands, languages or problems yet, and nothing checks
   or confines them. Checking JSON for mistakes went away with VS Code's extension host, so Next Problem

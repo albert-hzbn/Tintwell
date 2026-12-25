@@ -110,6 +110,7 @@ pub struct NotebookView {
     pub chosen_python: String,
     zoom: f32,
     word_wrap: bool,
+    typing: (bool, bool),
     /// Of the window.
     font: gpui::Font,
     /// How wide the view was drawn.
@@ -141,6 +142,7 @@ impl NotebookView {
             chosen_python: String::new(),
             zoom: 1.,
             word_wrap: false,
+            typing: (false, false),
             font: theme::code_font(),
             wide: 800.,
         }
@@ -192,6 +194,14 @@ impl NotebookView {
             });
             std::iter::once(&view.editor).chain(texts)
         })
+    }
+
+    /// Whether cells close brackets, and indent after them.
+    pub fn set_typing(&mut self, close_pairs: bool, indent_more: bool, cx: &mut Context<Self>) {
+        self.typing = (close_pairs, indent_more);
+        for text in self.texts() {
+            text.update(cx, |text, _| text.set_typing(close_pairs, indent_more));
+        }
     }
 
     pub fn set_word_wrap(&mut self, word_wrap: bool, cx: &mut Context<Self>) {

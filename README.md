@@ -111,9 +111,37 @@ pictures, videos, things in space, forms, notebooks or whole programs, nothing e
 
 ## Settings
 
-File > Settings (`Ctrl+,`) has the font and its size, the size of menus and lists, themes, line numbers, word wrap, the status bar, the
-tab size and extensions, and opens the files for SSH hosts and AI models. Changes count at once. They are kept in
+File > Settings (`Ctrl+,`) changes these, and opens the files for SSH hosts and AI models. Changes count at once. They are kept in
 `settings.json` in the editor's data folder, which can be edited too, under VS Code's names where it has the same setting.
+
+- **Fonts and Themes:** the font, its size, the size of menus and lists, the height of lines, and the color theme.
+- **Editor:** line numbers, also counted from the cursor, the status bar, hidden files, word wrap, the ground of the current line,
+  indent guides, whitespace, matching brackets, other places with the selected text, ligatures, a ruler, and the shape of the cursor.
+- **Typing and saving:** see below.
+- **Extensions:** adding and removing them.
+
+## Typing and saving
+
+Brackets and quotes get their second half, which can be typed over, and Backspace removes an empty pair. Typed over a selection,
+they go around it; press Delete first to replace it. A new line after an opening bracket is indented once more. Both can be turned off.
+
+A file that is indented with tabs, or with 2, 3, 4 or 8 spaces, keeps that way; "Detect indentation" turns this off. Others get
+the tab size and "Indent with tabs" of the settings. The status bar shows what is used, and how lines end.
+
+File > Auto Save (`Ctrl+K F`) saves files on this computer one second after the last change. "Save by itself" in the settings can also
+do it when you leave the window. It never overwrites what another program changed, and leaves out new texts, `settings.json` and
+files on hosts. When you save yourself, the editor can also remove spaces at the ends of lines, but not in Markdown, and end the file with a
+line break. Both are off at first.
+
+The Edit menu sorts lines, removes duplicates (the selected lines, or all), changes letters to Title Case, and switches between tabs and
+spaces and between the line breaks of Linux and Windows.
+
+## Find in files
+
+Edit > Find in Files (`Ctrl+Shift+F`) looks through the folder that is open, with what is selected. The arrow keys and Enter, or a click,
+go to a place. `Alt+C`, `Alt+W` and `Alt+R` are for letter case, whole words and regular expressions, and `Escape` closes the panel.
+Changes that are not saved count too. Left out are files that Git ignores, that are not text or are larger than 10 MB, and hidden files
+while the tree hides them. It ends after 10,000 places. It cannot replace yet, and does not work on SSH hosts.
 
 ## Word wrap
 

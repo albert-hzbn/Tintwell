@@ -6,8 +6,11 @@ use text::{
     Anchor, Author, Bias, Buffer, Change, Conflict, Edit, EditError, Snapshot, StepId, Utf16Position,
 };
 
-use crate::lines::line_break;
-use crate::motion::{self, Motion, indent, line_of, line_range, slice};
+use crate::{
+    lines::line_break,
+    motion::{self, Motion, line_of, line_range, slice},
+    pairs::{Closers, Typing},
+};
 
 /// A selection in bytes. The cursor is at `head`; without a selection both are equal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,13 +46,26 @@ pub struct Editor {
     /// Index of the selection made last, which the view keeps visible.
     newest: usize,
     pub tab_size: usize,
+    /// Whether one step of indentation is a tab.
+    pub uses_tabs: bool,
+    pub typing: Typing,
+    pub(crate) closers: Closers,
     /// Steps of expanding the selection: text version, selections before and after.
     pub(crate) expansions: Vec<(u64, Vec<Selection>, Vec<Selection>)>,
 }
 
 impl Editor {
     pub fn new(buffer: Buffer) -> Self {
-        Editor { buffer, selections: vec![Selection::cursor(0)], newest: 0, tab_size: 4, expansions: vec![] }
+        Editor {
+            buffer,
+            selections: vec![Selection::cursor(0)],
+            newest: 0,
+            tab_size: 4,
+            uses_tabs: false,
+            typing: Typing::default(),
+            closers: vec![],
+            expansions: vec![],
+        }
     }
 
     pub fn buffer(&self) -> &Buffer {
@@ -83,7 +99,7 @@ impl Editor {
         self.set_selections(selections);
     }
 
-    fn set_selections(&mut self, mut selections: Vec<Selection>) {
+    pub(crate) fn set_selections(&mut self, mut selections: Vec<Selection>) {
         let Some(newest) = selections.last().copied() else { return };
         selections.sort_by_key(|s| (s.range().start, s.range().end));
         let mut merged: Vec<Selection> = vec![];
@@ -259,28 +275,27 @@ impl Editor {
         }
     }
 
-    /// Starts a new line with the indentation of the current one.
-    pub fn new_line(&mut self) -> Vec<Change> {
-        let text = self.snapshot();
-        let line_break = line_break(&text);
-        self.buffer.seal();
-        self.replace_each(|s, _| {
-            let start = s.range().start;
-            let before = slice(&text, line_range(&text, line_of(&text, start)).start..start);
-            format!("{line_break}{}", indent(&before))
-        })
+    fn replace_each(&mut self, text: impl Fn(&Selection, usize) -> String) -> Vec<Change> {
+        self.replace_each_leaving(|s, i| (text(s, i), 0))
     }
 
-    fn replace_each(&mut self, text: impl Fn(&Selection, usize) -> String) -> Vec<Change> {
-        let edits: Vec<_> =
-            self.selections.iter().enumerate().map(|(i, s)| Edit::new(s.range(), text(s, i))).collect();
+    /// Replaces each selection. The cursor goes before as many of the new bytes as `text` says.
+    pub(crate) fn replace_each_leaving(
+        &mut self,
+        text: impl Fn(&Selection, usize) -> (String, usize),
+    ) -> Vec<Change> {
+        let new: Vec<_> = self.selections.iter().enumerate().map(|(i, s)| text(s, i)).collect();
+        let left: Vec<_> = new.iter().map(|(_, left)| *left).collect();
+        let edits = self.selections.iter().zip(new).map(|(s, (text, _))| Edit::new(s.range(), text));
+        let edits: Vec<_> = edits.collect();
         let mut shift = 0isize;
         let mut cursors: Vec<_> = edits
             .iter()
-            .map(|e| {
+            .zip(left)
+            .map(|(e, left)| {
                 let end = (e.range.start as isize + shift) as usize + e.text.len();
                 shift += e.text.len() as isize - e.range.len() as isize;
-                Selection::cursor(end)
+                Selection::cursor(end - left)
             })
             .collect();
         let newest = cursors.remove(self.newest);
@@ -315,6 +330,9 @@ impl Editor {
     pub fn indent(&mut self) -> Vec<Change> {
         let text = self.snapshot();
         if self.selections.iter().all(|s| line_of(&text, s.anchor) == line_of(&text, s.head)) {
+            if self.uses_tabs {
+                return self.insert("\t");
+            }
             let tab_size = self.tab_size;
             return self.replace_each(|s, _| {
                 let start = line_range(&text, line_of(&text, s.range().start)).start;
@@ -323,8 +341,7 @@ impl Editor {
             });
         }
         let starts = self.selected_lines().into_iter().map(|l| line_range(&text, l));
-        let edits =
-            starts.filter(|r| !r.is_empty()).map(|r| Edit::insert(r.start, " ".repeat(self.tab_size)));
+        let edits = starts.filter(|r| !r.is_empty()).map(|r| Edit::insert(r.start, self.indent_unit()));
         let edits = edits.collect();
         self.change(edits)
     }
@@ -419,7 +436,7 @@ impl Editor {
         Ok(changes)
     }
 
-    fn follow(&mut self, changes: &[Change]) {
+    pub(crate) fn follow(&mut self, changes: &[Change]) {
         let moved = |offset: usize| {
             let mut shift = 0isize;
             for c in changes.iter().take_while(|c| c.range.start < offset || c.range.end <= offset) {

@@ -12,6 +12,7 @@ use syntax::Kind;
 
 use super::{
     EditorEvent, EditorView,
+    guides::Area,
     mouse::BAR_WIDTH,
     wrapping::{Row, closest},
 };
@@ -49,6 +50,16 @@ impl DrawnLine {
         self.row.indent + self.shaped.x_for_index(index - start)
     }
 
+    /// The line that this row belongs to, as far as it is drawn.
+    pub(super) fn whole(&self) -> Range<usize> {
+        self.line_start..self.line_start + self.display.from_display(self.display.text.len())
+    }
+
+    /// The columns before the text of the line. An empty line has none.
+    pub(super) fn indentation(&self) -> Option<usize> {
+        self.display.text.find(|c| c != ' ')
+    }
+
     fn right(&self) -> Pixels {
         self.row.indent + self.shaped.width()
     }
@@ -69,6 +80,8 @@ pub(super) struct Frame {
     numbers: Vec<(usize, ShapedLine)>,
     text_left: Pixels,
     left: Pixels,
+    /// The width of a letter.
+    letter: Pixels,
     all_rows: f32,
 }
 
@@ -162,16 +175,35 @@ impl Element for EditorElement {
         let to = view.matches.partition_point(|m| m.start <= end);
         let matches = view.matches[from.min(to)..to].to_vec();
 
-        let y = |index: usize| bounds.top() + line_height * (index as f64 - frame.above) as f32;
+        let area = Area {
+            bounds,
+            origin: frame.text_left - frame.left,
+            text_left: frame.text_left,
+            above: frame.above,
+            line_height,
+            letter: frame.letter,
+        };
+        let marked = view.marked_ranges(&frame.lines);
+        let guides = view.guides(&frame.lines, &area);
+        let whitespace = view.whitespace(&frame.lines, &area);
+        let shows_line = view.looks.current_line;
+        let y = |index: usize| area.y(index);
         let across = |y| Bounds::new(point(bounds.left(), y), size(bounds.size.width, line_height));
         let text_area =
             Bounds::from_corners(point(frame.text_left - px(4.), bounds.top()), bounds.bottom_right());
-        let origin = frame.text_left - frame.left;
+        let origin = area.origin;
         let shows = |line: &DrawnLine, at: usize, next: Option<usize>| {
             at >= line.start && next.is_none_or(|n| at < n)
         };
 
-        for (i, line) in frame.lines.iter().enumerate() {
+        let mut cursors = vec![];
+        for (i, line) in frame.lines.iter().enumerate().filter(|_| focused) {
+            let next = frame.lines.get(i + 1).map(|l| l.start);
+            let here = selections.iter().filter(|s| shows(line, s.head, next));
+            cursors.extend(here.map(|s| view.cursor_quad(s.head, line, i, &area)));
+        }
+
+        for (i, line) in frame.lines.iter().enumerate().filter(|_| shows_line) {
             let next = frame.lines.get(i + 1).map(|l| l.start);
             if let [only] = selections.as_slice()
                 && only.is_empty()
@@ -183,9 +215,11 @@ impl Element for EditorElement {
             }
         }
         window.with_content_mask(Some(gpui::ContentMask { bounds: text_area }), |window| {
+            guides.into_iter().for_each(|guide| window.paint_quad(guide));
             for (i, line) in frame.lines.iter().enumerate() {
                 let next = frame.lines.get(i + 1).map(|l| l.start);
-                let marked = matches.iter().map(|m| (m.clone(), theme::search_match()));
+                let found = matches.iter().map(|m| (m.clone(), theme::search_match()));
+                let marked = marked.iter().cloned().chain(found);
                 let selected = selections.iter().map(|s| (s.range(), theme::selection()));
                 for (range, color) in marked.chain(selected).filter(|(r, _)| !r.is_empty()) {
                     if range.end < line.start || next.is_some_and(|n| range.start >= n) {
@@ -214,13 +248,7 @@ impl Element for EditorElement {
                     cx,
                 );
             }
-            for (i, line) in frame.lines.iter().enumerate().filter(|_| focused) {
-                let next = frame.lines.get(i + 1).map(|l| l.start);
-                for s in selections.iter().filter(|s| shows(line, s.head, next)) {
-                    let at = point(origin + line.x(s.head), y(i));
-                    window.paint_quad(fill(Bounds::new(at, size(px(2.), line_height)), theme::cursor()));
-                }
-            }
+            whitespace.into_iter().chain(cursors).for_each(|quad| window.paint_quad(quad));
         });
         for (i, number) in &frame.numbers {
             let at = point(frame.text_left - px(16.) - number.width(), y(*i));
@@ -286,6 +314,8 @@ impl EditorView {
         self.scroll_into_place(rows, window);
 
         self.resolve_marks();
+        self.find_pair();
+        let letter = widest.width() / digits as f32;
         let mut first = self.top as usize;
         let mut last = (first + rows.ceil() as usize + 1).min(count);
         if self.is_cell {
@@ -379,7 +409,10 @@ impl EditorView {
                 lines.push(DrawnLine { line_start: start, start, display: Rc::new(display), row, shaped });
             }
 
-            let number = (index + 1).to_string();
+            let number = match index.abs_diff(cursor_line) {
+                away if away > 0 && self.looks.relative_numbers => away.to_string(),
+                _ => (index + 1).to_string(),
+            };
             let color = if index == cursor_line { theme::text() } else { theme::line_number() };
             if self.line_numbers {
                 let runs = [run(number.len(), color.into())];
@@ -402,7 +435,7 @@ impl EditorView {
             Some(wrapping) => wrapping.estimate().max(rows as f32 + 1.),
             None => count as f32,
         };
-        Frame { shown: first..last, above, lines, numbers, text_left, left: self.left, all_rows }
+        Frame { shown: first..last, above, lines, numbers, text_left, left: self.left, letter, all_rows }
     }
 
     /// Keeps the view within the text, and moves it to the cursor if that is wanted.

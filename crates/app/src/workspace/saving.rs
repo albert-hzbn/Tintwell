@@ -45,6 +45,17 @@ impl Workspace {
         .detach();
     }
 
+    /// Cleans up a text as the settings want it, right before it is saved.
+    fn tidy(&mut self, index: usize, cx: &mut Context<Self>) {
+        let tab = &self.tabs[index];
+        // At the end of a line of Markdown, spaces have a meaning.
+        let trim = self.settings.trim_on_save && tab.language != "markdown";
+        let end_with_break = self.settings.break_at_end;
+        if (trim || end_with_break) && !matches!(tab.file, Place::Viewed(_)) {
+            tab.editor.update(cx, |e, cx| e.tidy(trim, end_with_break, cx));
+        }
+    }
+
     /// Saves a tab, asking for a place if it has none. The result tells whether it was saved.
     pub(super) fn save_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
         let viewer = self.index(id).and_then(|index| self.tabs[index].viewer.clone());
@@ -57,6 +68,9 @@ impl Workspace {
                     Err(_) => false,
                 }
             });
+        }
+        if let Some(index) = self.index(id) {
+            self.tidy(index, cx);
         }
         match self.index(id) {
             None => Task::ready(false),
@@ -160,6 +174,7 @@ impl Workspace {
         match result {
             Ok(()) => {
                 self.tabs[index].mark_saved(snapshot);
+                self.tabs[index].cannot_save = false;
                 let settings = self.settings_file.clone();
                 if let Some(file) = settings.filter(|f| f.canonicalize().is_ok_and(|f| f == path)) {
                     self.use_settings(file, cx);
@@ -170,6 +185,7 @@ impl Workspace {
             Err(error) => {
                 let changed = matches!(error, FileError::ChangedOnDisk);
                 let action = if changed { NoticeAction::Overwrite(id) } else { NoticeAction::None };
+                self.tabs[index].cannot_save = true;
                 self.notify(Severity::Error, format!("{} not saved: {error}", name(&path)), action, cx);
                 false
             }

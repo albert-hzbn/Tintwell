@@ -1,5 +1,9 @@
 //! The settings dialog. What is changed in it counts at once.
 
+mod rows;
+
+use rows::{Choice, HELP, LOOKS, Number, Switch};
+
 use gpui::{
     AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, Render, ScrollStrategy,
     SharedString, UniformListScrollHandle, Window, actions, div, font, prelude::*, px, relative,
@@ -8,7 +12,7 @@ use gpui::{
 
 use crate::{
     settings::Settings,
-    theme::{self, Fonts, Theme},
+    theme::{self, Theme},
 };
 
 actions!(preferences, [Next, Previous, NextSection, PreviousSection, More, Less, Confirm, Dismiss]);
@@ -36,14 +40,16 @@ pub enum Section {
     Fonts,
     Themes,
     Editor,
+    Typing,
     Extensions,
     Files,
 }
 
-const SECTIONS: [(Section, &str); 5] = [
+const SECTIONS: [(Section, &str); 6] = [
     (Section::Fonts, "Fonts"),
     (Section::Themes, "Themes"),
     (Section::Editor, "Editor"),
+    (Section::Typing, "Typing and saving"),
     (Section::Extensions, "Extensions"),
     (Section::Files, "Connections and more"),
 ];
@@ -82,16 +88,12 @@ pub enum PreferencesEvent {
 
 #[derive(Clone)]
 enum Row {
-    TextSize,
-    WindowSize,
+    Number(Number),
+    Choice(Choice),
+    Switch(&'static Switch),
     StandardFonts,
     Font(SharedString),
     Theme(&'static Theme),
-    LineNumbers,
-    WordWrap,
-    StatusBar,
-    HiddenFiles,
-    TabSize,
     Extension(Listed),
     AddFromFolder,
     Place(Place),
@@ -179,12 +181,18 @@ impl Preferences {
                 // The chosen one is on top, also if it is not installed.
                 fonts.retain(|name| *name != current);
                 fonts.insert(0, current);
-                let rows = [Row::TextSize, Row::WindowSize, Row::StandardFonts];
-                rows.into_iter().chain(fonts.into_iter().map(Row::Font)).collect()
+                let sizes = [Number::TextSize, Number::WindowSize, Number::LineHeight].map(Row::Number);
+                let rows = sizes.into_iter().chain([Row::StandardFonts]);
+                rows.chain(fonts.into_iter().map(Row::Font)).collect()
             }
             Section::Themes => theme::all().map(Row::Theme).collect(),
             Section::Editor => {
-                vec![Row::LineNumbers, Row::StatusBar, Row::TabSize, Row::HiddenFiles, Row::WordWrap]
+                let rest = [Row::Number(Number::Ruler), Row::Choice(Choice::Cursor)];
+                LOOKS.iter().map(Row::Switch).chain(rest).collect()
+            }
+            Section::Typing => {
+                let first = [Row::Choice(Choice::AutoSave), Row::Number(Number::TabSize)];
+                first.into_iter().chain(HELP.iter().map(Row::Switch)).collect()
             }
             Section::Extensions => {
                 let extensions = self.extensions.iter().cloned().map(Row::Extension);
@@ -220,43 +228,23 @@ impl Preferences {
 
     /// The name of a row, what it is about, and how it is changed.
     fn describe(&self, row: &Row) -> (SharedString, SharedString, Control) {
-        let Settings { fonts, line_numbers, word_wrap, status_bar, hidden_files, tab_size } = &self.settings;
         let kind = |theme: &Theme| match (theme.high, theme.light) {
             (true, _) => "high contrast",
             (_, true) => "light",
             _ => "dark",
         };
         match row {
-            Row::TextSize => (
-                "Text size".into(),
-                "for files and terminals".into(),
-                Control::Number(fonts.size.to_string()),
-            ),
-            Row::WindowSize => (
-                "Interface size".into(),
-                "for menus, tabs and lists".into(),
-                Control::Number(fonts.window_size.to_string()),
-            ),
+            Row::Number(number) => number.describe(&self.settings),
+            Row::Choice(choice) => choice.describe(&self.settings),
+            Row::Switch(switch) => {
+                let on = *(switch.of)(&mut self.settings.clone());
+                (switch.name.into(), switch.about.into(), Control::Switch(on))
+            }
             Row::StandardFonts => ("Standard font and sizes".into(), "".into(), Control::Button("Use")),
             Row::Font(name) => (name.clone(), "".into(), Control::Chosen(self.is_chosen(row))),
             Row::Theme(theme) => {
                 (theme.label.into(), kind(theme).into(), Control::Chosen(self.is_chosen(row)))
             }
-            Row::LineNumbers => ("Line numbers".into(), "".into(), Control::Switch(*line_numbers)),
-            Row::WordWrap => {
-                ("Word wrap".into(), "long lines go on in the next row".into(), Control::Switch(*word_wrap))
-            }
-            Row::StatusBar => ("Status bar".into(), "".into(), Control::Switch(*status_bar)),
-            Row::HiddenFiles => (
-                "Hidden files".into(),
-                "in the file tree, with names like .env".into(),
-                Control::Switch(*hidden_files),
-            ),
-            Row::TabSize => (
-                "Tab size".into(),
-                "in spaces, also for indenting".into(),
-                Control::Number(tab_size.to_string()),
-            ),
             Row::Extension(listed) => {
                 let button = match listed {
                     Listed { is_added: false, .. } => "Add",
@@ -271,15 +259,7 @@ impl Preferences {
                 "it can do whatever you can, so trust its source".into(),
                 Control::Button("Choose"),
             ),
-            Row::Place(place) => {
-                let (name, about) = match place {
-                    Place::Hosts => ("SSH hosts", "all connections, in ssh.json"),
-                    Place::Ai => ("AI models", "servers and models, in ai.json"),
-                    Place::Shortcuts => ("Keyboard shortcuts", "a list of all commands"),
-                    Place::SettingsFile => ("These settings as a file", "settings.json"),
-                };
-                (name.into(), about.into(), Control::Button("Open"))
-            }
+            Row::Place(place) => rows::describe_place(*place),
         }
     }
 
@@ -288,14 +268,12 @@ impl Preferences {
         let Some(row) = self.rows.get(index).cloned() else { return };
         self.selected = index;
         match row {
-            Row::TextSize | Row::WindowSize | Row::TabSize => {}
-            Row::StandardFonts => self.settings.fonts = Fonts::default(),
+            Row::Number(_) => {}
+            Row::Choice(choice) => choice.adjust(1, &mut self.settings),
+            Row::Switch(switch) => *(switch.of)(&mut self.settings) ^= true,
+            Row::StandardFonts => rows::use_standard_fonts(&mut self.settings),
             Row::Font(name) => self.settings.fonts.family = name.to_string(),
             Row::Theme(theme) => return cx.emit(PreferencesEvent::ThemeChosen(theme)),
-            Row::LineNumbers => self.settings.line_numbers ^= true,
-            Row::WordWrap => self.settings.word_wrap ^= true,
-            Row::StatusBar => self.settings.status_bar ^= true,
-            Row::HiddenFiles => self.settings.hidden_files ^= true,
             Row::Extension(listed) => return self.press_extension(listed, cx),
             Row::AddFromFolder => return cx.emit(PreferencesEvent::AddFromFolder),
             Row::Place(place) => return cx.emit(PreferencesEvent::Show(place)),
@@ -320,13 +298,9 @@ impl Preferences {
         let Some(row) = self.rows.get(index) else { return };
         let settings = &mut self.settings;
         match row {
-            Row::TextSize => settings.fonts.size += by,
-            Row::WindowSize => settings.fonts.window_size += by,
-            Row::TabSize => settings.tab_size = settings.tab_size.saturating_add_signed(by as isize),
-            Row::LineNumbers => settings.line_numbers = by > 0.,
-            Row::WordWrap => settings.word_wrap = by > 0.,
-            Row::StatusBar => settings.status_bar = by > 0.,
-            Row::HiddenFiles => settings.hidden_files = by > 0.,
+            Row::Number(number) => number.adjust(by, settings),
+            Row::Choice(choice) => choice.adjust(by as isize, settings),
+            Row::Switch(switch) => *(switch.of)(settings) = by > 0.,
             _ => return,
         }
         self.selected = index;
@@ -506,7 +480,7 @@ impl Render for Preferences {
                     .child(
                         div()
                             .flex_none()
-                            .w(theme::scaled(180.))
+                            .w(theme::scaled(195.))
                             .p_2()
                             .flex()
                             .flex_col()

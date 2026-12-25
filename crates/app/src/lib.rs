@@ -14,6 +14,8 @@ pub mod notebook;
 pub mod picker;
 pub mod preferences;
 pub mod problem;
+pub mod search;
+pub mod search_panel;
 mod settings;
 pub mod ssh;
 pub mod terminal;
@@ -42,6 +44,7 @@ pub fn bind_keys(cx: &mut gpui::App) {
     form::bind_keys(cx);
     notebook::bind_keys(cx);
     workspace::find::bind_keys(cx);
+    search_panel::bind_keys(cx);
     menu::bind_keys(cx);
     workspace::assistant::bind_keys(cx);
 }

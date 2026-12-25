@@ -2,11 +2,13 @@
 
 use std::path::PathBuf;
 
+use editor::Indentation;
 use gpui::{Context, Entity, Focusable, Window, prelude::*};
 
 use super::{Picking, Workspace, notices::NoticeAction};
 use crate::{
     commands::*,
+    editor_view::EditorView,
     picker::{Picker, PickerItem},
     preferences::{self, Preferences, PreferencesEvent},
     problem::Severity,
@@ -16,6 +18,22 @@ use crate::{
 };
 
 pub(super) const ZOOM_STEP: f32 = 1.1;
+
+impl Settings {
+    /// Lets the view of a file follow the settings.
+    pub(super) fn apply_to(&self, view: &mut EditorView) {
+        view.line_numbers = self.line_numbers;
+        view.word_wrap = self.word_wrap;
+        view.looks = self.looks;
+        view.set_typing(self.close_pairs, self.indent_more);
+        let own = Indentation::of(&view.editor().snapshot()).filter(|_| self.detect_indentation);
+        match own {
+            Some(Indentation::Tabs) => view.set_indentation(self.tab_size, true),
+            Some(Indentation::Spaces(size)) => view.set_indentation(size, false),
+            None => view.set_indentation(self.tab_size, self.use_tabs),
+        }
+    }
+}
 
 impl Workspace {
     pub(super) fn zoom_by(&mut self, factor: f32, cx: &mut Context<Self>) {
@@ -34,28 +52,19 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(super) fn toggle_line_numbers(
-        &mut self,
-        _: &ToggleLineNumbers,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let line_numbers = !self.settings.line_numbers;
-        self.change_settings(Settings { line_numbers, ..self.settings.clone() }, cx);
-    }
-
-    pub(super) fn toggle_word_wrap(&mut self, _: &ToggleWordWrap, _: &mut Window, cx: &mut Context<Self>) {
-        let word_wrap = !self.settings.word_wrap;
-        self.change_settings(Settings { word_wrap, ..self.settings.clone() }, cx);
-    }
-
     pub(crate) fn toggle_hidden_files(&mut self, cx: &mut Context<Self>) {
-        let hidden_files = !self.settings.hidden_files;
-        self.change_settings(Settings { hidden_files, ..self.settings.clone() }, cx);
+        self.toggle(|s| &mut s.hidden_files, cx);
     }
 
     pub(crate) fn shows_hidden_files(&self) -> bool {
         self.settings.hidden_files
+    }
+
+    /// Changes one setting that is on or off.
+    pub(super) fn toggle(&mut self, setting: fn(&mut Settings) -> &mut bool, cx: &mut Context<Self>) {
+        let mut new = self.settings.clone();
+        *setting(&mut new) ^= true;
+        self.change_settings(new, cx);
     }
 
     /// Uses other settings from now on, and remembers them.
@@ -70,15 +79,14 @@ impl Workspace {
     fn apply_settings(&mut self, new: Settings, cx: &mut Context<Self>) {
         theme::set_fonts(new.fonts.clone());
         for tab in &self.tabs {
-            tab.editor.update(cx, |e, _| {
-                e.line_numbers = new.line_numbers;
-                e.word_wrap = new.word_wrap;
-                e.set_tab_size(new.tab_size);
-            });
-            if new.word_wrap != self.settings.word_wrap
-                && let Some(notebook) = tab.viewer.as_ref().and_then(|v| v.read(cx).notebook().cloned())
-            {
-                notebook.update(cx, |n, cx| n.set_word_wrap(new.word_wrap, cx));
+            tab.editor.update(cx, |e, _| new.apply_to(e));
+            if let Some(notebook) = tab.viewer.as_ref().and_then(|v| v.read(cx).notebook().cloned()) {
+                notebook.update(cx, |n, cx| {
+                    n.set_typing(new.close_pairs, new.indent_more, cx);
+                    if new.word_wrap != self.settings.word_wrap || new.fonts != self.settings.fonts {
+                        n.set_word_wrap(new.word_wrap, cx);
+                    }
+                });
             }
         }
         self.sidebar.tree.update(cx, |tree, cx| tree.set_hidden(new.hidden_files, cx));

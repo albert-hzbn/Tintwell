@@ -136,7 +136,7 @@ fn settings_in_a_dialog() {
     // Fonts. What is chosen counts at once and is remembered.
     t.keys("ctrl-,");
     let fonts = labels(&mut t);
-    assert_eq!(fonts[..3], ["Text size", "Interface size", "Standard font and sizes"]);
+    assert_eq!(fonts[..4], ["Text size", "Interface size", "Line height", "Standard font and sizes"]);
     assert!(fonts.iter().any(|name| name == app::theme::FONT), "{fonts:?}");
     let before = t.screenshot();
     t.keys("right right left down right right");
@@ -144,8 +144,11 @@ fn settings_in_a_dialog() {
     assert_eq!((saved(&t, "editor.fontSize"), saved(&t, "window.fontSize")), (17.0.into(), 16.0.into()));
     assert_eq!(saved(&t, "other"), 1);
     assert_ne!(t.screenshot(), before);
+    t.keys("down right");
+    assert_eq!(saved(&t, "editor.lineHeight"), 1.6);
     t.keys("down enter");
     assert_eq!((app::theme::font_size(), app::theme::window_font_size()), (15., 14.));
+    assert_eq!(saved(&t, "editor.lineHeight"), 0, "that of the editor");
 
     // Themes.
     t.keys("tab");
@@ -153,13 +156,23 @@ fn settings_in_a_dialog() {
     t.keys("down enter");
     assert_eq!(saved(&t, "workbench.colorTheme"), app::theme::current().id);
 
-    // Line numbers, the status bar and tabs.
-    t.keys("tab space down left down left left");
+    // Line numbers, the status bar and more.
+    t.keys("tab space down left down down space");
     assert_eq!(saved(&t, "editor.lineNumbers"), "off");
     assert_eq!(saved(&t, "workbench.statusBar.visible"), false);
-    assert_eq!(saved(&t, "editor.tabSize"), 2);
-    t.keys("down down space");
     assert_eq!(saved(&t, "editor.wordWrap"), "on");
+    t.screenshot();
+    // The last two: the cursor and the ruler.
+    t.keys("down down down down down down down down down down right up right right");
+    assert_eq!(saved(&t, "editor.cursorStyle"), "block");
+    assert_eq!(saved(&t, "editor.rulers"), serde_json::json!([85]));
+    // Typing and saving.
+    t.keys("tab enter down left left");
+    assert_eq!(saved(&t, "files.autoSave"), "afterDelay");
+    assert_eq!(saved(&t, "editor.tabSize"), 2);
+    t.screenshot();
+    t.keys("up left");
+    assert_eq!(saved(&t, "files.autoSave"), "off");
     // Commands wait, and typing does not reach the text.
     t.keys("ctrl-w x");
     assert_eq!((t.titles(), t.text().as_str()), (vec!["a.txt".to_owned()], "\tone\n"));
@@ -177,7 +190,7 @@ fn settings_in_a_dialog() {
     // The rest is in files. One that is saved by hand counts at once too.
     t.keys("tab down down down enter");
     assert!(t.text().contains("editor.tabSize"), "{}", t.text());
-    t.keys("ctrl-a");
+    t.keys("ctrl-a delete");
     t.type_text(r#"{ "editor.fontSize": 20 }"#);
     t.keys("ctrl-s");
     assert_eq!(app::theme::font_size(), 20.);

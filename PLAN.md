@@ -197,7 +197,7 @@ user ← review view ← evidence runner ← overlay ← tool calls (LSP, tests,
 
 | Tier | There | Missing |
 |---|---|---|
-| **1. Daily use** | File tree, tabs, splits, command palette, going to files, themes, settings, terminal, extensions, find and replace in a file | Search across files, Git changes and diff, language servers, own shortcuts, snippets, session restore, updates |
+| **1. Daily use** | File tree, tabs, splits, command palette, going to files, themes, settings, terminal, extensions, find and replace in a file, find in all files, auto save | Replace in all files, Git changes and diff, language servers, own shortcuts, snippets, session restore, updates |
 | **2. Full development** | Previews | Debugging, tasks, tests, problems, outline, minimap, sticky lines, merge editor, several folders, trust |
 | **3. Extended** | SSH, notebooks | WSL, containers, port forwarding, settings sync, other languages for menus |
 | **4. Decide later** | | Live collaboration, browser version, speech |
@@ -245,7 +245,7 @@ In order. There are no dates, because they depend on who works on it.
 | Phase | Contents | State |
 |---|---|---|
 | **0. Risky parts** | GPUI, overlays, comparing with VS Code, extension host | Done on Linux. The extension host was dropped |
-| **1. A solid text editor** | Editing, colors, themes, tabs, splits, palette, settings, terminal | Mostly done. Missing: search across files, own shortcuts, session restore, packages |
+| **1. A solid text editor** | Editing, colors, themes, tabs, splits, palette, settings, terminal | Mostly done. Missing: own shortcuts, session restore, packages |
 | **2. Files of science, near and far** | Extensions, SSH, PDF, images, videos, structures, VASP, VTK, notebooks | Done in a first version |
 | **3. A developer's editor** | Git, language servers, problems, outline, tasks | Not started, but files can be changed in the tree |
 | **4. AI core** | Agents, evidence (A), grouped review (B), the editor's knowledge as tools (E), context inspector (H), sandbox (I), secret filter (J) | Chat and edits with Keep and Undo |
@@ -276,11 +276,10 @@ In order. There are no dates, because they depend on who works on it.
 
 ## 14. Next steps
 
-1. Search across files.
-2. Git: what changed, beside the lines and in the tree, and a diff.
-3. A client for language servers, which brings problems, completions and going to definitions.
-4. Building the window on Windows, and somebody who uses it on macOS.
-5. A first package for Linux.
+1. Git: what changed, beside the lines and in the tree, and a diff.
+2. A client for language servers, which brings problems, completions and going to definitions.
+3. Building the window on Windows, and somebody who uses it on macOS.
+4. A first package for Linux.
 
 ### Open questions
 

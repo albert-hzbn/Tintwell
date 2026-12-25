@@ -8,7 +8,7 @@ use crate::{
     editor_view::{Redo, Undo},
     file::{self},
     problem::Severity,
-    settings::Settings,
+    settings::AutoSave,
 };
 
 impl Workspace {
@@ -125,8 +125,11 @@ impl Workspace {
         action.is::<ToggleLineNumbers>() && self.settings.line_numbers
             || action.is::<ToggleWordWrap>() && self.settings.word_wrap
             || action.is::<ToggleStatusBar>() && self.settings.status_bar
+            || action.is::<ToggleWhitespace>() && self.settings.looks.whitespace
+            || action.is::<ToggleIndentGuides>() && self.settings.looks.guides
+            || action.is::<ToggleAutoSave>() && self.settings.auto_save != AutoSave::Off
             || action.is::<ToggleHiddenFiles>() && self.settings.hidden_files
-            || action.is::<ToggleFileTree>() && self.sidebar.visible
+            || action.is::<ToggleFileTree>() && self.file_tree().is_some()
             || action.is::<ToggleTerminal>() && self.panels.terminal_visible
             || action.is::<ToggleAssistant>() && self.assistant.visible
     }
@@ -165,14 +168,25 @@ impl Workspace {
             .on_action(cx.listener(Self::quit))
             .on_action(cx.listener(Self::find))
             .on_action(cx.listener(Self::replace))
+            .on_action(cx.listener(Self::find_in_files))
             .on_action(cx.listener(Self::find_next))
             .on_action(cx.listener(Self::find_previous))
             .on_action(cx.listener(Self::go_to_file))
             .on_action(cx.listener(Self::go_to_line))
             .on_action(cx.listener(Self::change_language))
             .on_action(cx.listener(Self::pick_theme))
-            .on_action(cx.listener(Self::toggle_line_numbers))
-            .on_action(cx.listener(Self::toggle_word_wrap))
+            .on_action(
+                cx.listener(|this, _: &ToggleLineNumbers, _, cx| this.toggle(|s| &mut s.line_numbers, cx)),
+            )
+            .on_action(cx.listener(|this, _: &ToggleWordWrap, _, cx| this.toggle(|s| &mut s.word_wrap, cx)))
+            .on_action(cx.listener(|this, _: &ToggleStatusBar, _, cx| this.toggle(|s| &mut s.status_bar, cx)))
+            .on_action(
+                cx.listener(|this, _: &ToggleWhitespace, _, cx| this.toggle(|s| &mut s.looks.whitespace, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &ToggleIndentGuides, _, cx| this.toggle(|s| &mut s.looks.guides, cx)),
+            )
+            .on_action(cx.listener(Self::toggle_auto_save))
             .on_action(cx.listener(Self::show_settings))
             .on_action(cx.listener(Self::about))
             .on_action(cx.listener(|this, _: &CommandPalette, window, cx| {
@@ -195,10 +209,6 @@ impl Workspace {
             }))
             .on_action(cx.listener(|_, _: &ToggleFullScreen, window, _| window.toggle_fullscreen()))
             .on_action(cx.listener(|this, _: &ToggleHiddenFiles, _, cx| this.toggle_hidden_files(cx)))
-            .on_action(cx.listener(|this, _: &ToggleStatusBar, _, cx| {
-                let status_bar = !this.settings.status_bar;
-                this.change_settings(Settings { status_bar, ..this.settings.clone() }, cx);
-            }))
             .on_action(
                 cx.listener(|this, _: &ToggleLineComment, window, cx| this.toggle_comment(false, window, cx)),
             )
@@ -233,6 +243,8 @@ fn works_in_viewer(action: &dyn Action, has_pages: bool) -> bool {
         || any.is::<ChangeLanguage>()
         || any.is::<ToggleLineNumbers>()
         || any.is::<ToggleWordWrap>()
+        || any.is::<ToggleWhitespace>()
+        || any.is::<ToggleIndentGuides>()
         || any.is::<EditWithAi>()
         || any.is::<FixProblem>()
         || any.is::<OpenPreview>()

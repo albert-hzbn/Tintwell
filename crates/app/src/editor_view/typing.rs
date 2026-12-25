@@ -55,7 +55,7 @@ impl EntityInputHandler for EditorView {
         let range = range.map(|r| Self::from_utf16(&self.editor.snapshot(), &r)).or(self.composing.take());
         self.update(cx, |e| match range {
             Some(range) => e.replace(range, text),
-            None => e.insert(text),
+            None => e.type_text(text),
         });
     }
 

@@ -2,6 +2,7 @@
 
 mod actions;
 pub(crate) mod assistant;
+mod auto_save;
 pub(crate) mod extensions;
 pub(crate) mod find;
 pub(crate) mod folder;
@@ -21,6 +22,7 @@ mod opening;
 mod options;
 mod previews;
 mod saving;
+mod searching;
 mod status_bar;
 mod tabs;
 mod tree_files;
@@ -57,6 +59,7 @@ use crate::{
     workspace::form_files::NewIn,
     workspace::panels::Panels,
     workspace::remote::Remote,
+    workspace::searching::Searching,
     workspace::split::{Expected, Layout, Side},
     workspace::tree_files::{Carried, Naming, Removal},
 };
@@ -102,6 +105,8 @@ struct Tab {
     saved: Snapshot,
     /// Whether a version of the text differs from what was saved.
     dirty: (u64, bool),
+    /// The last try failed, so nothing is saved again without being asked to.
+    cannot_save: bool,
     _changes: Vec<Subscription>,
 }
 
@@ -189,6 +194,8 @@ pub struct Workspace {
     /// The Python for notebooks, by host.
     pub(crate) pythons: serde_json::Map<String, serde_json::Value>,
     settings: Settings,
+    /// Waits for a pause in typing.
+    saving_soon: Option<gpui::Task<()>>,
     /// The settings dialog, and what had the focus before.
     preferences: Option<(Entity<Preferences>, Option<FocusHandle>, Subscription)>,
     pub(crate) folder: PathBuf,
@@ -197,6 +204,7 @@ pub struct Workspace {
     picker: Option<OpenPicker>,
     pub(crate) panels: Panels,
     pub(crate) sidebar: Sidebar,
+    pub(crate) searching: Searching,
     /// Files that were copied or cut in the tree.
     carried: Option<Carried>,
     pub(crate) assistant: Assistant,
@@ -234,9 +242,12 @@ impl Workspace {
         let find = FindBar::new(cx);
         let assistant = Assistant::new(cx);
         let sidebar = Sidebar::new(window, cx);
+        let searching = Searching::new(window, cx);
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.refresh_viewers(window, cx);
+            } else {
+                this.save_when_leaving(cx);
             }
         });
         let mut workspace = Workspace {
@@ -253,6 +264,7 @@ impl Workspace {
             settings_file: None,
             pythons: Default::default(),
             settings: Settings::default(),
+            saving_soon: None,
             preferences: None,
             folder,
             find,
@@ -260,6 +272,7 @@ impl Workspace {
             picker: None,
             panels: Panels::default(),
             sidebar,
+            searching,
             carried: None,
             assistant,
             remote: Remote::default(),

@@ -1,5 +1,6 @@
 //! The bar at the bottom.
 
+use editor::Editor;
 use gpui::{Context, IntoElement, div, prelude::*, px};
 
 use super::{Place, Workspace, options::ZOOM_STEP};
@@ -10,16 +11,40 @@ use crate::{
     viewer::Viewer,
 };
 
+/// How much is selected, if anything is.
+fn selected(editor: &Editor) -> String {
+    let text = editor.snapshot();
+    let ranges = editor.selections().iter().map(|s| s.range());
+    let letters: usize =
+        ranges.map(|r| text.rope().byte_to_char(r.end) - text.rope().byte_to_char(r.start)).sum();
+    match (editor.selections().len(), letters) {
+        (1, 0) => String::new(),
+        (1, letters) => format!(" ({letters} selected)"),
+        (cursors, 0) => format!(" ({cursors} cursors)"),
+        (cursors, letters) => format!(" ({cursors} cursors, {letters} selected)"),
+    }
+}
+
+/// How the text is indented, and how its lines end.
+fn format(editor: &Editor) -> String {
+    let kind = if editor.uses_tabs { "Tabs" } else { "Spaces" };
+    let breaks = if editor.line_break() == "\n" { "LF" } else { "CRLF" };
+    format!("{kind}: {}   {breaks}", editor.tab_size)
+}
+
 impl Workspace {
     pub(super) fn status(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (position, errors, warnings, message) = self.editor().update(cx, |e, _| {
+        let (position, selected, format, errors, warnings, message) = self.editor().update(cx, |e, _| {
             (
                 e.editor().position(),
+                selected(e.editor()),
+                format(e.editor()),
                 e.count(Severity::Error),
                 e.count(Severity::Warning),
                 e.message_at_cursor(),
             )
         });
+        let mut shown_format = None;
         let (kind, place) = match (&self.tab().file, self.active_viewer()) {
             (Place::Viewed(viewed), Some(viewer)) => {
                 let viewer = viewer.read(cx);
@@ -30,7 +55,8 @@ impl Workspace {
                 (self.helper_name().unwrap_or_default(), viewer.read(cx).place())
             }
             _ => {
-                let place = format!("Ln {}, Col {}", position.line + 1, position.column + 1);
+                let place = format!("Ln {}, Col {}{selected}", position.line + 1, position.column + 1);
+                shown_format = Some(format);
                 (self.tab().language.to_owned(), place)
             }
         };
@@ -79,6 +105,7 @@ impl Workspace {
             .child(div().id("language").cursor_pointer().child(kind).on_click(
                 cx.listener(|this, _, window, cx| this.change_language(&ChangeLanguage, window, cx)),
             ))
+            .children(shown_format)
             .child(place)
             .children(self.render_zoom(cx))
     }

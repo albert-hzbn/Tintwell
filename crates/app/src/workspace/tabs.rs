@@ -30,9 +30,7 @@ impl Workspace {
         self.next_id += 1;
         let editor = cx.new(|cx| EditorView::new(Editor::new(Buffer::new(text)), cx));
         editor.update(cx, |e, cx| {
-            e.line_numbers = self.settings.line_numbers;
-            e.word_wrap = self.settings.word_wrap;
-            e.set_tab_size(self.settings.tab_size);
+            self.settings.apply_to(e);
             e.set_zoom(self.zoom, cx);
         });
         let changes = cx.subscribe_in(&editor, window, move |this, _, event, window, cx| match event {
@@ -40,6 +38,7 @@ impl Workspace {
                 let Some(index) = this.index(id) else { return };
                 this.tabs[index].update_dirty(cx);
                 this.text_changed(id, cx);
+                this.save_soon(id, cx);
                 if index == this.active {
                     this.refresh_matches(cx);
                 }
@@ -94,6 +93,7 @@ impl Workspace {
             helper: None,
             saved,
             dirty,
+            cannot_save: false,
             _changes: changes,
         });
         if let Some(path) = self.tabs[self.tabs.len() - 1].path().map(PathBuf::from) {

@@ -366,3 +366,88 @@ fn searching_and_replacing() {
     e.undo();
     assert_eq!(e.buffer().text(), "a=1\nb=2", "replacing everything is one step");
 }
+
+/// Types letters one by one, with pairs and indentation as in a file of code.
+fn typed(keys: &'static str) -> impl Fn(&mut Editor) {
+    move |e| {
+        e.typing = Typing { close_pairs: true, indent_more: true, quotes: "\"'", colon_opens: true };
+        for key in keys.chars() {
+            match key {
+                '\n' => drop(e.new_line()),
+                '<' => drop(e.backspace()),
+                key => drop(e.type_text(&key.to_string())),
+            }
+        }
+    }
+}
+
+#[test]
+fn brackets_and_quotes_come_in_pairs() {
+    check("|", typed("f(a[1"), "f(a[1|])");
+    check("|", typed("f(a[1])"), "f(a[1])|");
+    check("|", typed("f(<"), "f|");
+    check("|", typed("x = \"a\""), "x = \"a\"|");
+    // Not where they would be in the way.
+    check("|word", typed("("), "(|word");
+    check("|", typed("don't"), "don't|");
+    check("a|)", typed(")"), "a)|)");
+    check("(|)", typed("<"), "|)");
+    // Around what is selected, and with several cursors.
+    check("[ab| c", typed("("), "([ab|) c");
+    check("|ab] c", typed("\""), "\"|ab]\" c");
+    check("[a| [b|", typed("("), "([a|) ([b|)");
+    check("|\n|", typed("(x)"), "(x)|\n(x)|");
+    check("|", |e| drop(e.type_text("(")), "(|");
+    let mut e = editor("a|");
+    typed("(b")(&mut e);
+    e.undo();
+    e.undo();
+    assert_eq!(e.buffer().text(), "a");
+}
+
+#[test]
+fn new_lines_after_brackets_go_deeper() {
+    check("  f(|)", typed("\nx"), "  f(\n      x|\n  )");
+    check("if a {|", typed("\n"), "if a {\n    |");
+    check("def f():|", typed("\n"), "def f():\n    |");
+    check("  a|", typed("\n"), "  a\n  |");
+    check("a {|", edits(Editor::new_line), "a {\n|");
+    check("a {|}\r\n", |e| (e.uses_tabs = true, typed("\n")(e)).1, "a {\r\n\t|\r\n}\r\n");
+}
+
+#[test]
+fn tabs_or_spaces() {
+    let of = |text: &str| Indentation::of(&Buffer::new(text).snapshot());
+    assert_eq!(of("a\n\tb\n\n\t\tc"), Some(Indentation::Tabs));
+    assert_eq!(of("a\n  b\n    c\n  d\n"), Some(Indentation::Spaces(2)));
+    assert_eq!(of("/*\n * x\n */\na\n    b\n\n    c\nd"), Some(Indentation::Spaces(4)));
+    assert_eq!(of("a\nb\n"), None);
+    check("|a", |e| (e.uses_tabs = true, drop(e.indent())).1, "\t|a");
+    check("[a\nb|", |e| (e.uses_tabs = true, drop(e.indent())).1, "\t[a\n\tb|");
+    check("\ta\n      b|", edits(|e| e.convert_indentation(false)), "    a\n      b|");
+    check("\ta\n      b|", edits(|e| e.convert_indentation(true)), "\ta\n\t  b|");
+}
+
+#[test]
+fn sorting_and_cleaning_up() {
+    check("b|\nC\na\n", edits(|e| e.sort_lines(false)), "|a\nb\nC\n");
+    check("x\n[b\na\nc|\nd", edits(|e| e.sort_lines(true)), "x\n[c\nb\na|\nd");
+    check("a\nb\na\nb\nc|", edits(Editor::remove_duplicate_lines), "|a\nb\nc");
+    check("[a\na|\nx\n[b\nb|\ny", edits(Editor::remove_duplicate_lines), "[a|\nx\n[b|\ny");
+    check("the o|ld man's", edits(|e| e.transform(title_case)), "the O|ld man's");
+    assert_eq!(title_case("the OLD man's-hat"), "The Old Man's-Hat");
+    check("a|\nb\n", edits(Editor::switch_line_breaks), "a|\r\nb\r\n");
+    check("a\r\nb|\r\n", edits(Editor::switch_line_breaks), "a\nb|\n");
+    check("a  \nb|", edits(|e| e.tidy(true, true)), "a\nb|\n");
+    check("a\n  |", edits(|e| e.tidy(true, true)), "a\n|");
+    check("|a \n", edits(|e| e.tidy(false, true)), "|a \n");
+    check("|", edits(|e| e.tidy(true, true)), "|");
+}
+
+#[test]
+fn the_partner_of_a_bracket() {
+    assert_eq!(editor("f|(a{1})").bracket_pair(), Some((1, 6)));
+    assert_eq!(editor("f(a{1}|)").bracket_pair(), Some((6, 1)));
+    assert_eq!(editor("f(a|{1)").bracket_pair(), None);
+    assert_eq!(editor("[(|)").bracket_pair(), None, "something is selected");
+}

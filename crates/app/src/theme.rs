@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use gpui::{Font, Pixels, Rgba, font, px, rgba};
+use gpui::{Font, FontFeatures, Pixels, Rgba, font, px, rgba};
 use syntax::Kind;
 
 use crate::{problem::Severity, themes::THEMES};
@@ -23,13 +23,24 @@ pub struct Fonts {
     pub size: f32,
     /// For everything around them.
     pub window_size: f32,
+    /// The height of a line, in sizes of its letters.
+    pub line_height: f32,
+    /// Letters such as `->` may be drawn as one, if the font can do that.
+    pub ligatures: bool,
 }
 
 const WINDOW_FONT_SIZE: f32 = 14.;
+pub const LINE_HEIGHT: f32 = 22. / 15.;
 
 impl Default for Fonts {
     fn default() -> Self {
-        Fonts { family: FONT.into(), size: 15., window_size: WINDOW_FONT_SIZE }
+        Fonts {
+            family: FONT.into(),
+            size: 15.,
+            window_size: WINDOW_FONT_SIZE,
+            line_height: LINE_HEIGHT,
+            ligatures: true,
+        }
     }
 }
 
@@ -43,7 +54,16 @@ fn fonts<T>(read: impl FnOnce(&Fonts) -> T) -> T {
 
 /// The font for code.
 pub fn code_font() -> Font {
-    font(fonts(|f| f.family.clone()))
+    let (family, ligatures) = fonts(|f| (f.family.clone(), f.ligatures));
+    let mut font = font(family);
+    if !ligatures {
+        font.features = FontFeatures::disable_ligatures();
+    }
+    font
+}
+
+pub fn line_height() -> f32 {
+    fonts(|f| f.line_height)
 }
 
 pub fn font_size() -> f32 {

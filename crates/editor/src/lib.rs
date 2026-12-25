@@ -5,10 +5,14 @@ mod display;
 mod editor;
 mod lines;
 mod motion;
+mod pairs;
 mod search;
+mod tidy;
 
 pub use display::DisplayLine;
 pub use editor::{Editor, Selection};
 pub use lines::{Comments, Side};
 pub use motion::Motion;
+pub use pairs::Typing;
 pub use search::{Query, SearchOptions};
+pub use tidy::{Indentation, title_case};

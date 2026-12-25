@@ -235,6 +235,18 @@ pub fn comments(language: &str) -> Comments {
     Comments { line, block }
 }
 
+/// The quotes that come in pairs. In words and in names such as `'a`, one stands alone.
+pub fn quotes(language: &str) -> &'static str {
+    match language {
+        "plaintext" | "csv" | "diff" | "git-commit" | "ignore" | "viml" => "",
+        "bibtex" | "clojure" | "haskell" | "latex" | "lisp" | "ocaml" | "rust" | "typst" => "\"",
+        "markdown" => "`",
+        "go" | "javascript" | "javascriptreact" | "shellscript" | "svelte" | "typescript"
+        | "typescriptreact" | "vue" => "\"'`",
+        _ => "\"'",
+    }
+}
+
 /// VS Code's language id for a file.
 pub fn language(path: &Path) -> &'static str {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();

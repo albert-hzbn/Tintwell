@@ -216,7 +216,7 @@ fn all_hosts_are_in_one_file() {
     // Edit goes to the host in the file, and what is changed there counts.
     t.keys("down ctrl-e");
     assert_eq!(line(&mut t), "\"name\": \"gate\",");
-    t.keys("end shift-home");
+    t.keys("end shift-home delete");
     t.type_text("\"name\": \"door\",");
     // Nothing is added to a file with unsaved changes.
     t.keys("ctrl-alt-a");

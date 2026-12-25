@@ -38,7 +38,11 @@ impl Query {
 
     /// Finds non-empty matches in order, at most `limit`.
     pub fn find_all(&self, text: &Snapshot, limit: usize) -> Vec<Range<usize>> {
-        let content = text.text();
+        self.find_in(&text.text(), limit)
+    }
+
+    /// The same in a text that is in no editor.
+    pub fn find_in(&self, content: &str, limit: usize) -> Vec<Range<usize>> {
         let is_word = |c: char| c.is_alphanumeric() || c == '_';
         // Checked here rather than with \b, which would never match next to a symbol.
         let whole = |r: &Range<usize>| {
@@ -49,7 +53,7 @@ impl Query {
             edge(content[..r.start].chars().next_back(), found.chars().next())
                 && edge(content[r.end..].chars().next(), found.chars().next_back())
         };
-        let ranges = self.regex.find_iter(&content).map(|m| m.range());
+        let ranges = self.regex.find_iter(content).map(|m| m.range());
         ranges.filter(|r| !r.is_empty() && (!self.options.word || whole(r))).take(limit).collect()
     }
 
