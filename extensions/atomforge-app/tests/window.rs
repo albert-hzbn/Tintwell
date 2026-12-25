@@ -55,8 +55,8 @@ fn is_unsaved(t: &mut Test) -> bool {
     t.titles().last().unwrap().ends_with('•')
 }
 
-/// Drags the mouse over the structure, as slowly as a hand does.
-fn turn(t: &mut Test) {
+/// Drags the mouse over the structure. `pause` is how many milliseconds pass between its steps.
+fn turn(t: &mut Test, pause: u128) {
     let (button, modifiers) = (gpui::MouseButton::Left, gpui::Modifiers::default());
     let place =
         |step: usize| gpui::point(gpui::px(450. + step as f32 * 12.), gpui::px(400. + step as f32 * 7.));
@@ -76,7 +76,7 @@ fn turn(t: &mut Test) {
             modifiers,
         }));
         let start = std::time::Instant::now();
-        t.wait("a frame", |_| start.elapsed().as_millis() > 60);
+        t.wait("a frame", |_| start.elapsed().as_millis() >= pause);
     }
     t.event(PlatformInput::MouseUp(gpui::MouseUpEvent {
         button,
@@ -195,13 +195,17 @@ fn keys_edit_the_structure_and_closing_asks_about_it() {
 fn the_mouse_turns_the_view_and_opens_menus() {
     let mut t = with_example("atomforge-mouse", "cu_ni_alloy.cif");
     let first = structure(&mut t);
-    turn(&mut t);
+    turn(&mut t, 60);
     let turned = structure(&mut t);
     assert!(differ(&first, &turned) > 20_000);
+    // All of it comes in one frame, as on slow computers.
+    turn(&mut t, 0);
+    let quickly = structure(&mut t);
+    assert!(differ(&turned, &quickly) > 20_000, "a quick drag");
     t.wheel((450., 400.), 120., false);
     settle(&mut t);
     let zoomed = structure(&mut t);
-    assert!(differ(&turned, &zoomed) > 20_000);
+    assert!(differ(&quickly, &zoomed) > 20_000);
     t.click_at(98., 86.);
     settle(&mut t);
     assert!(differ(&zoomed, &structure(&mut t)) > 2_000, "the menu");
@@ -213,7 +217,7 @@ fn the_mouse_turns_the_view_and_opens_menus() {
 fn a_hidden_tab_rests_and_comes_back_as_it_was() {
     let mut t = with_example("atomforge-hidden", "cu_fcc.cif");
     let first = structure(&mut t);
-    turn(&mut t);
+    turn(&mut t, 60);
     let before = structure(&mut t);
     assert!(differ(&first, &before) > 20_000);
     t.keys("ctrl-pageup");

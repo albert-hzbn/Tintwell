@@ -62,6 +62,17 @@ impl Hands {
         Hands { is_focused, ..Default::default() }
     }
 
+    /// Whether the program has to see what came before first. When frames take long, a whole drag may come in one, and
+    /// egui forgets how far the mouse went if a button changes in the same frame.
+    pub fn needs_frame(&self, input: &Input, raw: &egui::RawInput) -> bool {
+        let has = |is: fn(&Event) -> bool| raw.events.iter().any(is);
+        match input {
+            Input::Move { .. } => has(|event| matches!(event, Event::PointerButton { pressed: true, .. })),
+            Input::Button { down: false, .. } => has(|event| matches!(event, Event::PointerMoved(_))),
+            _ => false,
+        }
+    }
+
     /// Adds an event to what the program gets in the next frame. Places are in pixels.
     pub fn take(&mut self, input: Input, pixels_per_point: f32, raw: &mut egui::RawInput) {
         let events = &mut raw.events;
@@ -157,6 +168,23 @@ mod tests {
         use Key::*;
         assert_eq!(known, [A, Enter, Escape, Delete, Space, PageUp, F5, F12, Num7, Plus, ArrowUp, Insert]);
         assert_eq!((key("é"), key("")), (None, None));
+    }
+
+    #[test]
+    fn a_quick_drag_has_a_frame_for_each_part() {
+        let (mut hands, mut raw) = (Hands::new(true), egui::RawInput::default());
+        let to = |x| Input::Move { x, y: 0. };
+        let button = |down| Input::Button { button: 0, down };
+        let mut frames = vec![];
+        for input in [to(1.), button(true), to(2.), to(3.), button(false), button(true), button(false)] {
+            let needs = hands.needs_frame(&input, &raw);
+            if needs {
+                raw.events.clear();
+            }
+            frames.push(needs);
+            hands.take(input, 1., &mut raw);
+        }
+        assert_eq!(frames, [false, false, true, false, true, false, false]);
     }
 
     #[test]

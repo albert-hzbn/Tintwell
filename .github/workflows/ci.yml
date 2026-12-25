@@ -36,6 +36,7 @@ jobs:
           mkdir -p target/debug/extensions/pdf-reader
           cp extensions/pdf-reader/extension.json target/debug/pdf-reader target/debug/extensions/pdf-reader/
       - run: cargo test -p atomforge-app --test window -- --ignored --test-threads=2
+      - run: cargo test --manifest-path extensions/atomforge-app/eframe/Cargo.toml --target-dir target/eframe
   windows-core:
     runs-on: windows-latest
     steps:

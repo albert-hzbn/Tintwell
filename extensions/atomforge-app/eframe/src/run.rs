@@ -192,7 +192,12 @@ impl Stage<'_> {
         let is_due = self.rest().is_some_and(|rest| rest.is_zero());
         let has_events = !events.is_empty();
         let pixels_per_point = self.scale * self.ctx.zoom_factor();
-        events.into_iter().for_each(|input| self.hands.take(input, pixels_per_point, &mut self.raw));
+        for input in events {
+            if self.hands.needs_frame(&input, &self.raw) {
+                self.play(false);
+            }
+            self.hands.take(input, pixels_per_point, &mut self.raw);
+        }
         let mut pixels = vec![];
         if is_new || is_due || again || has_events || self.is_stale {
             let drawn = self.play(true).unwrap_or_default();
