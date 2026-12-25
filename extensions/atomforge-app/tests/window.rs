@@ -45,10 +45,19 @@ fn with_example(name: &str, file: &str) -> Test {
     t
 }
 
-/// Waits until the picture stays the same.
+/// Waits until AtomForge has shown what came of the last keys and clicks, however slow it is.
 fn settle(t: &mut Test) {
     let start = std::time::Instant::now();
-    t.wait("a moment", |_| start.elapsed().as_millis() > 700);
+    let frames = |t: &mut Test| t.view(|v| v.frames()).flatten();
+    let (mut last, mut new) = (frames(t), 0);
+    t.wait("a moment", |t| {
+        let now = frames(t);
+        new += usize::from(now != last);
+        last = now;
+        // One may have been on its way before, the next gets the keys, and the one after it shows what they did.
+        // A hidden or closed AtomForge makes none.
+        start.elapsed().as_millis() > 700 && (new >= 3 || now.is_none())
+    });
 }
 
 fn is_unsaved(t: &mut Test) -> bool {

@@ -40,6 +40,8 @@ pub(super) struct Program {
     is_inside: bool,
     cursor: CursorStyle,
     is_unsaved: bool,
+    /// How many times it has answered.
+    frames: usize,
 }
 
 fn number(button: MouseButton) -> u8 {
@@ -111,6 +113,11 @@ impl Viewer {
     /// Whether a program with controls of its own is shown.
     pub fn is_program(&self) -> bool {
         self.program.is_some()
+    }
+
+    /// How many frames the program has made, while it is on the screen.
+    pub fn frames(&self) -> Option<usize> {
+        self.program.as_ref().filter(|program| program.is_on_screen).map(|program| program.frames)
     }
 
     /// Whether the program has something that would be lost without saving.
@@ -229,6 +236,7 @@ impl Viewer {
         }
         shown.into_iter().for_each(|what| cx.emit(ViewerEvent::ShowElsewhere(what)));
         let Some(program) = &mut self.program else { return };
+        program.frames += 1;
         if std::mem::replace(&mut program.is_unsaved, unsaved) != unsaved {
             cx.emit(ViewerEvent::Unsaved(unsaved));
         }
