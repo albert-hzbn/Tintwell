@@ -35,7 +35,16 @@ jobs:
           cargo build -p pdf-reader
           mkdir -p target/debug/extensions/pdf-reader
           cp extensions/pdf-reader/extension.json target/debug/pdf-reader target/debug/extensions/pdf-reader/
-      - run: cargo test -p atomforge-app --test window -- --ignored --test-threads=2
+      - run: |
+          mkdir -p target/screenshots
+          SCREENSHOTS=$PWD/target/screenshots cargo test -p atomforge-app --test window -- --ignored --test-threads=2
+      # They show what was different here.
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: atomforge-screenshots
+          path: target/screenshots
+          if-no-files-found: ignore
       - run: cargo test --manifest-path extensions/atomforge-app/eframe/Cargo.toml --target-dir target/eframe
   windows-core:
     runs-on: windows-latest

@@ -197,11 +197,13 @@ fn the_mouse_turns_the_view_and_opens_menus() {
     let first = structure(&mut t);
     turn(&mut t, 60);
     let turned = structure(&mut t);
-    assert!(differ(&first, &turned) > 20_000);
+    let pixels = differ(&first, &turned);
+    assert!(pixels > 20_000, "a slow drag changed {pixels} pixels");
     // All of it comes in one frame, as on slow computers.
     turn(&mut t, 0);
     let quickly = structure(&mut t);
-    assert!(differ(&turned, &quickly) > 20_000, "a quick drag");
+    let pixels = differ(&turned, &quickly);
+    assert!(pixels > 20_000, "a quick drag changed {pixels} pixels");
     t.wheel((450., 400.), 120., false);
     settle(&mut t);
     let zoomed = structure(&mut t);
