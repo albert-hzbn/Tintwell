@@ -81,9 +81,9 @@ file that one of them can show offers to add it. So far there are nine:
   Nothing runs before you ask for it. "Show as Text" at the lower right shows the file itself.
 - **AtomForge** is [the whole program](https://github.com/albert-hzbn/AtomForge) in a tab, to build, edit and analyse structures,
   with its own menus, shortcuts and dialogs. "Open in AtomForge" shows a CIF, POSCAR, XYZ or other structure in it, and CHGCAR
-  and Cube files open in its workspace for charge densities. `.afproject` files open in it directly, and File > New from Extension
+  and Cube files open in its workspace for charge densities, and XDATCAR files in its playback. `.afproject` files open in it directly, and File > New from Extension
   starts an empty project. A dot in the tab stands for unsaved changes, and `Ctrl+S` saves them. While it has the keyboard, it gets
-  most shortcuts; `Ctrl+Shift+P` still opens the commands of the editor. Its manual opens in a tab with the PDF
+  most shortcuts; `Ctrl+Shift+P` still opens the commands of the editor. With View > Theme > Match the system it is as light or dark as the editor. Its manual opens in a tab with the PDF
   Reader. For a file on an SSH host, its dialogs show the folders of
   that host too, under its name. What you open there is copied here, what you save goes back, and the dot stays until it is there.
 

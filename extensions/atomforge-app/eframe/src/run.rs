@@ -10,7 +10,7 @@ use std::{
 };
 
 use egui::{
-    ColorImage, CursorIcon, FullOutput, OutputCommand, RawInput, ScreenshotCallback, ViewportCommand,
+    ColorImage, CursorIcon, FullOutput, OutputCommand, RawInput, ScreenshotCallback, Theme, ViewportCommand,
 };
 use egui_wgpu::{RenderState, RendererOptions, WgpuSetup, wgpu};
 use extension::program::{Drive, Driven};
@@ -45,6 +45,8 @@ struct Stage<'a> {
     raw: RawInput,
     size: [u32; 2],
     scale: f32,
+    /// That of the editor, which stands for the one of the system.
+    theme: Option<Theme>,
     start: Instant,
     /// When the program wants its next frame, which other threads may say too.
     next: Arc<Mutex<Option<Instant>>>,
@@ -92,6 +94,7 @@ pub fn run_native(_name: &str, options: NativeOptions, create: AppCreator<'_>) -
         raw: RawInput::default(),
         size: ALONE,
         scale: 1.,
+        theme: None,
         start: Instant::now(),
         next,
         title: String::new(),
@@ -177,13 +180,15 @@ impl Stage<'_> {
     }
 
     fn answer(&mut self, drive: Drive, audience: &mut Audience) -> io::Result<()> {
-        let Drive { width, height, scale, again, events, .. } = drive;
+        let Drive { width, height, scale, again, dark, events, .. } = drive;
         let size = [width, height].map(|side| side.clamp(1, 8192));
         let scale = if scale.is_finite() { scale.clamp(0.5, 8.) } else { 1. };
-        let is_new = size != self.size || scale != self.scale;
-        if is_new {
+        let is_resized = size != self.size || scale != self.scale;
+        if is_resized {
             self.resize(size, scale);
         }
+        let theme = dark.map(|dark| if dark { Theme::Dark } else { Theme::Light });
+        let is_new = is_resized || std::mem::replace(&mut self.theme, theme) != theme;
         let is_due = self.rest().is_some_and(|rest| rest.is_zero());
         let has_events = !events.is_empty();
         let pixels_per_point = self.scale * self.ctx.zoom_factor();
@@ -229,6 +234,7 @@ impl Stage<'_> {
         raw.screen_rect = Some(screen);
         raw.max_texture_side = Some(self.frame.state.device.limits().max_texture_dimension_2d as usize);
         raw.focused = self.hands.is_focused;
+        raw.system_theme = self.theme;
         let window = raw.viewports.entry(raw.viewport_id).or_default();
         window.native_pixels_per_point = Some(self.scale);
         window.inner_rect = Some(screen);

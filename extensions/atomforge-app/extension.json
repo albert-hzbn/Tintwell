@@ -10,7 +10,7 @@
     "cif", "xyz", "extxyz", "pdb", "sdf", "mol", "mol2", "vasp", "pwi", "gjf", "gen", "cell", "lmp", "data", "dump",
     "lammpstrj", "cube", "cub", "xsf", "afcloud"
   ],
-  "preview_names": ["poscar", "contcar", "chgcar", "chg", "aeccar0", "aeccar2", "parchg", "locpot", "elfcar"],
+  "preview_names": ["poscar", "contcar", "chgcar", "chg", "aeccar0", "aeccar2", "parchg", "locpot", "elfcar", "xdatcar"],
   "preview_label": "Open in AtomForge",
   "creates": [{ "name": "AtomForge project", "file": "Untitled.afproject" }]
 }

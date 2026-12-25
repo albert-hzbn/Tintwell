@@ -74,7 +74,7 @@ Last checked 2026-12-24, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
 - **AtomForge:** the whole program, built from its source at a fixed commit, drawn off-screen and shown in a tab. All 41 of its own scripts
   that press its buttons pass this way; the one for its tutorial needs a CHGCAR that its source lacks, and got one of its test files. In the
   editor's window, tests with the real program cover the mouse, keys, typing, copying, undo, saving, the question before closing, projects,
-  charge densities, its manual, quitting, and files on a host, also from its
+  charge densities, trajectories, its theme, its manual, quitting, and files on a host, also from its
   own dialogs, with an imitation of `ssh`. On an 8-core laptop, a window of 1800 by 1100
   pixels takes about 50 ms a picture while a small structure turns, and 140 MB. It uses no processor time while nothing changes.
 
@@ -126,7 +126,7 @@ What to keep in mind:
 
 - Nine crates, a test kit and nine extensions. No file has more than 700 lines, apart from the generated themes, and each says
   what it is for. A test checks that, and that the documents name only files that exist.
-- 298 tests ran on Linux with `tools/check.sh`, 90 of them in the real window without a display. Another 23 need a
+- 298 tests ran on Linux with `tools/check.sh`, 90 of them in the real window without a display. Another 25 need a
   server, a model, files or AtomForge, and are run by hand.
 - On 23 December 2026 the large files were split by topic, and the two test kits became one. What the editor does was not
   meant to change, and all tests from before still pass.

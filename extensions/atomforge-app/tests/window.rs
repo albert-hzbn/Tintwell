@@ -263,6 +263,46 @@ fn volumes_open_in_the_electronic_workspace() {
 
 #[test]
 #[ignore = "needs AtomForge"]
+fn trajectories_of_vasp_open_in_the_playback() {
+    let mut t = with_atomforge("atomforge-steps");
+    let file = package().join("../../AtomForge-3bf62cb71801b3b6e2fb29e919935cfe7852d3c9");
+    std::fs::copy(file.join("rust/tests/fixtures/science/XDATCAR"), t.folder.join("XDATCAR")).unwrap();
+    t.open("XDATCAR");
+    t.keys("ctrl-shift-v");
+    t.wait_for_pages();
+    settle(&mut t);
+    // The bar is full at the last of its two frames.
+    let is_full = |t: &mut Test| {
+        let picture = t.screenshot();
+        let scale = picture.width() / 900;
+        let [red, _, blue, _] = picture.get_pixel(650 * scale, 171 * scale).0;
+        blue > red.saturating_add(50)
+    };
+    assert!(!is_full(&mut t));
+    t.click_at(488., 133.);
+    settle(&mut t);
+    assert!(is_full(&mut t), "the last frame");
+}
+
+#[test]
+#[ignore = "needs AtomForge"]
+fn it_can_look_like_the_editor() {
+    let mut t = with_example("atomforge-theme", "cu_fcc.cif");
+    let light = |t: &mut Test| {
+        let picture = t.screenshot();
+        let bars = image::imageops::crop_imm(&picture, picture.width() / 2, 130, 200, 10).to_image();
+        bars.pixels().map(|pixel| pixel.0[..3].iter().map(|c| *c as usize).sum::<usize>()).sum::<usize>()
+    };
+    run(&mut t, "match the system theme");
+    let dark = light(&mut t);
+    app::theme::set_current(app::theme::find("Light Modern").unwrap());
+    settle(&mut t);
+    let bright = light(&mut t);
+    assert!(bright > dark * 3, "{bright} after {dark}");
+}
+
+#[test]
+#[ignore = "needs AtomForge"]
 fn projects_are_saved_and_opened_again() {
     let mut t = with_example("atomforge-project", "cu_fcc.cif");
     run(&mut t, "save project");
@@ -423,6 +463,12 @@ fn its_dialogs_open_other_files_of_the_host() {
     assert_eq!(atoms_in(&far.join("other.cif")), 3);
     assert!(host.join("linked").is_symlink(), "the link stays");
     assert_eq!(atoms(&t, "host/cu_fcc.cif"), 4, "and so does the first file");
+    // The copies go away with the tab, so they are not offered later.
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let recent = std::fs::read_to_string(home.join(".atomforge_recent_files.txt")).unwrap_or_default();
+    assert!(
+        !recent.lines().any(|path| copy.parent().is_some_and(|top| path.contains(top.to_str().unwrap())))
+    );
 }
 
 #[test]

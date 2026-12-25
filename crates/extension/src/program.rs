@@ -29,6 +29,9 @@ pub struct Drive {
     /// Whether to send the pixels even if they are the same as before, as the editor has them no more.
     #[serde(default)]
     pub again: bool,
+    /// Whether the editor is dark, for programs that can look like what is around them.
+    #[serde(default)]
+    pub dark: Option<bool>,
     /// What the user did since the last frame, in this order.
     #[serde(default)]
     pub events: Vec<Input>,

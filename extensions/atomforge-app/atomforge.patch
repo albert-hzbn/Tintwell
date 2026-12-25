@@ -1,9 +1,21 @@
 --- a/rust/crates/af-app/src/app.rs
 +++ b/rust/crates/af-app/src/app.rs
-@@ -261,6 +261,19 @@
+@@ -254,6 +254,10 @@
+     }
+ 
+     fn remember(&mut self, path: &str) {
++        // Copies from a host go away with the tab.
++        if eframe::host().is_some_and(|host| std::path::Path::new(path).starts_with(host)) {
++            return;
++        }
+         self.recent.retain(|p| p != path);
+         self.recent.insert(0, path.to_string());
+         self.recent.truncate(5);
+@@ -261,8 +265,27 @@
      }
  
      pub fn open_path(&mut self, path: &str) {
+-        // Large datasets open as atom clouds (converted in the background first).
 +        if path.to_ascii_lowercase().ends_with(".afproject") {
 +            self.open_project(path);
 +            self.remember(path);
@@ -17,10 +29,18 @@
 +                return;
 +            }
 +        }
-         // Large datasets open as atom clouds (converted in the background first).
          let p = std::path::Path::new(path);
++        // Trajectories of VASP open in the playback, as nothing else reads them.
++        if p.file_name().is_some_and(|n| n.to_string_lossy().to_ascii_uppercase().starts_with("XDATCAR")) {
++            self.trajectory.open = true;
++            self.trajectory.load(path);
++            return;
++        }
++        // Large datasets open as atom clouds (converted in the background first).
          if crate::large_data::opens_as_cloud(p) {
-@@ -3029,10 +3042,16 @@
+             if af_cloud::is_cloud_file(p) {
+                 self.open_cloud(path);
+@@ -3029,10 +3052,16 @@
          self.drop_files(dropped);
          self.shortcuts(&ctx);
          let title = match self.doc() {
@@ -39,7 +59,7 @@
          let bars = crate::theme::palette(self.dark);
          let bar = |margin: egui::Margin| egui::Frame::new().fill(bars.menu_bar).inner_margin(margin);
          egui::Panel::top("menu").frame(bar(egui::Margin::symmetric(10, 2)).stroke(egui::Stroke::new(1.0, bars.separator))).show(root, |ui| self.menus(ui));
-@@ -4373,6 +4392,13 @@
+@@ -4373,6 +4402,13 @@
      }
  }
  

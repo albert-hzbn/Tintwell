@@ -14,6 +14,7 @@ use gpui::{
 };
 
 use super::{Viewer, ViewerEvent};
+use crate::theme;
 
 /// How many lines a step of the wheel has, and a line in pixels for wheels without steps.
 const LINES: f32 = 3.;
@@ -175,7 +176,8 @@ impl Viewer {
         let (width, height) = program.size;
         let events = std::mem::take(&mut program.waiting);
         let scale = program.scale;
-        let drive = Drive { width, height, scale, again: again || !is_fit, events, got: None };
+        let dark = Some(!theme::current().light);
+        let drive = Drive { width, height, scale, again: again || !is_fit, dark, events, got: None };
         let answer = self.ask(Ask::Drive(drive));
         let fetch = self.far.as_ref().map(|far| far.fetch.clone());
         let opening = self.opening;
