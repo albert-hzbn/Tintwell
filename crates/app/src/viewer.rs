@@ -107,6 +107,17 @@ struct Picture {
 /// from there. This may take long.
 pub type Fetch = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 
+/// Where a copy of a file comes from.
+#[derive(Clone)]
+pub struct Far {
+    /// What is in the same folder there.
+    pub names: Vec<String>,
+    /// For a program with dialogs of its own, whole paths of the copy get what they stand for.
+    pub fetch: Fetch,
+    /// The folder here that stands for the whole host.
+    pub top: Option<PathBuf>,
+}
+
 /// Whether a path leads from a folder to something in it.
 fn leads_inside(path: &str) -> bool {
     let mut parts = std::path::Path::new(path).components().peekable();
@@ -153,8 +164,7 @@ pub struct Viewer {
     /// Who waits until the text has everything that was typed.
     waiting: Vec<oneshot::Sender<()>>,
     turned: Turned,
-    /// For a copy from another computer: what is in the same folder there, and how to get it.
-    beside: Option<(Vec<String>, Fetch)>,
+    far: Option<Far>,
     /// Where the mouse has dragged the picture to.
     pan: Option<Point<Pixels>>,
     /// Where each page starts, in points from the top of the first.
@@ -247,7 +257,7 @@ impl Viewer {
             about: String::new(),
             waiting: vec![],
             turned: Turned { turn: STRAIGHT, shift: [0.; 2], step: None, chosen: vec![], slider: 0.5 },
-            beside: None,
+            far: None,
             pan: None,
             starts: vec![],
             height: 0.,
@@ -275,8 +285,9 @@ impl Viewer {
         let document = process.new_document();
         self.process = Some((process, document));
         let password = self.password.read(cx).text();
-        let beside = self.beside.as_ref().map(|(names, _)| names.clone());
-        let ask = Ask::Open { path: self.path.clone(), password: password.clone(), beside };
+        let (beside, top) = self.far.clone().map(|far| (far.names, far.top)).unzip();
+        let ask =
+            Ask::Open { path: self.path.clone(), password: password.clone(), beside, top: top.flatten() };
         let answer = self.ask_with_files(ask, cx);
         let opening = self.opening;
         cx.spawn_in(window, async move |this, cx| {
@@ -391,15 +402,15 @@ impl Viewer {
         !self.is_program() && now.is_some() && now != self.changed
     }
 
-    /// For a copy from another computer: what is in the same folder there, and how to get it.
-    pub fn set_beside(&mut self, names: Vec<String>, fetch: Fetch) {
-        self.beside = Some((names, fetch));
+    /// For a copy from another computer.
+    pub fn set_far(&mut self, far: Far) {
+        self.far = Some(far);
     }
 
     /// Asks again when the extension got the files that it needs.
     fn ask_with_files(&self, ask: Ask, cx: &mut Context<Self>) -> Task<Option<Answer>> {
         let Some((process, document)) = self.process.clone() else { return Task::ready(None) };
-        let fetch = self.beside.as_ref().map(|(_, fetch)| fetch.clone());
+        let fetch = self.far.as_ref().map(|far| far.fetch.clone());
         cx.background_spawn(async move {
             let mut before = None;
             loop {

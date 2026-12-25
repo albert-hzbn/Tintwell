@@ -3,7 +3,7 @@
 use std::{
     collections::HashMap,
     fs, io,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -16,7 +16,7 @@ use gpui::{AppContext, Context, Task};
 use super::{Place, TabId, Workspace, notices::NoticeAction};
 use crate::{
     problem::Severity,
-    ssh::{ABSENT, Connection, SshError, cksum, join},
+    ssh::{ABSENT, Connection, SshError, cksum},
 };
 
 /// How often to look for files that a program has written without being told to save, such as pictures.
@@ -29,8 +29,7 @@ pub(crate) struct Copy {
 }
 
 impl Copy {
-    /// Writes the file, and returns its path too.
-    pub fn new(name: &str, content: &[u8]) -> io::Result<(Copy, PathBuf)> {
+    pub fn new() -> io::Result<Copy> {
         static COUNT: AtomicUsize = AtomicUsize::new(0);
         let time = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.subsec_nanos());
         let number = COUNT.fetch_add(1, Ordering::Relaxed);
@@ -40,10 +39,7 @@ impl Copy {
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
         // Fails if it exists, so nobody else can have prepared it.
         builder.create(&folder)?;
-        let copy = Copy { folder, is_kept: AtomicBool::new(false) };
-        let path = copy.folder.join(name);
-        fs::write(&path, content)?;
-        Ok((copy, path))
+        Ok(Copy { folder, is_kept: AtomicBool::new(false) })
     }
 }
 
@@ -71,6 +67,8 @@ struct Known {
     is_refused: bool,
     /// The checksum of what is on the host, as far as this editor knows.
     stamp: Option<String>,
+    /// Whether it only shows that there is such a file on the host. It is empty until somebody needs it.
+    is_empty: bool,
 }
 
 /// What to send.
@@ -86,11 +84,14 @@ pub(crate) enum Send {
     Over,
 }
 
-/// A copy, and the folder on a host that it belongs to.
+/// The part of a host that was needed so far, with the same folders as there.
 pub(crate) struct Home {
     copy: Copy,
+    /// The folder here that stands for the one below.
+    top: PathBuf,
+    /// The whole host, or a folder on it.
+    far: String,
     connection: Mutex<Arc<Connection>>,
-    folder: String,
     known: Mutex<HashMap<String, Known>>,
 }
 
@@ -122,21 +123,63 @@ fn is_cache(folder: &Path, name: &str) -> bool {
     of || name.ends_with(".afcloud-part") || name.ends_with(".afcloud.probe")
 }
 
+/// Names for folders here, whatever people call their hosts.
+fn plain(host: &str) -> String {
+    let is_plain = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '@');
+    let name: String = host.chars().map(|c| if is_plain(c) || c == '.' { c } else { '_' }).collect();
+    if name.contains(is_plain) { name } else { "host".into() }
+}
+
+/// Whether a host may have a file with this name, as names from there lead to files here.
+fn is_name(name: &str) -> bool {
+    let mut parts = Path::new(name).components();
+    matches!(parts.next(), Some(Component::Normal(part)) if part == name) && parts.next().is_none()
+}
+
+impl Known {
+    fn same(look: Option<Look>, content: &[u8]) -> Known {
+        Known { sent: look, seen: look, stamp: Some(cksum(content)), ..Known::default() }
+    }
+}
+
 impl Home {
-    /// `folder` is where the file is on the host, and `is_there` tells whether it is.
+    /// Copies a file of a host, or starts one that is not there yet. Returns where it is here, too.
     pub fn new(
-        copy: Copy,
         connection: Arc<Connection>,
-        folder: String,
+        folder: &str,
         name: &str,
-        content: &[u8],
-        is_there: bool,
-    ) -> Home {
-        let look = look_of(&copy.folder.join(name));
-        let stamp = is_there.then(|| cksum(content));
-        let known = Known { sent: look, seen: look, stamp, ..Known::default() };
-        let known = Mutex::new([(name.to_owned(), known)].into());
-        Home { copy, connection: Mutex::new(connection), folder, known }
+        content: Option<&[u8]>,
+    ) -> io::Result<(Home, PathBuf)> {
+        let copy = Copy::new()?;
+        let top = copy.folder.join(plain(&connection.host));
+        // If the host does not say where the folder is, only that folder is known.
+        let is_whole =
+            folder.starts_with('/') && folder.split('/').all(|part| part.is_empty() || is_name(part));
+        let far = if is_whole { "/" } else { folder };
+        let here = if is_whole { top.join(folder.trim_matches('/')) } else { top.clone() };
+        fs::create_dir_all(&here)?;
+        let file = here.join(name);
+        fs::write(&file, content.unwrap_or_default())?;
+        let look = look_of(&file);
+        let known = match content {
+            Some(content) => Known::same(look, content),
+            None => Known { sent: look, seen: look, ..Known::default() },
+        };
+        let home = Home {
+            copy,
+            top,
+            far: far.to_owned(),
+            connection: Mutex::new(connection),
+            known: Mutex::default(),
+        };
+        if let Some(name) = home.name_of(&file) {
+            locked(&home.known).insert(name, known);
+        }
+        Ok((home, file))
+    }
+
+    pub fn top(&self) -> &Path {
+        &self.top
     }
 
     pub fn use_connection(&self, connection: &Arc<Connection>) {
@@ -146,22 +189,106 @@ impl Home {
         }
     }
 
-    /// Notes that a file came from the host just now.
-    pub fn fetched(&self, name: &str, content: &[u8]) {
-        let look = look_of(&self.copy.folder.join(name));
-        let known = Known { sent: look, seen: look, stamp: Some(cksum(content)), ..Known::default() };
-        locked(&self.known).insert(name.to_owned(), known);
+    /// The path from the top, with slashes, if it is below that.
+    fn name_of(&self, path: &Path) -> Option<String> {
+        let parts = path.strip_prefix(&self.top).ok()?.components();
+        let parts = parts.map(|part| match part {
+            Component::Normal(part) => part.to_str(),
+            _ => None,
+        });
+        Some(parts.collect::<Option<Vec<_>>>()?.join("/"))
+    }
+
+    fn on_host(&self, name: &str) -> String {
+        format!("{}/{name}", self.far.trim_end_matches('/'))
+    }
+
+    /// Gets a file, or what is in a folder. `path` leads there from `folder` on the host, or is a whole path here.
+    pub fn fetch(&self, folder: &str, path: &str) -> Result<(), String> {
+        if Path::new(path).is_absolute() {
+            let Some(name) = self.name_of(Path::new(path)) else { return Ok(()) };
+            return self.renew(&name).map_err(|error| error.to_string());
+        }
+        let whole =
+            if self.far == "/" { format!("{}/{path}", folder.trim_matches('/')) } else { path.into() };
+        self.renew_file(whole.trim_start_matches('/'), &mut locked(&self.known))
+            .map_err(|error| error.to_string())
+    }
+
+    fn renew(&self, name: &str) -> Result<(), SshError> {
+        let here = self.top.join(name);
+        let mut all = locked(&self.known);
+        if here.is_file() {
+            // What the program has written here is newer.
+            let is_mine = all.get(name).is_none_or(|known| known.sent != look_of(&here));
+            return if is_mine { Ok(()) } else { self.renew_file(name, &mut all) };
+        }
+        match self.list(name, &mut all) {
+            Err(SshError::Failed(_)) if !here.is_dir() => self.renew_file(name, &mut all),
+            listed => listed,
+        }
+    }
+
+    fn renew_file(&self, name: &str, all: &mut HashMap<String, Known>) -> Result<(), SshError> {
+        let connection = locked(&self.connection).clone();
+        let content = connection.read(&self.on_host(name))?;
+        let here = self.top.join(name);
+        let is_same = all.get(name).is_some_and(|known| known.stamp.as_deref() == Some(&cksum(&content)));
+        if !is_same || !here.is_file() {
+            fs::create_dir_all(here.parent().unwrap_or(&self.top))?;
+            fs::write(&here, &content)?;
+            all.insert(name.to_owned(), Known::same(look_of(&here), &content));
+        }
+        Ok(())
+    }
+
+    /// Makes a folder look as on the host, with empty files for those that nobody needed yet.
+    fn list(&self, name: &str, all: &mut HashMap<String, Known>) -> Result<(), SshError> {
+        let connection = locked(&self.connection).clone();
+        let entries = connection.entries(&self.on_host(name))?;
+        let here = self.top.join(name);
+        fs::create_dir_all(&here)?;
+        let before = if name.is_empty() { String::new() } else { format!("{name}/") };
+        let is_here = |path: &String| path.strip_prefix(&before).is_some_and(|name| !name.contains('/'));
+        // What is gone from the host goes here too, unless it was needed.
+        let gone = all.iter().filter(|(path, known)| {
+            let is_untouched = known.is_empty && known.sent == look_of(&self.top.join(path));
+            is_untouched && is_here(path) && !entries.iter().any(|entry| *entry == path[before.len()..])
+        });
+        for path in gone.map(|(path, _)| path.clone()).collect::<Vec<_>>() {
+            let _ = fs::remove_file(self.top.join(&path));
+            all.remove(&path);
+        }
+        for entry in entries {
+            let (entry, is_folder) = match entry.strip_suffix('/') {
+                Some(folder) => (folder, true),
+                None => (entry.as_str(), false),
+            };
+            let path = here.join(entry);
+            if !is_name(entry) || path.symlink_metadata().is_ok() {
+                continue;
+            }
+            if is_folder {
+                fs::create_dir(&path)?;
+            } else {
+                fs::write(&path, "")?;
+                let look = look_of(&path);
+                let known = Known { sent: look, seen: look, is_empty: true, ..Known::default() };
+                all.insert(format!("{before}{entry}"), known);
+            }
+        }
+        Ok(())
     }
 
     /// Sends what differs from the host, and returns whether there is something left. This may take long.
     fn send(&self, what: Send) -> (bool, Option<(String, SshError)>) {
         let mut names = vec![];
-        files(&self.copy.folder, "", &mut names);
+        files(&self.top, "", &mut names);
         names.sort();
         let mut all = locked(&self.known);
         let (mut is_left, mut problem) = (false, None);
-        for name in names.into_iter().filter(|name| !is_cache(&self.copy.folder, name)) {
-            let path = self.copy.folder.join(&name);
+        for name in names.into_iter().filter(|name| !is_cache(&self.top, name)) {
+            let path = self.top.join(&name);
             let Some(look) = look_of(&path) else { continue };
             let known = all.entry(name.clone()).or_default();
             if known.sent == Some(look) {
@@ -184,7 +311,7 @@ impl Home {
                 match expected == stamp {
                     // It was written again as it was.
                     true => Ok(stamp),
-                    false => connection.write(&join(&self.folder, &name), content, expected),
+                    false => connection.write(&self.on_host(&name), content, expected),
                 }
             });
             match sent {
@@ -298,7 +425,8 @@ mod tests {
 
     #[test]
     fn what_programs_keep_to_be_faster_stays_here() {
-        let (copy, _) = Copy::new("run.dump", b"ITEM: TIMESTEP").unwrap();
+        let copy = Copy::new().unwrap();
+        fs::write(copy.folder.join("run.dump"), "ITEM: TIMESTEP").unwrap();
         fs::create_dir(copy.folder.join("more")).unwrap();
         fs::write(copy.folder.join("more/a.png"), "").unwrap();
         let mut names = vec![];
@@ -310,5 +438,13 @@ mod tests {
         let folder = copy.folder.clone();
         drop(copy);
         assert!(!folder.exists());
+    }
+
+    #[test]
+    fn names_from_hosts_stay_in_their_folder() {
+        assert!(["a b.cif", "~x", "é", ".hidden"].iter().all(|name| is_name(name)));
+        assert!(["", ".", "..", "a/b", "/a", "a/.."].iter().all(|name| !is_name(name)));
+        assert_eq!(plain("me@box.example:22"), "me@box.example_22");
+        assert_eq!(plain(".."), "host");
     }
 }

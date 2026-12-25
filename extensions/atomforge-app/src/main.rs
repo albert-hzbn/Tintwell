@@ -30,7 +30,7 @@ fn view(session: Session) {
     let file = file.then_some(session.path);
     // Where AtomForge offers files first.
     let folder = session.path.parent().filter(|folder| folder.is_dir()).unwrap_or("/".as_ref());
-    let mut running = match running::Running::start(&program, file, folder) {
+    let mut running = match running::Running::start(&program, file, folder, session.top) {
         Ok(running) => running,
         Err(error) => return session.refuse(error),
     };

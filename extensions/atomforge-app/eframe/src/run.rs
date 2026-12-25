@@ -177,7 +177,7 @@ impl Stage<'_> {
     }
 
     fn answer(&mut self, drive: Drive, audience: &mut Audience) -> io::Result<()> {
-        let Drive { width, height, scale, again, events } = drive;
+        let Drive { width, height, scale, again, events, .. } = drive;
         let size = [width, height].map(|side| side.clamp(1, 8192));
         let scale = if scale.is_finite() { scale.clamp(0.5, 8.) } else { 1. };
         let is_new = size != self.size || scale != self.scale;

@@ -53,3 +53,59 @@
  /// The manual beside the program, in a package, or (development) in the sources (findManualPdf).
  fn find_manual() -> Option<PathBuf> {
      let exe = std::env::current_exe().ok()?;
+--- a/rust/crates/af-app/src/file_browser.rs
++++ b/rust/crates/af-app/src/file_browser.rs
+@@ -121,7 +121,9 @@
+ /// "CIF structure, 42.1 KB, modified 2026-09-09 14:02" (describeFile), "" if not a file.
+ fn describe_file(path: &Path) -> String {
+     let Ok(meta) = std::fs::metadata(path) else { return String::new() };
+-    if !meta.is_file() {
++    // A file of a host that is not here yet has no size to tell.
++    let is_far = meta.len() == 0 && eframe::host().is_some_and(|host| path.starts_with(host));
++    if !meta.is_file() || is_far {
+         return String::new();
+     }
+     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+@@ -218,6 +220,10 @@
+             return;
+         }
+         self.entries.clear();
++        // Folders of a host come here when they are shown.
++        if let Err(problem) = eframe::fetch(&self.folder) {
++            self.error = problem;
++        }
+         if let Ok(read) = std::fs::read_dir(&self.folder) {
+             for entry in read.flatten() {
+                 let name = entry.file_name().to_string_lossy().into_owned();
+@@ -292,6 +298,7 @@
+                     text.push('/');
+                 }
+                 let folder = PathBuf::from(&text);
++                let _ = eframe::fetch(&folder);
+                 if folder.is_dir() {
+                     self.navigate(folder);
+                 } else {
+@@ -428,7 +435,11 @@
+         }
+         if confirm && !self.name.is_empty() {
+             let path = if Path::new(&self.name).is_absolute() { PathBuf::from(&self.name) } else { self.folder.join(&self.name) };
+-            if self.opening() && !path.is_file() {
++            // So do its files when they are opened.
++            let fetched = if self.opening() { eframe::fetch(&path) } else { Ok(()) };
++            if let Err(problem) = fetched {
++                self.error = problem;
++            } else if self.opening() && !path.is_file() {
+                 self.error = format!("{} does not exist", display(&path));
+             } else {
+                 chosen = Some(path);
+@@ -508,6 +519,10 @@
+     }
+     ui.add_space(4.0);
+     header(ui, "Drives");
++    if let Some(host) = eframe::host() {
++        let label = host.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
++        item(ui, &label, host.to_path_buf(), Some("The host that the file is on"));
++    }
+     for root in drive_roots() {
+         let label = display(&root);
+         item(ui, &label, root.clone(), Some(&label));

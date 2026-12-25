@@ -23,6 +23,8 @@ pub struct Session<'a> {
     /// What is in the same folder, if the file is a copy from another computer. `Answer::Needs` gets more
     /// files from there.
     pub beside: Option<&'a [String]>,
+    /// For such a copy: the folder here that stands for the whole host.
+    pub top: Option<&'a Path>,
     asked: &'a Receiver<(u64, Ask)>,
     /// The question that is being worked on.
     current: &'a Cell<Option<u64>>,
@@ -150,12 +152,20 @@ struct File {
     path: PathBuf,
     password: String,
     beside: Option<Vec<String>>,
+    top: Option<PathBuf>,
 }
 
 fn session(id: u64, file: File, asked: Receiver<(u64, Ask)>, view: impl Fn(Session)) {
     let current = Cell::new(Some(id));
-    let File { path, password, beside } = &file;
-    let session = Session { path, password, beside: beside.as_deref(), asked: &asked, current: &current };
+    let File { path, password, beside, top } = &file;
+    let session = Session {
+        path,
+        password,
+        beside: beside.as_deref(),
+        top: top.as_deref(),
+        asked: &asked,
+        current: &current,
+    };
     let result = catch_unwind(AssertUnwindSafe(|| view(session)));
     if result.is_ok() && current.get().is_none() {
         return;
@@ -177,14 +187,14 @@ pub fn serve(view: impl Fn(Session) + Send + Sync + 'static) {
     let mut input = io::stdin().lock();
     while let Ok((Request { id, document, ask }, _)) = message::read::<Request>(&mut input) {
         match ask {
-            Ask::Open { path, password, beside } => {
+            Ask::Open { path, password, beside, top } => {
                 let (sender, asked) = mpsc::channel();
                 open.insert(document, sender);
                 let view = view.clone();
                 // Files may be nested deeply.
                 let thread = thread::Builder::new().stack_size(32 << 20);
                 let started =
-                    thread.spawn(move || session(id, File { path, password, beside }, asked, &*view));
+                    thread.spawn(move || session(id, File { path, password, beside, top }, asked, &*view));
                 if let Err(error) = started {
                     send(id, Answer::failed(error));
                 }

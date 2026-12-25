@@ -4,11 +4,40 @@ use std::{
     io::{self, BufReader, BufWriter},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
-    sync::mpsc::Sender,
+    sync::{
+        Mutex, OnceLock,
+        mpsc::{self, Receiver, Sender},
+    },
     thread,
 };
 
 use extension::program::{self, Drive, Driven};
+
+/// Asks the editor for files of the host, while a frame waits for them.
+struct Host {
+    top: PathBuf,
+    needs: Mutex<(UnixStream, Receiver<String>)>,
+}
+
+static HOST: OnceLock<Host> = OnceLock::new();
+
+/// The folder that stands for the host, if the program works on a file from there.
+pub fn host() -> Option<&'static Path> {
+    HOST.get().map(|host| host.top.as_path())
+}
+
+/// Makes sure that a file or a folder of the host is here. What is not from there needs nothing.
+pub fn fetch(path: &Path) -> Result<(), String> {
+    let Some(host) = HOST.get().filter(|host| path.starts_with(&host.top)) else { return Ok(()) };
+    let mut needs = host.needs.lock().unwrap_or_else(|broken| broken.into_inner());
+    let needed = Driven { needs: Some(path.to_string_lossy().into_owned()), ..Driven::default() };
+    program::write(&mut needs.0, &needed, &[]).map_err(|error| error.to_string())?;
+    match needs.1.recv() {
+        Ok(problem) if problem.is_empty() => Ok(()),
+        Ok(problem) => Err(problem),
+        Err(_) => Err("the editor is gone".into()),
+    }
+}
 
 /// What wakes the program.
 pub enum Call {
@@ -31,9 +60,16 @@ impl Audience {
         let connect = || {
             let socket = UnixStream::connect(folder.join(program::SOCKET))?;
             let mut questions = BufReader::new(socket.try_clone()?);
+            let (sender, got) = mpsc::channel();
+            if let Some(top) = std::env::var_os(program::HOST) {
+                let needs = Mutex::new((socket.try_clone()?, got));
+                let _ = HOST.set(Host { top: top.into(), needs });
+            }
             thread::spawn(move || {
                 while let Ok((drive, _)) = program::read::<Drive>(&mut questions) {
-                    if calls.send(Call::Drive(drive)).is_err() {
+                    if let Some(problem) = drive.got {
+                        let _ = sender.send(problem);
+                    } else if calls.send(Call::Drive(drive)).is_err() {
                         return;
                     }
                 }

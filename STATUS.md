@@ -74,7 +74,8 @@ Last checked 2026-12-24, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
 - **AtomForge:** the whole program, built from its source at a fixed commit, drawn off-screen and shown in a tab. All 41 of its own scripts
   that press its buttons pass this way; the one for its tutorial needs a CHGCAR that its source lacks, and got one of its test files. In the
   editor's window, tests with the real program cover the mouse, keys, typing, copying, undo, saving, the question before closing, projects,
-  charge densities, its manual, quitting, and files on a host with an imitation of `ssh`. On an 8-core laptop, a window of 1800 by 1100
+  charge densities, its manual, quitting, and files on a host, also from its
+  own dialogs, with an imitation of `ssh`. On an 8-core laptop, a window of 1800 by 1100
   pixels takes about 50 ms a picture while a small structure turns, and 140 MB. It uses no processor time while nothing changes.
 
 ## Other systems
@@ -125,7 +126,7 @@ What to keep in mind:
 
 - Nine crates, a test kit and nine extensions. No file has more than 700 lines, apart from the generated themes, and each says
   what it is for. A test checks that, and that the documents name only files that exist.
-- 297 tests ran on Linux with `tools/check.sh`, 90 of them in the real window without a display. Another 21 need a
+- 298 tests ran on Linux with `tools/check.sh`, 90 of them in the real window without a display. Another 23 need a
   server, a model, files or AtomForge, and are run by hand.
 - On 23 December 2026 the large files were split by topic, and the two test kits became one. What the editor does was not
   meant to change, and all tests from before still pass.
@@ -142,14 +143,16 @@ What to keep in mind:
   the real size is not perfectly sharp. No camera RAW, PSD, EXR or HDR files.
 - HEIC uses the HEVC standard, which has patents. Anyone who distributes the Image Viewer should check that. The same
   goes for H.264, H.265 and AAC in the Video Player.
+- Videos: the AV1 decoder sometimes crashes while jumping, also in files without faults. This ends the Video Player, but not the editor, and
+  can fail its tests on a busy computer.
 - Videos: decoding uses only the processor, not the graphics card, so 4K is likely to skip pictures. No AVI, WMV, MPEG-2,
   subtitles, choice of sound tracks, speed, or HDR colors. AC-3 and similar sound stays silent. On macOS and Windows
   nobody has tried the sound.
 - Quantum ESPRESSO: only `pw.x`, written for version 7.1. Antiferromagnets need two kinds of the same element, which have to be written by hand.
   Spin-orbit coupling has no field. On hosts, pseudopotentials are only checked if they are beside the input.
 - AtomForge: tried on Linux only. Building it needs a network, Python and `libsymspg-dev`; without them the editor is built, and the
-  extension says that AtomForge is missing. For a file on a host, its own dialogs show only the copy of that file, so other files of the
-  host are opened from the editor. After closing with unsaved changes it can go on for about a minute to keep them for recovery.
+  extension says that AtomForge is missing. On hosts, a dialog waits while a folder or a file is copied, and no real host was tried.
+  After closing with unsaved changes it can go on for about a minute to keep them for recovery.
 - Notebooks: only Python runs. No completion, widgets, `input()`, or drawings that need a browser. Formulas are written
   with letters, so large ones are hard to read. Find works after "Show as Text". Stopping has not been tried on Windows.
 - VTK: no volume drawing, streamlines, AMR or HDF files. Curved cells are drawn straight between their corners.

@@ -73,6 +73,9 @@ A `Drive` has the size of the tab and what the mouse and the keyboard did. The `
 nothing changed, and says how long to wait before asking again, whether there are unsaved changes, and whether the program has ended.
 `crates/extension/src/program.rs` describes both.
 
+For a file on a host, `session.top` is a folder that stands for the whole host. A `Driven` with `needs` gets a folder or a file below it, and the
+next `Drive` says with `got` whether it is there. Files that were only listed are empty. What the program writes there goes to the host.
+
 AtomForge is made with egui. `extensions/atomforge-app/eframe` takes the place of the library that gives such programs a window: it draws
 off-screen, and talks over a socket in a private folder. `tools/extensions/atomforge.sh` gets the source of AtomForge at a fixed commit, applies
 `extensions/atomforge-app/atomforge.patch`, and builds it. For a newer AtomForge, change the commit there, run the tests in [testing.md](testing.md), and

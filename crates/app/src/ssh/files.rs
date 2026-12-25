@@ -37,6 +37,13 @@ impl Connection {
         Ok((folder, names))
     }
 
+    /// The folders, ending in a slash, and ordinary files in a folder, as they are behind symbolic links.
+    pub(crate) fn entries(&self, folder: &str) -> Result<Vec<String>> {
+        let script = "cd -- \"$1\" || exit 1; ls -1A | while IFS= read -r f; do \
+            if [ -d \"./$f\" ]; then printf '%s/\\n' \"$f\"; elif [ -f \"./$f\" ]; then printf '%s\\n' \"$f\"; fi; done";
+        Ok(lines(self.run(script, &[folder], None)?))
+    }
+
     /// Reads a file of any kind.
     pub fn read(&self, path: &str) -> Result<Vec<u8>> {
         let script = format!("{EXPAND} exec 3<\"$p\" || exit 1; cat <&3");

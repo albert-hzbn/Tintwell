@@ -124,7 +124,11 @@ fn atomforge_of(extension: u32) -> Option<u32> {
 
 /// The atoms in a CIF file.
 fn atoms(t: &Test, file: &str) -> usize {
-    let text = std::fs::read_to_string(t.folder.join(file)).unwrap_or_default();
+    atoms_in(&t.folder.join(file))
+}
+
+fn atoms_in(file: &std::path::Path) -> usize {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
     text.lines().filter(|line| line.split_whitespace().nth(1) == Some("Cu")).count()
 }
 
@@ -376,6 +380,74 @@ fn what_is_saved_goes_back_to_the_host() {
     t.keys("enter");
     t.wait("the end", |t| t.titles().len() == last);
     assert_eq!(atoms(&t, "host/cu_fcc.cif"), 4);
+}
+
+#[test]
+#[ignore = "needs AtomForge"]
+fn its_dialogs_open_other_files_of_the_host() {
+    let mut t = with_host("atomforge-dialog");
+    let host = t.folder.canonicalize().unwrap().join("host");
+    // Folders are often links on hosts.
+    let far = t.folder.join("far");
+    std::fs::create_dir(&far).unwrap();
+    std::fs::copy(package().join("examples/cu_fcc.cif"), far.join("other.cif")).unwrap();
+    std::os::unix::fs::symlink(far.canonicalize().unwrap(), host.join("linked")).unwrap();
+    std::fs::write(host.join("beside.cif"), "").unwrap();
+
+    t.press_key("ctrl-o");
+    settle(&mut t);
+    t.screenshot();
+    let copy = t.work(|w, cx| w.viewer().unwrap().read(cx).path().to_owned());
+    let copy = copy.parent().unwrap().to_owned();
+    assert!(copy.ends_with(host.strip_prefix("/").unwrap()), "{copy:?} has the folders of the host");
+    assert!(copy.join("beside.cif").is_file(), "it is listed");
+    assert!(copy.join("linked").is_dir());
+    assert!(!copy.join("linked/other.cif").exists(), "nobody has looked there yet");
+
+    // The first entry is the folder.
+    t.click_at(350., 222.);
+    settle(&mut t);
+    t.screenshot();
+    assert_eq!(std::fs::read(copy.join("linked/other.cif")).unwrap(), b"", "it is only listed");
+    t.click_at(350., 222.);
+    settle(&mut t);
+    t.press_key("enter");
+    t.click_at(743., 606.);
+    settle(&mut t);
+    t.screenshot();
+    assert_eq!(atoms_in(&copy.join("linked/other.cif")), 4);
+
+    delete_an_atom(&mut t);
+    t.press_key("ctrl-s");
+    t.wait("saving", |t| !is_unsaved(t));
+    assert_eq!(atoms_in(&far.join("other.cif")), 3);
+    assert!(host.join("linked").is_symlink(), "the link stays");
+    assert_eq!(atoms(&t, "host/cu_fcc.cif"), 4, "and so does the first file");
+}
+
+#[test]
+#[ignore = "needs AtomForge"]
+fn a_file_gone_from_the_host_costs_no_work() {
+    let mut t = with_host("atomforge-lost");
+    let host = t.folder.canonicalize().unwrap().join("host");
+    std::fs::copy(package().join("examples/cu_fcc.cif"), host.join("beside.cif")).unwrap();
+    delete_an_atom(&mut t);
+    t.press_key("ctrl-o");
+    settle(&mut t);
+    // It was there when it was listed.
+    std::fs::remove_file(host.join("beside.cif")).unwrap();
+    t.click_at(350., 222.);
+    settle(&mut t);
+    t.click_at(743., 606.);
+    settle(&mut t);
+    t.screenshot();
+    assert_eq!(t.view(|v| v.problem()).flatten(), None, "AtomForge still runs");
+    t.press_key("escape");
+    settle(&mut t);
+    assert!(is_unsaved(&mut t));
+    t.press_key("ctrl-s");
+    t.wait("saving", |t| !is_unsaved(t));
+    assert_eq!(atoms(&t, "host/cu_fcc.cif"), 3);
 }
 
 #[test]

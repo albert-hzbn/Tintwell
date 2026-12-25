@@ -30,7 +30,9 @@ impl Viewer {
 
     fn open(&self, path: &Path) -> Result<Opened, String> {
         let document = self.1.fetch_add(1, Ordering::Relaxed);
-        match self.ask(document, Ask::Open { path: path.into(), password: String::new(), beside: None }) {
+        match self
+            .ask(document, Ask::Open { path: path.into(), password: String::new(), beside: None, top: None })
+        {
             Answer::Opened { pages, picture: true, frames, video: None, .. } => {
                 Ok((document, (pages[0].width as u32, pages[0].height as u32), frames))
             }

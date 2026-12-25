@@ -20,10 +20,10 @@ use crate::{
     problem::Severity,
     ssh::{self, Connection, Opened, RemoteFile, SshError, folder_of, join},
     tree::{Root, is_hidden},
-    viewer::Fetch,
+    viewer::{Far, Fetch},
     workspace::{NoticeAction, Picking, Place, TabId, Workspace, name},
     workspace::{
-        copies::{Copy, Home},
+        copies::Home,
         extensions::{Origin, Then},
     },
 };
@@ -456,27 +456,24 @@ impl Workspace {
                 Err(_) if is_new && !beside.contains(&title) => (vec![], false),
                 content => (content?, true),
             };
-            let (copy, file) = Copy::new(&title, &content)?;
-            let here = file.parent().unwrap_or(&file).to_owned();
-            let home = Home::new(copy, connection.clone(), folder.clone(), &title, &content, is_there);
+            let content = is_there.then_some(content);
+            let (home, file) = Home::new(connection, &folder, &title, content.as_deref())?;
             let home = Arc::new(home);
-            let far = Arc::downgrade(&home);
-            let fetch: Fetch = Arc::new(move |name| {
-                let content = connection.read(&join(&folder, name)).map_err(|error| error.to_string())?;
-                let to = here.join(name);
-                std::fs::create_dir_all(to.parent().unwrap_or(&here))
-                    .and_then(|()| std::fs::write(&to, &content))
-                    .map_err(|error| error.to_string())?;
-                far.upgrade().into_iter().for_each(|home| home.fetched(name, &content));
-                Ok(())
+            let top = Some(home.top().to_owned());
+            // The tab keeps the copy, so this must not.
+            let copy = Arc::downgrade(&home);
+            let fetch: Fetch = Arc::new(move |path| match copy.upgrade() {
+                Some(home) => home.fetch(&folder, path),
+                None => Err("the tab was closed".into()),
             });
-            Ok::<_, SshError>((home, file, (beside, fetch)))
+            let far = Far { names: beside, fetch, top };
+            Ok::<_, SshError>((home, file, far))
         });
         cx.spawn_in(window, async move |this, cx| {
             let read = announced(&this, cx, &path, reading).await;
             let _ = this.update_in(cx, |this, window, cx| match read {
-                Ok((home, file, beside)) => {
-                    let from = Origin { host, path, home, beside };
+                Ok((home, file, far)) => {
+                    let from = Origin { host, path, home, far };
                     this.show_viewed(&known, file, Some(from), window, cx);
                 }
                 Err(error) => this.remote_error(&format!("Cannot open {path}"), &error, cx),

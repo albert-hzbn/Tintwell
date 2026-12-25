@@ -18,7 +18,7 @@ use crate::{
     preferences::Listed,
     problem::Severity,
     settings,
-    viewer::{Fetch, Viewer, ViewerEvent},
+    viewer::{Far, Viewer, ViewerEvent},
     workspace::{NoticeAction, Picking, Place, TabId, Workspace, copies::Home, name},
 };
 
@@ -43,8 +43,7 @@ pub(crate) struct Viewed {
     pub remote: Option<(String, String)>,
     pub extension: String,
     pub extension_name: String,
-    /// For such a copy: what is in the same folder on the host, and how to get it.
-    pub beside: Option<(Vec<String>, Fetch)>,
+    pub far: Option<Far>,
     /// For such a copy: the folder on the host. The copy goes away with it.
     pub home: Option<Arc<Home>>,
     /// Looks for what a program saves there.
@@ -56,7 +55,7 @@ pub(crate) struct Origin {
     pub host: String,
     pub path: String,
     pub home: Arc<Home>,
-    pub beside: (Vec<String>, Fetch),
+    pub far: Far,
 }
 
 impl PartialEq for Viewed {
@@ -268,9 +267,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut beside = None;
+        let mut far = None;
         let from = from.map(|from| {
-            beside = Some(from.beside);
+            far = Some(from.far);
             ((from.host, from.path), from.home)
         });
         let (remote, home) = from.unzip();
@@ -281,7 +280,7 @@ impl Workspace {
             remote,
             extension: known.id.clone(),
             extension_name: known.name().to_owned(),
-            beside,
+            far,
             home,
             watch: None,
         };

@@ -20,7 +20,10 @@ impl Reader {
     }
 
     fn open(&self, document: u64, path: &Path, password: &str) -> Answer {
-        self.ask(document, Ask::Open { path: path.into(), password: password.into(), beside: None })
+        self.ask(
+            document,
+            Ask::Open { path: path.into(), password: password.into(), beside: None, top: None },
+        )
     }
 }
 

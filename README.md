@@ -84,7 +84,8 @@ file that one of them can show offers to add it. So far there are nine:
   and Cube files open in its workspace for charge densities. `.afproject` files open in it directly, and File > New from Extension
   starts an empty project. A dot in the tab stands for unsaved changes, and `Ctrl+S` saves them. While it has the keyboard, it gets
   most shortcuts; `Ctrl+Shift+P` still opens the commands of the editor. Its manual opens in a tab with the PDF
-  Reader. For a file on an SSH host it works on a copy: what it saves beside that goes to the host, and the dot stays until it is there.
+  Reader. For a file on an SSH host, its dialogs show the folders of
+  that host too, under its name. What you open there is copied here, what you save goes back, and the dot stays until it is there.
 
 All but AtomForge zoom with `Ctrl +`, `Ctrl -` and `Ctrl 0`, with Ctrl and the mouse wheel, and with the buttons at the lower
 right. What is under the mouse stays there. For images and videos the wheel zooms without Ctrl too.

@@ -37,7 +37,9 @@ impl Player {
 
     fn open(&self, path: &Path) -> Result<(u64, (u32, u32), Video), String> {
         let document = self.1.fetch_add(1, Ordering::Relaxed);
-        match self.ask(document, Ask::Open { path: path.into(), password: String::new(), beside: None }) {
+        match self
+            .ask(document, Ask::Open { path: path.into(), password: String::new(), beside: None, top: None })
+        {
             Answer::Opened { pages, picture: true, video: Some(video), .. } => {
                 Ok((document, (pages[0].width as u32, pages[0].height as u32), video))
             }

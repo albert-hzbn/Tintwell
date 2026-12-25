@@ -43,6 +43,9 @@ pub enum Ask {
         /// another computer. The extension can then say that it needs one of them too.
         #[serde(default)]
         beside: Option<Vec<String>>,
+        /// The folder here that stands for the whole host, for such a copy.
+        #[serde(default)]
+        top: Option<PathBuf>,
     },
     /// Draw a page with this size in pixels.
     Draw {

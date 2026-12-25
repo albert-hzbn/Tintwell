@@ -102,6 +102,11 @@ impl Program {
 }
 
 impl Viewer {
+    /// Where the shown file is on this computer.
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
     /// Whether a program with controls of its own is shown.
     pub fn is_program(&self) -> bool {
         self.program.is_some()
@@ -169,11 +174,28 @@ impl Viewer {
         self.clock = None;
         let (width, height) = program.size;
         let events = std::mem::take(&mut program.waiting);
-        let drive = Drive { width, height, scale: program.scale, again: again || !is_fit, events };
+        let scale = program.scale;
+        let drive = Drive { width, height, scale, again: again || !is_fit, events, got: None };
         let answer = self.ask(Ask::Drive(drive));
+        let fetch = self.far.as_ref().map(|far| far.fetch.clone());
         let opening = self.opening;
         cx.spawn(async move |this, cx| {
-            let answer = answer.await;
+            let mut answer = answer.await;
+            // Its dialogs show the files of the host, which come here when it needs them.
+            while let Ok(Answer::Driven(Driven { needs: Some(path), .. })) = &answer {
+                let (path, fetch) = (path.clone(), fetch.clone());
+                let got = cx.background_spawn(async move {
+                    match fetch {
+                        Some(fetch) => fetch(&path).err().unwrap_or_default(),
+                        None => "it is not on this computer".into(),
+                    }
+                });
+                let drive = Drive { got: Some(got.await), ..Drive::default() };
+                let next = this
+                    .read_with(cx, |this, _| (this.opening == opening).then(|| this.ask(Ask::Drive(drive))));
+                let Ok(Some(next)) = next else { return };
+                answer = next.await;
+            }
             let _ = this.update(cx, |this, cx| {
                 if this.opening != opening {
                     return;
@@ -196,7 +218,7 @@ impl Viewer {
     }
 
     fn show_driven(&mut self, driven: Driven, asked: (u32, u32), cx: &mut Context<Self>) {
-        let Driven { width, height, cursor, copied, shown, unsaved, ended, wait, pixels } = driven;
+        let Driven { width, height, cursor, copied, shown, unsaved, ended, wait, pixels, .. } = driven;
         if ended {
             return cx.emit(ViewerEvent::Ended);
         }

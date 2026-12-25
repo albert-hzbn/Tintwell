@@ -27,11 +27,17 @@ pub struct Running {
 }
 
 impl Running {
-    pub fn start(program: &Path, file: Option<&Path>, folder: &Path) -> io::Result<Running> {
+    pub fn start(
+        program: &Path,
+        file: Option<&Path>,
+        folder: &Path,
+        host: Option<&Path>,
+    ) -> io::Result<Running> {
         let own = private_folder()?;
         let started = listen(&own).and_then(|(listener, shown)| {
             let mut command = Command::new(program);
             command.args(file).current_dir(folder).env("PATH", path_with(&own)).env(program::FOLDER, &own);
+            command.envs(host.map(|host| (program::HOST, host)));
             command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
             let mut child = command.spawn()?;
             match wait_for(&listener, &mut child) {

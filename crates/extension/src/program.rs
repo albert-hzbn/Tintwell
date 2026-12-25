@@ -15,6 +15,9 @@ pub const SHOWN: &str = "shown";
 /// What the program starts to show something, which only adds such a line. The folder comes first in its `PATH`.
 pub const OPENER: &str = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
 
+/// The variable with the folder that stands for a host, if the program works on a file from there.
+pub const HOST: &str = "TINTWELL_HOST";
+
 /// Asks a program for its next frame.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Drive {
@@ -29,6 +32,9 @@ pub struct Drive {
     /// What the user did since the last frame, in this order.
     #[serde(default)]
     pub events: Vec<Input>,
+    /// Answers `Driven::needs`, and nothing else: empty if it is there now, or why not.
+    #[serde(default)]
+    pub got: Option<String>,
 }
 
 /// Something that the user did. Places are in pixels from the top left.
@@ -94,6 +100,9 @@ pub struct Driven {
     /// Whether the user has quit it.
     #[serde(default)]
     pub ended: bool,
+    /// A file or folder of the host that the program needs now. It waits for the answer, and the frame comes after that.
+    #[serde(default)]
+    pub needs: Option<String>,
     /// In how many milliseconds to ask again if the user does nothing.
     pub wait: u32,
     /// Blue, green, red and opacity, from the top left.

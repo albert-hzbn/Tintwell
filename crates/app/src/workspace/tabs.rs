@@ -19,7 +19,7 @@ use crate::{
     file::{self},
     icons,
     theme::{self},
-    viewer::Viewer,
+    viewer::{Far, Viewer},
     workspace::extensions::Viewed,
     workspace::split::DraggedTab,
 };
@@ -72,10 +72,10 @@ impl Workspace {
         let viewer = if let Place::Viewed(viewed) = &file {
             editor.update(cx, |e, _| e.read_only = true);
             let (name, path) = (viewed.extension_name.clone(), viewed.path.clone());
-            let beside = viewed.beside.clone();
+            let far = viewed.far.clone();
             let viewer = cx.new(|cx| Viewer::new(name, path, editor.clone(), window, cx));
-            if let Some((names, fetch)) = beside {
-                viewer.update(cx, |viewer, _| viewer.set_beside(names, fetch));
+            if let Some(far) = far {
+                viewer.update(cx, |viewer, _| viewer.set_far(far));
             }
             changes.push(cx.subscribe_in(&viewer, window, move |this, _, event, window, cx| {
                 this.viewer_event(id, event, window, cx)
@@ -213,7 +213,7 @@ impl Workspace {
             let viewer = cx.new(|cx| Viewer::new(name, path, editor, window, cx));
             if is_remote {
                 let fetch = std::sync::Arc::new(|_: &str| Err("it is on a host".to_owned()));
-                viewer.update(cx, |viewer, _| viewer.set_beside(vec![], fetch));
+                viewer.update(cx, |viewer, _| viewer.set_far(Far { names: vec![], fetch, top: None }));
             }
             tab._changes.push(cx.subscribe_in(&viewer, window, move |this, _, event, window, cx| {
                 this.viewer_event(id, event, window, cx)

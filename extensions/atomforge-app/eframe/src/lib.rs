@@ -8,6 +8,7 @@ mod canvas;
 mod input;
 mod run;
 
+pub use audience::{fetch, host};
 pub use egui;
 pub use egui_wgpu;
 pub use egui_wgpu::wgpu;
