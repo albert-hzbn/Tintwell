@@ -5,7 +5,7 @@ use std::path::Path;
 use gpui::{Context, Task, Window, prelude::*};
 use text::{Author, Edit, Snapshot};
 
-use super::{Place, Tab, TabId, Workspace, name, notices::NoticeAction};
+use super::{Place, Tab, TabId, Workspace, copies::Send, name, notices::NoticeAction};
 use crate::{
     commands::*,
     file::{self, FileError, FileOnDisk},
@@ -71,7 +71,16 @@ impl Workspace {
                     };
                     // It may ask for a name, and hears nothing while it is not on screen.
                     self.activate(index, window, cx);
-                    viewer.update(cx, |viewer, cx| viewer.save_program(cx))
+                    let saved = viewer.update(cx, |viewer, cx| viewer.save_program(cx));
+                    cx.spawn(async move |this, cx| {
+                        if !saved.await {
+                            return false;
+                        }
+                        match this.update(cx, |this, cx| this.send_home(id, Send::All, cx)) {
+                            Ok(sent) => sent.await,
+                            Err(_) => false,
+                        }
+                    })
                 }
             },
         }
@@ -303,6 +312,7 @@ impl Workspace {
         let Some(index) = self.index(id) else { return };
         match self.tabs[index].file {
             Place::Remote(_) => self.write_remote(id, true, cx).detach(),
+            Place::Viewed(_) => self.send_home(id, Send::Over, cx).detach(),
             _ => drop(self.write(id, true, cx)),
         }
     }

@@ -72,6 +72,36 @@ impl Connection {
     }
 }
 
+impl Connection {
+    /// Writes a new file and moves it into place, but only after all of it arrived. What is there must have the
+    /// expected checksum, unless that is "any". Returns the new one.
+    pub(crate) fn write(&self, path: &str, content: Vec<u8>, expected: &str) -> Result<String> {
+        let stamp = cksum(&content);
+        let length = content.len().to_string();
+        let process = std::process::id().to_string();
+        // `cp -p` gives the new file the permissions of the old one.
+        let script = format!(
+            "{EXPAND} r=$(readlink -f -- \"$p\" 2>/dev/null); [ -z \"$r\" ] || p=$r; \
+             d=$(dirname -- \"$p\"); mkdir -p -- \"$d\" || exit 1; t=${{d%/}}/.$(basename -- \"$p\").$2.tmp; \
+             trap 'rm -f -- \"$t\"' EXIT; trap 'exit 1' HUP INT TERM; \
+             if [ -e \"$p\" ]; then cp -p -- \"$p\" \"$t\" || exit 1; fi; \
+             cat >\"$t\" || exit 1; n=$(wc -c <\"$t\"); \
+             if [ \"$((n))\" != \"$3\" ]; then echo 'the connection broke while saving' >&2; exit 1; fi; \
+             if [ \"$4\" != any ]; then now=absent; \
+             if [ -e \"$p\" ]; then s=$(cksum <\"$p\") || exit 1; set -- \"$1\" \"$2\" \"$3\" \"$4\" $s; now=\"$5 $6\"; fi; \
+             if [ \"$now\" != \"$4\" ]; then echo changed; exit; fi; fi; \
+             mv -f -- \"$t\" \"$p\" || exit 1; echo saved"
+        );
+        let answer = self.run(&script, &[path, &process, &length, expected], Some(content))?;
+        match text_of(answer)?.trim_end() {
+            "saved" => Ok(stamp),
+            "changed" if expected == ABSENT => Err(SshError::Exists),
+            "changed" => Err(SshError::Changed),
+            other => Err(SshError::Failed(format!("unexpected answer: {other}"))),
+        }
+    }
+}
+
 pub enum Opened {
     File(RemoteFile, String),
     Folder(String),
@@ -80,7 +110,8 @@ pub enum Opened {
 /// `$1` with `~` replaced, in `$p`.
 const EXPAND: &str = "p=$1; case $p in '~') p=$HOME;; '~/'*) p=$HOME/${p#??};; esac;";
 
-const ABSENT: &str = "absent";
+/// Stands for the checksum of a file that is not there.
+pub(crate) const ABSENT: &str = "absent";
 
 pub(super) struct State {
     /// The checksum of what is on the host, as far as this editor knows.
@@ -112,7 +143,7 @@ impl RemoteFile {
         RemoteFile { has_bom: false, state, ..self }
     }
 
-    /// Writes a new file and moves it into place, but only after all of it arrived.
+    /// Writes the text, unless another program changed the file.
     pub fn save(&self, text: &Snapshot, overwrite: bool) -> Result<()> {
         let mut state = self.state.lock().expect("not poisoned");
         if state.version > text.version() {
@@ -120,36 +151,14 @@ impl RemoteFile {
         }
         let mut content = if self.has_bom { BOM.as_bytes().to_vec() } else { vec![] };
         text.rope().chunks().for_each(|chunk| content.extend(chunk.as_bytes()));
-        let stamp = cksum(&content);
-        let length = content.len().to_string();
-        let (folder, name) = self.path.rsplit_once('/').unwrap_or((".", &self.path));
-        let temporary = format!("{folder}/.{name}.{}.tmp", std::process::id());
         let expected = if overwrite { "any" } else { state.stamp.as_str() };
-        // `cp -p` gives the new file the permissions of the old one.
-        let script = "p=$1; t=$2; trap 'rm -f -- \"$t\"' EXIT; trap 'exit 1' HUP INT TERM; \
-            if [ -e \"$p\" ]; then cp -p -- \"$p\" \"$t\" || exit 1; fi; \
-            cat >\"$t\" || exit 1; n=$(wc -c <\"$t\"); \
-            if [ \"$((n))\" != \"$3\" ]; then echo 'the connection broke while saving' >&2; exit 1; fi; \
-            if [ \"$4\" != any ]; then now=absent; \
-            if [ -e \"$p\" ]; then s=$(cksum <\"$p\") || exit 1; set -- \"$1\" \"$2\" \"$3\" \"$4\" $s; now=\"$5 $6\"; fi; \
-            if [ \"$now\" != \"$4\" ]; then echo changed; exit; fi; fi; \
-            mv -f -- \"$t\" \"$p\" || exit 1; echo saved";
-        let answer =
-            self.connection.run(script, &[&self.path, &temporary, &length, expected], Some(content))?;
-        match text_of(answer)?.trim_end() {
-            "saved" => {
-                *state = State { stamp, version: text.version() };
-                Ok(())
-            }
-            "changed" if expected == ABSENT => Err(SshError::Exists),
-            "changed" => Err(SshError::Changed),
-            other => Err(SshError::Failed(format!("unexpected answer: {other}"))),
-        }
+        let stamp = self.connection.write(&self.path, content, expected)?;
+        *state = State { stamp, version: text.version() };
+        Ok(())
     }
 }
-
 /// What the POSIX `cksum` command prints for these bytes.
-pub(super) fn cksum(bytes: &[u8]) -> String {
+pub(crate) fn cksum(bytes: &[u8]) -> String {
     let mut crc = 0u32;
     let mut add = |byte: u8| {
         crc ^= (byte as u32) << 24;

@@ -20,8 +20,13 @@
          // Large datasets open as atom clouds (converted in the background first).
          let p = std::path::Path::new(path);
          if crate::large_data::opens_as_cloud(p) {
-@@ -3032,7 +3045,12 @@
-             Some(d) => format!("AtomForge - {}{}", d.title, if d.is_modified() { " *" } else { "" }),
+@@ -3029,10 +3042,16 @@
+         self.drop_files(dropped);
+         self.shortcuts(&ctx);
+         let title = match self.doc() {
+-            Some(d) => format!("AtomForge - {}{}", d.title, if d.is_modified() { " *" } else { "" }),
++            // The mark is about all tabs, as closing the window closes them all.
++            Some(d) => format!("AtomForge - {}{}", d.title, if self.tabs.iter().any(|d| d.is_modified()) { " *" } else { "" }),
              None => "AtomForge".into(),
          };
 -        ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
@@ -34,7 +39,7 @@
          let bars = crate::theme::palette(self.dark);
          let bar = |margin: egui::Margin| egui::Frame::new().fill(bars.menu_bar).inner_margin(margin);
          egui::Panel::top("menu").frame(bar(egui::Margin::symmetric(10, 2)).stroke(egui::Stroke::new(1.0, bars.separator))).show(root, |ui| self.menus(ui));
-@@ -4373,6 +4391,13 @@
+@@ -4373,6 +4392,13 @@
      }
  }
  

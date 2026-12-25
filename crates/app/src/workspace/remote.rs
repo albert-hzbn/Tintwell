@@ -21,8 +21,11 @@ use crate::{
     ssh::{self, Connection, Opened, RemoteFile, SshError, folder_of, join},
     tree::{Root, is_hidden},
     viewer::Fetch,
-    workspace::extensions::{Copy, Origin, Then},
     workspace::{NoticeAction, Picking, Place, TabId, Workspace, name},
+    workspace::{
+        copies::{Copy, Home},
+        extensions::{Origin, Then},
+    },
 };
 
 pub(crate) struct Remote {
@@ -446,29 +449,34 @@ impl Workspace {
         let reading = cx.background_spawn(async move {
             // Some files need others, such as each step of a simulation.
             let folder = folder_of(&wanted).to_owned();
-            let beside = connection.list(&folder).map(|(_, names)| names).unwrap_or_default();
+            let (folder, beside) = connection.list(&folder).unwrap_or((folder, vec![]));
             let title = name(Path::new(&wanted));
             // One that an extension should start may not exist yet.
-            let content = match connection.read(&wanted) {
-                Err(_) if is_new && !beside.contains(&title) => vec![],
-                content => content?,
+            let (content, is_there) = match connection.read(&wanted) {
+                Err(_) if is_new && !beside.contains(&title) => (vec![], false),
+                content => (content?, true),
             };
             let (copy, file) = Copy::new(&title, &content)?;
             let here = file.parent().unwrap_or(&file).to_owned();
+            let home = Home::new(copy, connection.clone(), folder.clone(), &title, &content, is_there);
+            let home = Arc::new(home);
+            let far = Arc::downgrade(&home);
             let fetch: Fetch = Arc::new(move |name| {
                 let content = connection.read(&join(&folder, name)).map_err(|error| error.to_string())?;
                 let to = here.join(name);
                 std::fs::create_dir_all(to.parent().unwrap_or(&here))
-                    .and_then(|()| std::fs::write(&to, content))
-                    .map_err(|error| error.to_string())
+                    .and_then(|()| std::fs::write(&to, &content))
+                    .map_err(|error| error.to_string())?;
+                far.upgrade().into_iter().for_each(|home| home.fetched(name, &content));
+                Ok(())
             });
-            Ok::<_, SshError>((copy, file, (beside, fetch)))
+            Ok::<_, SshError>((home, file, (beside, fetch)))
         });
         cx.spawn_in(window, async move |this, cx| {
             let read = announced(&this, cx, &path, reading).await;
             let _ = this.update_in(cx, |this, window, cx| match read {
-                Ok((copy, file, beside)) => {
-                    let from = Origin { host, path, copy, beside };
+                Ok((home, file, beside)) => {
+                    let from = Origin { host, path, home, beside };
                     this.show_viewed(&known, file, Some(from), window, cx);
                 }
                 Err(error) => this.remote_error(&format!("Cannot open {path}"), &error, cx),

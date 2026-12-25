@@ -4,14 +4,11 @@ use std::{
     collections::HashMap,
     io,
     path::{Path, PathBuf},
-    sync::{
-        Arc, Weak,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, Weak},
 };
 
 use extension::{Known, Manifest, Process, Store, notebook::Start};
-use gpui::{AppContext, Context, Entity, Focusable, InteractiveElement, PathPromptOptions, Window};
+use gpui::{AppContext, Context, Entity, Focusable, InteractiveElement, PathPromptOptions, Task, Window};
 
 use crate::{
     commands::ShowExtensions,
@@ -22,7 +19,7 @@ use crate::{
     problem::Severity,
     settings,
     viewer::{Fetch, Viewer, ViewerEvent},
-    workspace::{NoticeAction, Picking, Place, TabId, Workspace, name},
+    workspace::{NoticeAction, Picking, Place, TabId, Workspace, copies::Home, name},
 };
 
 #[derive(Default)]
@@ -48,15 +45,17 @@ pub(crate) struct Viewed {
     pub extension_name: String,
     /// For such a copy: what is in the same folder on the host, and how to get it.
     pub beside: Option<(Vec<String>, Fetch)>,
-    /// Removes the copy when the tab closes.
-    pub _copy: Option<Copy>,
+    /// For such a copy: the folder on the host. The copy goes away with it.
+    pub home: Option<Arc<Home>>,
+    /// Looks for what a program saves there.
+    pub watch: Option<Task<()>>,
 }
 
 /// Where a copy of a file on a host comes from.
 pub(crate) struct Origin {
     pub host: String,
     pub path: String,
-    pub copy: Copy,
+    pub home: Arc<Home>,
     pub beside: (Vec<String>, Fetch),
 }
 
@@ -70,34 +69,6 @@ impl PartialEq for Viewed {
             (None, None) => self.path == other.path,
             (a, b) => a == b,
         }
-    }
-}
-
-/// A folder with a file from a host, which only this user can enter.
-pub(crate) struct Copy(PathBuf);
-
-impl Copy {
-    /// Writes the file, and returns its path too.
-    pub fn new(name: &str, content: &[u8]) -> io::Result<(Copy, PathBuf)> {
-        static COUNT: AtomicUsize = AtomicUsize::new(0);
-        let time = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.subsec_nanos());
-        let number = COUNT.fetch_add(1, Ordering::Relaxed);
-        let folder = std::env::temp_dir().join(format!("te-{}-{number}-{time:x}", std::process::id()));
-        let mut builder = std::fs::DirBuilder::new();
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        // Fails if it exists, so nobody else can have prepared it.
-        builder.create(&folder)?;
-        let copy = Copy(folder);
-        let path = copy.0.join(name);
-        std::fs::write(&path, content)?;
-        Ok((copy, path))
-    }
-}
-
-impl Drop for Copy {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -300,9 +271,9 @@ impl Workspace {
         let mut beside = None;
         let from = from.map(|from| {
             beside = Some(from.beside);
-            ((from.host, from.path), from.copy)
+            ((from.host, from.path), from.home)
         });
-        let (remote, copy) = from.unzip();
+        let (remote, home) = from.unzip();
         let is_preview = known.manifest().is_some_and(|manifest| !manifest.opens(&path));
         let viewed = Viewed {
             path,
@@ -311,7 +282,8 @@ impl Workspace {
             extension: known.id.clone(),
             extension_name: known.name().to_owned(),
             beside,
-            _copy: copy,
+            home,
+            watch: None,
         };
         self.show_opened(Place::Viewed(viewed), "", window, cx);
     }
@@ -366,12 +338,8 @@ impl Workspace {
             ViewerEvent::Start(start) => self.start_kernel(id, start, cx),
             ViewerEvent::ChoosePython(path) => self.remember_python(id, path, cx),
             ViewerEvent::Filled(files) => self.form_filled(id, files, window, cx),
-            ViewerEvent::Unsaved(is_unsaved) => {
-                if let Some(index) = self.index(id) {
-                    self.tabs[index].dirty.1 = *is_unsaved;
-                    cx.notify();
-                }
-            }
+            ViewerEvent::Unsaved(is_unsaved) => self.program_unsaved(id, *is_unsaved, cx),
+            ViewerEvent::ProgramShown => self.watch_home(id, cx),
             ViewerEvent::Ended => self.remove_tab(id, window, cx),
             ViewerEvent::ShowElsewhere(what) => self.show_elsewhere(what, window, cx),
             ViewerEvent::Retry => {

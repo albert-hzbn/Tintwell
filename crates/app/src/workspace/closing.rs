@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use futures::channel::oneshot;
 use gpui::{Context, Entity, Focusable, Task, Window, prelude::*};
 
-use super::{Place, Tab, TabId, Workspace, short_folder};
+use super::{Place, Tab, TabId, Workspace, extensions::Viewed, short_folder};
 use crate::{
     commands::*,
     unsaved::{Answer, Unsaved, UnsavedFile},
@@ -53,6 +53,11 @@ impl Workspace {
         self.layout.remove(id);
         let tab = self.tabs.remove(index);
         if let Some(viewer) = &tab.viewer {
+            if let Place::Viewed(Viewed { home: Some(home), .. }) = &tab.file
+                && viewer.read(cx).is_program()
+            {
+                self.send_last(home.clone(), cx);
+            }
             viewer.update(cx, |v, cx| {
                 v.close(cx);
                 v.rest(window, cx);
@@ -164,6 +169,9 @@ impl Workspace {
                 Place::New => "Not saved anywhere yet".to_owned(),
                 Place::Local(file) => short_folder(&file.path),
                 Place::Remote(file) => format!("{} on a remote host", folder(Path::new(&file.path))),
+                Place::Viewed(Viewed { remote: Some((_, path)), .. }) => {
+                    format!("{} on a remote host", folder(Path::new(path)))
+                }
                 Place::Viewed(viewed) => short_folder(&viewed.path),
             };
             UnsavedFile { name: tab.title.clone().into(), place: place.into() }

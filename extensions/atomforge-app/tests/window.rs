@@ -292,10 +292,111 @@ fn quitting_atomforge_closes_its_tab() {
 }
 
 #[test]
-#[ignore = "needs AtomForge"]
+#[ignore = "needs AtomForge, and the PDF Reader from tools/extensions/build.sh dev"]
 fn its_manual_opens_in_the_editor() {
     let mut t = with_example("atomforge-manual", "cu_fcc.cif");
+    let reader = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/extensions/pdf-reader");
+    assert!(reader.exists(), "run tools/extensions/build.sh dev first");
+    t.change(|w, window, cx| w.add_extension_from(reader, window, cx));
+    t.wait("the PDF Reader", |t| t.notices().iter().any(|notice| notice.contains("PDF Reader was added")));
     run(&mut t, "manual");
-    // Without the extension for PDF files, the editor says that it cannot show it.
-    t.wait("the manual", |t| t.notices().iter().any(|notice| notice.contains("AtomForge-manual.pdf")));
+    t.wait("the manual", |t| t.titles().last().unwrap() == "AtomForge-manual.pdf");
+    t.wait_for_pages();
+    assert!(t.view(|v| v.page_count()).unwrap() > 20);
+    t.screenshot();
+}
+
+/// Connects to a stand-in for a host, and opens a file there.
+fn open_on_host(t: &mut Test, file: &str) {
+    t.keys("ctrl-alt-b");
+    t.wait("the host's files", |t| t.browsing());
+    let path = t.folder.join(file).canonicalize().unwrap();
+    t.type_text(path.to_str().unwrap());
+    t.keys("enter");
+}
+
+fn with_host(name: &str) -> Test {
+    let mut t = with_atomforge(name);
+    let host = t.folder.join("host");
+    std::fs::create_dir(&host).unwrap();
+    std::fs::copy(package().join("examples/cu_fcc.cif"), host.join("cu_fcc.cif")).unwrap();
+    let ssh = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../crates/app/tests/fixtures/ssh");
+    t.change(|w, _, _| w.use_ssh(ssh, "/dev/null".into()));
+    t.keys("ctrl-alt-o");
+    t.type_text("box");
+    t.keys("enter");
+    t.wait("the host", |t| t.browsing());
+    t.keys("escape");
+    open_on_host(&mut t, "host/cu_fcc.cif");
+    t.wait("the text", |t| t.titles().last().unwrap() == "cu_fcc.cif");
+    t.keys("ctrl-shift-v");
+    t.wait("AtomForge", |t| t.view(|v| v.is_program()) == Some(true));
+    t.wait_for_pages();
+    settle(&mut t);
+    t
+}
+
+fn delete_an_atom(t: &mut Test) {
+    t.click_at(450., 425.);
+    settle(t);
+    t.press_key("delete");
+    t.wait("the change", is_unsaved);
+}
+
+#[test]
+#[ignore = "needs AtomForge"]
+fn what_is_saved_goes_back_to_the_host() {
+    let mut t = with_host("atomforge-host");
+    // New files go there too.
+    run(&mut t, "save project");
+    t.click_at(743., 606.);
+    t.wait("the project", |t| t.folder.join("host/project.afproject").exists());
+    settle(&mut t);
+    delete_an_atom(&mut t);
+    assert_eq!(atoms(&t, "host/cu_fcc.cif"), 4);
+    t.press_key("ctrl-s");
+    t.wait("saving", |t| !is_unsaved(t));
+    assert_eq!(atoms(&t, "host/cu_fcc.cif"), 3, "it is there as soon as the tab says so");
+    // Opening it again does not start AtomForge again.
+    let extension = t.process();
+    let atomforge = atomforge_of(extension);
+    t.press_key("ctrl-z");
+    t.wait("undo", is_unsaved);
+    let last = t.titles().len() - 1;
+    t.keys("ctrl-pageup ctrl-shift-v");
+    settle(&mut t);
+    assert_eq!(t.titles().len(), last + 1);
+    assert_eq!(atomforge_of(t.process()), atomforge);
+    assert!(is_unsaved(&mut t));
+    // Closing with "Save" waits for the host.
+    t.keys("ctrl-shift-p");
+    t.type_text("Close Tab");
+    t.keys("enter");
+    assert!(t.work(|w, _| w.question().is_some()));
+    t.keys("enter");
+    t.wait("the end", |t| t.titles().len() == last);
+    assert_eq!(atoms(&t, "host/cu_fcc.cif"), 4);
+}
+
+#[test]
+#[ignore = "needs AtomForge"]
+fn a_file_that_changed_on_the_host_is_not_overwritten() {
+    let mut t = with_host("atomforge-conflict");
+    delete_an_atom(&mut t);
+    let file = t.folder.join("host/cu_fcc.cif");
+    std::fs::write(&file, "theirs").unwrap();
+    t.press_key("ctrl-s");
+    t.wait("the message", |t| t.notices().iter().any(|notice| notice.contains("not saved on the host")));
+    settle(&mut t);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "theirs");
+    assert!(is_unsaved(&mut t));
+    t.screenshot();
+    // Closing without saving leaves theirs alone.
+    let count = t.titles().len();
+    t.keys("ctrl-shift-p");
+    t.type_text("Close Tab");
+    t.keys("enter ctrl-d");
+    t.wait("the end", |t| t.titles().len() < count);
+    settle(&mut t);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "theirs");
 }

@@ -18,11 +18,6 @@ fn view(session: Session) {
 fn view(session: Session) {
     use extension::{Answer, Ask};
 
-    if session.beside.is_some() {
-        // What AtomForge saves would only change the copy.
-        return session
-            .refuse("AtomForge works with files on this computer. Copy the file from the host here first");
-    }
     let program = match std::env::current_exe() {
         Ok(this) => this.with_file_name("atomforge").join("bin").join("AtomForge"),
         Err(error) => return session.refuse(error),

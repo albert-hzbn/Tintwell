@@ -10,6 +10,7 @@ mod session;
 
 pub use config::{known_host, known_hosts};
 use files::text_of;
+pub(crate) use files::{ABSENT, cksum};
 pub use files::{Opened, RemoteFile};
 pub use paths::{folder_of, join};
 

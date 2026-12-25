@@ -13,6 +13,7 @@ pub(crate) mod split;
 pub(crate) mod start;
 
 mod closing;
+mod copies;
 mod data;
 mod lists;
 mod notices;

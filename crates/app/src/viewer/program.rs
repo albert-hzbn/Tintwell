@@ -107,8 +107,14 @@ impl Viewer {
         self.program.is_some()
     }
 
-    pub(super) fn show_program(&mut self) {
+    /// Whether the program has something that would be lost without saving.
+    pub(crate) fn is_unsaved(&self) -> bool {
+        self.program.as_ref().is_some_and(Program::is_unsaved)
+    }
+
+    pub(super) fn show_program(&mut self, cx: &mut Context<Self>) {
         self.program = Some(Program::default());
+        cx.emit(ViewerEvent::ProgramShown);
     }
 
     /// Stops asking for frames, while nobody can see them.

@@ -72,6 +72,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/workspace/assistant/panel.rs`: The panel beside the text.
 - `src/workspace/assistant.rs`: Questions to a language model beside the text, and edits by it inside the text.
 - `src/workspace/closing.rs`: Closing tabs and the window, without losing what was not saved.
+- `src/workspace/copies.rs`: Copies of files on hosts, and sending back what a program such as AtomForge saves beside them.
 - `src/workspace/data.rs`: Where the editor keeps its own files.
 - `src/workspace/extensions.rs`: The list of extensions, adding and removing them, and the tabs that they show files in.
 - `src/workspace/find.rs`: Find and replace in the active tab.

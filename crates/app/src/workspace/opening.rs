@@ -100,9 +100,10 @@ impl Workspace {
             _ => false,
         };
         if let Some(index) = self.tabs.iter().position(same) {
-            // A new copy from the host may differ from the one before.
+            // A new copy from the host may differ from the one before. A program would lose what is not saved.
             if let (Place::Viewed(new), Some(viewer)) = (&file, &self.tabs[index].viewer)
                 && new.remote.is_some()
+                && !viewer.read(cx).is_program()
             {
                 let path = new.path.clone();
                 viewer.update(cx, |v, _| v.set_path(path));
@@ -175,6 +176,9 @@ impl Workspace {
     pub(crate) fn use_connection(&mut self, connection: &Arc<Connection>) -> bool {
         let mut any = false;
         for tab in &mut self.tabs {
+            if let Place::Viewed(Viewed { home: Some(home), .. }) = &tab.file {
+                home.use_connection(connection);
+            }
             if let Place::Remote(file) = &mut tab.file
                 && file.connection.host == connection.host
             {

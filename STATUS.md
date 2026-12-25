@@ -71,11 +71,11 @@ Last checked 2026-12-24, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
   With 2 million points, a grid shows after about 0.2 s and a list of cells after 2 s, and turning needs 10 to 60 ms a picture.
 - **Jupyter Notebook:** text with formulas, code, pictures, tables as text, running, stopping, and saving that only changes the
   lines that it must. Tried with Python 3.12 and 3.13, with and without IPython, and with an imitation of `ssh`.
-- **AtomForge:** the whole program, built from its source at a fixed commit, drawn off-screen and shown in a tab. Of its own 41 scripts that
-  press its buttons, 40 pass this way; the other makes pictures for its tutorial and lacks a file. In the editor's window, tests
-  with the real program cover the mouse, keys, typing, copying, undo, saving, the question before closing, projects, charge
-  densities, its manual and quitting. On an 8-core laptop without a graphics card for it, a window of 1800 by 1100 pixels takes about 50 ms a
-  picture while a small structure turns, and 140 MB. It uses no processor time while nothing changes.
+- **AtomForge:** the whole program, built from its source at a fixed commit, drawn off-screen and shown in a tab. All 41 of its own scripts
+  that press its buttons pass this way; the one for its tutorial needs a CHGCAR that its source lacks, and got one of its test files. In the
+  editor's window, tests with the real program cover the mouse, keys, typing, copying, undo, saving, the question before closing, projects,
+  charge densities, its manual, quitting, and files on a host with an imitation of `ssh`. On an 8-core laptop, a window of 1800 by 1100
+  pixels takes about 50 ms a picture while a small structure turns, and 140 MB. It uses no processor time while nothing changes.
 
 ## Other systems
 
@@ -125,7 +125,7 @@ What to keep in mind:
 
 - Nine crates, a test kit and nine extensions. No file has more than 700 lines, apart from the generated themes, and each says
   what it is for. A test checks that, and that the documents name only files that exist.
-- 296 tests ran on Linux with `tools/check.sh`, 90 of them in the real window without a display. Another 19 need a
+- 297 tests ran on Linux with `tools/check.sh`, 90 of them in the real window without a display. Another 21 need a
   server, a model, files or AtomForge, and are run by hand.
 - On 23 December 2026 the large files were split by topic, and the two test kits became one. What the editor does was not
   meant to change, and all tests from before still pass.
@@ -147,9 +147,9 @@ What to keep in mind:
   nobody has tried the sound.
 - Quantum ESPRESSO: only `pw.x`, written for version 7.1. Antiferromagnets need two kinds of the same element, which have to be written by hand.
   Spin-orbit coupling has no field. On hosts, pseudopotentials are only checked if they are beside the input.
-- AtomForge: tried on Linux only, and without files on SSH hosts. Building it needs a network, Python and `libsymspg-dev`; without them the
-  editor is built, and the extension says that AtomForge is missing. The dot for unsaved changes is about the structure in front, not
-  about others that are open in the same AtomForge. After closing with unsaved changes it can go on for about a minute to keep them for recovery.
+- AtomForge: tried on Linux only. Building it needs a network, Python and `libsymspg-dev`; without them the editor is built, and the
+  extension says that AtomForge is missing. For a file on a host, its own dialogs show only the copy of that file, so other files of the
+  host are opened from the editor. After closing with unsaved changes it can go on for about a minute to keep them for recovery.
 - Notebooks: only Python runs. No completion, widgets, `input()`, or drawings that need a browser. Formulas are written
   with letters, so large ones are hard to read. Find works after "Show as Text". Stopping has not been tried on Windows.
 - VTK: no volume drawing, streamlines, AMR or HDF files. Curved cells are drawn straight between their corners.

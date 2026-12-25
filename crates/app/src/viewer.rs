@@ -78,6 +78,8 @@ pub enum ViewerEvent {
     Filled(Vec<(String, String)>),
     /// A program has something that would be lost without saving, or not any more.
     Unsaved(bool),
+    /// A program with controls of its own is there now.
+    ProgramShown,
     /// The user has quit the program.
     Ended,
     /// A program wants to show this file or web page.
@@ -300,7 +302,7 @@ impl Viewer {
                         this.space = None;
                         solid.into_iter().for_each(|solid| this.show_solid(solid));
                         if program {
-                            this.show_program();
+                            this.show_program(cx);
                         }
                     }
                     Some(Answer::NeedsPassword) => {
