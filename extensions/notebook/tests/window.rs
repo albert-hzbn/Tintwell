@@ -148,7 +148,7 @@ fn long_work_can_be_stopped() {
     t.keys("escape 0 0");
     t.wait("its end", |t| look(t, |n, _| n.about().state) == Some(State::Off));
     t.keys("ctrl-enter");
-    t.wait("the error", |t| printed(t, 1)[0].contains("not defined"));
+    t.wait("the error", |t| printed(t, 1).first().is_some_and(|text| text.contains("not defined")));
 }
 
 #[test]
