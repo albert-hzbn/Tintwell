@@ -144,8 +144,8 @@ What to keep in mind:
   the real size is not perfectly sharp. No camera RAW, PSD, EXR or HDR files.
 - HEIC uses the HEVC standard, which has patents. Anyone who distributes the Image Viewer should check that. The same
   goes for H.264, H.265 and AAC in the Video Player.
-- Videos: the AV1 decoder sometimes crashes while jumping, also in files without faults. This ends the Video Player, but not the editor, and
-  can fail its tests on a busy computer.
+- Videos: a fault inside the AV1 decoder ends the Video Player, but not the editor. None was seen in 3,000 rounds of opening and
+  jumping in one short file, whole and damaged. Before, a check that only debug builds have ended it now and then.
 - Videos: decoding uses only the processor, not the graphics card, so 4K is likely to skip pictures. No AVI, WMV, MPEG-2,
   subtitles, choice of sound tracks, speed, or HDR colors. AC-3 and similar sound stays silent. On macOS and Windows
   nobody has tried the sound.

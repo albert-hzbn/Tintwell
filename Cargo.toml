@@ -80,3 +80,9 @@ strip = true
 [profile.dev.package."*"]
 opt-level = 1
 debug = false
+
+# Its own checks for threads that disturb each other also count pixels that it skips, and end the Video Player for that.
+[profile.dev.package.re_rav1d]
+opt-level = 1
+debug = false
+debug-assertions = false

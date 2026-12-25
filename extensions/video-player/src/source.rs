@@ -127,6 +127,7 @@ impl Pictures {
         let head = if self.needs_head { self.head.clone() } else { vec![] };
         self.needs_head = false;
         let mut found = vec![];
+        let mut is_stuck = false;
         let stamp = Some((at * 1e6) as i64);
         let result = match &mut self.decoder {
             Decoder::H264(decoder) => match decoder.decode(&data) {
@@ -182,12 +183,14 @@ impl Pictures {
                     match decoder.get_picture() {
                         Ok(picture) => found.push(from_av1(&picture, at)),
                         Err(dav1d::Error::Again) => {}
-                        Err(error) => {
-                            result = Err(error);
-                            break;
-                        }
+                        // Only this picture is lost. It still has the rest of the packet, and panics if it gets
+                        // another one before that.
+                        Err(error) => self.problem = Some(error.to_string()),
                     }
                     result = decoder.send_pending_data();
+                }
+                if matches!(result, Err(dav1d::Error::Again)) {
+                    is_stuck = true;
                 }
                 result.map_err(|error| error.to_string())
             }
@@ -196,6 +199,10 @@ impl Pictures {
             self.problem = Some(problem);
         }
         found.into_iter().for_each(|picture| self.add(picture));
+        if is_stuck && let Ok(decoder) = decoder(self.track.codec) {
+            self.decoder = decoder;
+            self.needs_head = true;
+        }
         self.collect(at);
     }
 
@@ -444,5 +451,18 @@ mod tests {
                 pictures.problem
             );
         }
+    }
+
+    #[test]
+    fn a_damaged_video_goes_on_after_the_damage() {
+        let mut bytes = std::fs::read("tests/fixtures/av1.mkv").unwrap();
+        bytes.iter_mut().skip(5003).step_by(5003).for_each(|byte| *byte ^= 0x55);
+        let path = std::env::temp_dir().join(format!("damaged-{}.mkv", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        let track = crate::container::open(&path).unwrap().0;
+        std::fs::remove_file(&path).unwrap();
+        let mut pictures = Pictures::new(track).unwrap();
+        let times: Vec<f64> = std::iter::from_fn(|| pictures.next()).map(|picture| picture.at).collect();
+        assert!(times.last().is_some_and(|last| *last > 1.), "{times:?}");
     }
 }
