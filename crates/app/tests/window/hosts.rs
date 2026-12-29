@@ -217,6 +217,33 @@ fn one_login_is_enough_for_a_host() {
 
 #[cfg(unix)]
 #[test]
+fn a_login_outlasts_its_terminal() {
+    let mut t = Test::new("login-stays", "a.txt", "");
+    t.use_plain_shell();
+    let program = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ssh");
+    t.change(|w, _, _| w.use_ssh(program, "/dev/null".into()));
+    let logins = t.folder.canonicalize().unwrap().join("logins");
+    t.keys("ctrl-alt-o");
+    t.type_text(&format!("jump:{}", logins.display()));
+    t.keys("enter");
+    t.wait("a folder", |t| t.browsing() && t.offered().iter().any(|n| n == "../"));
+    t.keys("escape");
+    assert_eq!(t.terminals(), 1, "it logged in there");
+    for _ in 0..2 {
+        t.wait("a remote shell", |t| t.screen().contains("Welcome to jump"));
+        t.keys("ctrl-shift-w");
+        t.wait("no terminal", |t| t.terminals() == 0);
+        // It hangs up in the background.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        t.keys("ctrl-shift-`");
+        t.wait("a new terminal", |t| t.terminals() == 1);
+    }
+    t.wait("a remote shell", |t| t.screen().contains("Welcome to jump"));
+    assert_eq!(t.on_disk("logins").lines().count(), 1, "one login is enough");
+}
+
+#[cfg(unix)]
+#[test]
 fn saved_hosts() {
     let mut t = Test::new("hosts", "a.txt", "");
     let host = t.folder.canonicalize().unwrap().join("host");
@@ -407,7 +434,7 @@ fn a_real_saved_password() {
     assert_eq!(t.notices(), [""; 0]);
 }
 
-/// Logs in once with `SSH_ANSWER`, and then opens terminals and folders, and the host again. Which logins
+/// Logs in once with `SSH_ANSWER`, closes that terminal, and then opens terminals and folders, and the host again. Which logins
 /// there really were is in the log of the server.
 #[cfg(unix)]
 #[test]
@@ -431,6 +458,11 @@ fn a_real_login_is_asked_for_once() {
     t.keys("enter");
     t.wait("the home folder", |t| t.browsing());
     t.keys("escape");
+    // The login stays without the terminal that it was made in, also behind a jump host.
+    t.keys("ctrl-shift-`");
+    t.keys("ctrl-shift-w ctrl-shift-w");
+    t.wait("no terminal", |t| t.terminals() == 0);
+    std::thread::sleep(std::time::Duration::from_millis(500));
     for number in 1..4 {
         t.keys("ctrl-shift-`");
         t.type_text("echo again-$((40+2))");

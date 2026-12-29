@@ -113,6 +113,8 @@ fn choosing_a_folder(cx: &mut TestAppContext) {
 #[cfg(unix)]
 #[gpui::test]
 fn downloading_from_a_host(cx: &mut TestAppContext) {
+    // Downloads have a thread of their own, which wakes the window.
+    cx.executor().allow_parking();
     let folder = Folder::new("download");
     for inner in ["host/run", "here"] {
         std::fs::create_dir_all(folder.0.join(inner)).unwrap();
@@ -148,7 +150,13 @@ fn downloading_from_a_host(cx: &mut TestAppContext) {
             assert!(options.directories && !options.files);
             Some(vec![here.clone()])
         });
-        settle(cx);
+        let before = notices(cx).len();
+        let start = std::time::Instant::now();
+        while !notices(cx).iter().skip(before).any(|n| n.contains("downloaded")) {
+            assert!(start.elapsed().as_secs() < 20, "it takes too long: {:?}", notices(cx));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            settle(cx);
+        }
     };
     press(cx, "ctrl-alt-g");
     cx.simulate_input(&format!("{}/host/run/OUT", folder.0.display()));

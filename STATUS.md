@@ -37,6 +37,7 @@ Last checked 2026-12-29, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
 - **SSH:** files, folders, file lists and terminals on another computer, with the system's `ssh`. Whatever a
   login asks for (password, one-time code, captcha text, new host) appears in the terminal. Tried with a
   real OpenSSH server using keys, a new host, a slow jump host and an interrupted network; the other questions only with an imitation of `ssh`.
+  The login stays when its terminal is closed, also behind a jump host, which was tried with a real server on the same computer.
 - **Addresses on a host** are completed while they are typed, with the folders and files that are there, to open, save or
   download. Only tried with the stand-in for `ssh`, not yet with a real or slow host.
 - **Downloads from a host:** files and whole folders, with progress and a button to stop. Tests compare 12 MB byte by byte, and cover
@@ -139,7 +140,7 @@ What to keep in mind:
 
 - Nine crates, a test kit and nine extensions. No file has more than 700 lines, apart from the generated themes, and each says
   what it is for. A test checks that, and that the documents name only files that exist.
-- 330 tests ran on Linux with `tools/check.sh`, 102 of them in the real window without a display. Another 26 need a
+- 331 tests ran on Linux with `tools/check.sh`, 103 of them in the real window without a display. Another 26 need a
   server, a model, files or AtomForge, and are run by hand.
 - On 23 December 2026 the large files were split by topic, and the two test kits became one. What the editor does was not
   meant to change, and all tests from before still pass.

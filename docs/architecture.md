@@ -64,7 +64,8 @@ the user.
 
 Everything goes through the system's `ssh`, so its configuration, keys and agent count. The host needs only a POSIX shell.
 
-- `Connection` in `crates/app/src/ssh.rs` is a login that stays open. `RemoteFile` in `crates/app/src/ssh/files.rs` reads and saves.
+- `Connection` in `crates/app/src/ssh.rs` is a login that stays open. A terminal makes it in a
+  process that ignores the end of the terminal, which would otherwise end the way through a jump host. `RemoteFile` in `crates/app/src/ssh/files.rs` reads and saves.
 - A shell stays on the host for reading (`crates/app/src/ssh/session.rs`). If it is busy or silent, a new command does the work.
   Saving always uses a new command, so that it is clear whether it worked.
 - Files that an extension shows are copied here first, with those beside them that it asks for. Notebooks run on the

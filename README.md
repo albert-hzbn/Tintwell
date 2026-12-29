@@ -233,7 +233,7 @@ alone, gives the password only to `ssh` and only for that host's own question, a
 models. A saved password needs OpenSSH 8.4 or later. If it is wrong, `ssh` asks in the terminal as usual.
 
 One login is enough for a host: new terminals, other folders and choosing the host again use it until you disconnect or
-close the window. If a new terminal asks again, the server allows few sessions for each login (`MaxSessions` in its
+close the window, even if you close the terminal in which you logged in. If a new terminal asks again, the server allows few sessions for each login (`MaxSessions` in its
 `sshd_config`), which only its administrator can change. An `ssh` that you type yourself is a login of its own.
 
 A login may take ten minutes, also behind a jump host, and a connection survives

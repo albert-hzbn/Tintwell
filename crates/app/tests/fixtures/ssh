@@ -3,16 +3,20 @@
 # A host "locked:FILE" wants a login first, which creates the file.
 # A host "me@vault:FILE" wants a password, and gets it from the program for that if there is one.
 # A host "once:FILE" shares logins as ssh does, and writes a line to the file for each new one.
+# A host "jump:FILE" wants a login in a terminal, which lasts as long as a helper that this starts, as
+# behind a jump host. It writes the helper's process to the file, a line for each login.
+# A host "slow" never ends a download.
 control=
 batch=
+only_login=
 socket=
-# A host "slow" never ends a download.
 while [ $# -gt 0 ]; do
     case $1 in
         -o)
             case $2 in BatchMode=yes) batch=1 ;; ControlPath=*) socket=${2#*=} ;; esac
             shift 2 ;;
         -O) control=$2; shift 2 ;;
+        -N) only_login=1; shift ;;
         --) shift; break ;;
         *) shift ;;
     esac
@@ -33,6 +37,15 @@ case $host in once:*)
         exit) rm -f "$socket"; exit ;;
     esac
     [ -e "$socket" ] || { echo login >>"${host#*:}"; : >"$socket"; } ;;
+esac
+case $host in jump:*)
+    helper=$(tail -n 1 "${host#*:}" 2>/dev/null)
+    if [ "$control" = exit ]; then kill "$helper"; exit; fi
+    if [ -z "$helper" ] || ! kill -0 "$helper" 2>/dev/null; then
+        [ -z "$control$batch" ] || { echo "$host: Permission denied (password)." >&2; exit 255; }
+        sleep 60 </dev/null >/dev/null 2>&1 &
+        echo $! >>"${host#*:}"
+    fi ;;
 esac
 locked=
 case $host in locked:*) [ -e "${host#locked:}" ] || locked=1 ;; esac
@@ -58,6 +71,7 @@ if [ -n "$locked" ]; then
 fi
 [ "$host" = touch ] && exec sleep 60
 [ "$host" = unknown ] && { echo "ssh: Could not resolve hostname unknown" >&2; exit 255; }
+[ -n "$only_login" ] && exit
 echo "Welcome to $host"
 if [ "$host" = cut ]; then
     head -c 5 | sh -c "$command"

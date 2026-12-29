@@ -41,6 +41,13 @@ const SAVED_LOGIN: Duration = Duration::from_secs(40);
 /// takes to answer the jump host's questions, so a login in a terminal gets much longer.
 const CONNECT_TIMEOUT: u32 = 30;
 const LOGIN_TIMEOUT: u32 = 600;
+/// Logs in if nobody did yet, and then runs the command `$2` or a shell on the host `$1`. What follows is ssh
+/// with its options. The login is made by a process of its own, because closing a terminal hangs up on
+/// everything that was started in it, also on the ssh that leads through a jump host. The shell still ends then.
+const SHELL: &str = "to=$1 run=$2; shift 2; \
+    \"$@\" -O check -- \"$to\" 2>/dev/null || (trap '' HUP; exec \"$@\" -f -N -- \"$to\") || exit; \
+    exec \"$@\" -t -- \"$to\" ${run:+\"$run\"}";
+
 /// How long the shell that stays on the host may be silent, before a new command is tried instead.
 const PATIENCE: Duration = Duration::from_secs(15);
 
@@ -198,13 +205,19 @@ impl Connection {
     /// The program and arguments for a terminal on the host. Without a folder it starts where the
     /// host puts the user, which also works before logging in.
     pub fn shell(&self, folder: Option<&str>) -> Vec<String> {
-        let mut words = vec![self.program.to_string_lossy().into_owned()];
-        words.extend(self.options(LOGIN_TIMEOUT));
-        words.extend(["-t".into(), "--".into(), self.target.destination()]);
-        if let Some(folder) = folder {
-            words.push(remote_command("cd -- \"$1\"; exec \"${SHELL:-sh}\" -l", &[folder]));
+        let run = folder.map(|f| remote_command("cd -- \"$1\"; exec \"${SHELL:-sh}\" -l", &[f]));
+        let to = self.target.destination();
+        let mut ssh = vec![self.program.to_string_lossy().into_owned()];
+        ssh.extend(self.options(LOGIN_TIMEOUT));
+        if cfg!(unix) {
+            let mut words = ["sh", "-c", SHELL, "sh"].map(str::to_owned).to_vec();
+            words.extend([to, run.unwrap_or_default()]);
+            words.extend(ssh);
+            return words;
         }
-        words
+        ssh.extend(["-t".into(), "--".into(), to]);
+        ssh.extend(run);
+        ssh
     }
 
     /// The command for a program on the host that reads and writes as if it were here.
