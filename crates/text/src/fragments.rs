@@ -1,5 +1,7 @@
 //! Which edit each piece of the text came from, also of what was deleted.
 
+use std::sync::Arc;
+
 use crate::buffer::OpId;
 
 /// Splitting a chunk above this size keeps local edits cheap without needing a tree.
@@ -24,7 +26,7 @@ impl Fragment {
         if self.visible { self.len as usize } else { 0 }
     }
 
-    fn split_off(&mut self, at: u32) -> Fragment {
+    pub fn split_off(&mut self, at: u32) -> Fragment {
         debug_assert!(at > 0 && at < self.len);
         let right = Fragment { offset: self.offset + at, len: self.len - at, ..self.clone() };
         self.len = at;
@@ -54,17 +56,25 @@ pub(crate) struct Cursor {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Fragments {
-    /// Never empty, so that there is always a chunk to insert into.
-    chunks: Vec<Chunk>,
+    /// Never empty, so that there is always a chunk to insert into. Shared with copies until one of them changes.
+    chunks: Vec<Arc<Chunk>>,
 }
 
 impl Fragments {
     pub fn new(initial: Option<Fragment>) -> Self {
-        Fragments { chunks: vec![Chunk::new(initial.into_iter().collect())] }
+        Fragments { chunks: vec![Arc::new(Chunk::new(initial.into_iter().collect()))] }
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Fragment> {
         self.chunks.iter().flat_map(|c| &c.fragments)
+    }
+
+    pub fn len(&self) -> usize {
+        self.chunks.iter().map(|chunk| chunk.fragments.len()).sum()
+    }
+
+    pub fn into_fragments(self) -> impl Iterator<Item = Fragment> {
+        self.chunks.into_iter().flat_map(|chunk| Arc::unwrap_or_clone(chunk).fragments)
     }
 
     pub fn get(&self, at: Cursor) -> Option<&Fragment> {
@@ -106,13 +116,14 @@ impl Fragments {
 
     /// Splits the fragment at `at` and returns the gap between the two halves.
     fn split(&mut self, at: Cursor, bytes: u32) -> Cursor {
-        let right = self.chunks[at.chunk].fragments[at.index].split_off(bytes);
-        self.chunks[at.chunk].fragments.insert(at.index + 1, right);
+        let chunk = Arc::make_mut(&mut self.chunks[at.chunk]);
+        let right = chunk.fragments[at.index].split_off(bytes);
+        chunk.fragments.insert(at.index + 1, right);
         self.balance(Cursor { index: at.index + 1, ..at })
     }
 
     pub fn insert(&mut self, at: Cursor, fragment: Fragment) -> Cursor {
-        let chunk = &mut self.chunks[at.chunk];
+        let chunk = Arc::make_mut(&mut self.chunks[at.chunk]);
         chunk.visible_len += fragment.visible_len();
         chunk.fragments.insert(at.index, fragment);
         self.balance(at)
@@ -123,14 +134,15 @@ impl Fragments {
             return at;
         }
         let half = MAX_CHUNK / 2;
-        let right = Chunk::new(self.chunks[at.chunk].fragments.split_off(half));
-        self.chunks[at.chunk].visible_len -= right.visible_len;
-        self.chunks.insert(at.chunk + 1, right);
+        let chunk = Arc::make_mut(&mut self.chunks[at.chunk]);
+        let right = Chunk::new(chunk.fragments.split_off(half));
+        chunk.visible_len -= right.visible_len;
+        self.chunks.insert(at.chunk + 1, Arc::new(right));
         if at.index >= half { Cursor { chunk: at.chunk + 1, index: at.index - half } } else { at }
     }
 
     pub fn update(&mut self, at: Cursor, f: impl FnOnce(&mut Fragment)) {
-        let chunk = &mut self.chunks[at.chunk];
+        let chunk = Arc::make_mut(&mut self.chunks[at.chunk]);
         let fragment = &mut chunk.fragments[at.index];
         chunk.visible_len -= fragment.visible_len();
         f(fragment);
@@ -141,6 +153,7 @@ impl Fragments {
     pub fn update_all(&mut self, mut f: impl FnMut(usize, &mut Fragment)) {
         let mut offset = 0;
         for chunk in &mut self.chunks {
+            let chunk = Arc::make_mut(chunk);
             for fragment in &mut chunk.fragments {
                 let len = fragment.visible_len();
                 f(offset, fragment);
@@ -233,5 +246,30 @@ impl Fragments {
 
     pub fn start(&self) -> Cursor {
         Cursor { chunk: 0, index: 0 }
+    }
+}
+
+/// Puts fragments together that come in their order.
+#[derive(Default)]
+pub(crate) struct Builder {
+    chunks: Vec<Arc<Chunk>>,
+    last: Vec<Fragment>,
+}
+
+impl Builder {
+    pub fn push(&mut self, fragment: Fragment) {
+        self.last.push(fragment);
+        // With some room for later ones.
+        if self.last.len() == MAX_CHUNK / 2 {
+            let full = std::mem::replace(&mut self.last, Vec::with_capacity(MAX_CHUNK / 2));
+            self.chunks.push(Arc::new(Chunk::new(full)));
+        }
+    }
+
+    pub fn finish(mut self) -> Fragments {
+        if !self.last.is_empty() || self.chunks.is_empty() {
+            self.chunks.push(Arc::new(Chunk::new(self.last)));
+        }
+        Fragments { chunks: self.chunks }
     }
 }

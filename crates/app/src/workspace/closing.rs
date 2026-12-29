@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use futures::channel::oneshot;
 use gpui::{Context, Entity, Focusable, Task, Window, prelude::*};
+use text::Buffer;
 
 use super::{Place, Tab, TabId, Workspace, extensions::Viewed, short_folder};
 use crate::{
@@ -46,7 +47,7 @@ impl Workspace {
     pub(super) fn remove_tab(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self.index(id) else { return };
         if self.tabs.len() == 1 {
-            self.add_tab(Place::New, "", window, cx);
+            self.add_tab(Place::New, Buffer::new(""), window, cx);
         }
         let before = self.tab_id();
         // In a split view, the neighbor gets the space.
@@ -89,6 +90,15 @@ impl Workspace {
     /// Allows closing the window at once if nothing would be lost. Otherwise asks what to do with
     /// the changes, and closes the window afterwards unless something should stay open.
     pub(super) fn may_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let all: Vec<_> = self.tabs.iter().map(|t| t.id).collect();
+        if let Some(written) = self.when_written(&all, cx) {
+            cx.spawn_in(window, async move |this, cx| {
+                written.await;
+                let _ = this.update_in(cx, |this, window, cx| this.quit(&Quit, window, cx));
+            })
+            .detach();
+            return false;
+        }
         if self.tabs.iter().all(|t| !t.dirty.1) {
             self.end_session(cx);
             return true;
@@ -115,6 +125,17 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<bool> {
+        if let Some(written) = self.when_written(&ids, cx) {
+            return cx.spawn_in(window, async move |this, cx| {
+                written.await;
+                let allowed =
+                    this.update_in(cx, |this, window, cx| this.confirm_losing(ids, quitting, window, cx));
+                match allowed {
+                    Ok(allowed) => allowed.await,
+                    Err(_) => false,
+                }
+            });
+        }
         let is_dirty = |id: &TabId| self.index(*id).is_some_and(|i| self.tabs[i].dirty.1);
         let dirty: Vec<_> = ids.into_iter().filter(is_dirty).collect();
         if dirty.is_empty() {

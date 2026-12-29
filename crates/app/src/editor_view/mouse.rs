@@ -94,6 +94,10 @@ impl EditorView {
     pub(super) fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         let selected = self.editor.selections().iter().any(|s| !s.is_empty());
         if self.drag.take().is_some() && selected && !self.masked {
+            if self.copies_much() {
+                let editor = self.editor.clone();
+                return clipboard::offer_selection_later(move || editor.copy(), cx);
+            }
             clipboard::offer_selection(self.editor.copy(), cx);
         }
     }
@@ -105,12 +109,12 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(text), Some(at)) = (clipboard::selection(cx), self.offset_at(event.position)) else {
+        let (Some(text), Some(at)) = (clipboard::pasted_selection(cx), self.offset_at(event.position)) else {
             return;
         };
         window.focus(&self.focus, cx);
         self.editor.select(vec![Selection::cursor(at)]);
-        self.paste_text(&text, false, cx);
+        self.paste_item(text, cx);
     }
 
     pub(super) fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {

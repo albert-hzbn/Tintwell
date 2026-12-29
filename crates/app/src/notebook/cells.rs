@@ -153,7 +153,7 @@ impl NotebookView {
         let id = cell.id;
         let editor = self.editor_for(&cell.text, language_of(&cell, language), cx);
         let changes = cx.subscribe_in(&editor, window, move |this, editor, event, window, cx| match event {
-            EditorEvent::Changed(..) => {
+            EditorEvent::Changed => {
                 let text = editor.read(cx).text();
                 let Some(index) = this.index(id) else { return };
                 let cell = &mut this.cells[index].cell;

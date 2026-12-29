@@ -6,13 +6,16 @@ use std::{
     thread,
 };
 
-use gpui::{Context, PathPromptOptions, Window};
+use gpui::{AppContext, Context, PathPromptOptions, Window};
 
-use super::{Place, Tab, Workspace, notices::NoticeAction};
+use text::Buffer;
+
+use super::{Place, Tab, Workspace, name, notices::NoticeAction, remote::busy};
 use crate::{
     clipboard,
     commands::*,
-    file::FileOnDisk,
+    editor_view::AT_ONCE,
+    file::{FileError, FileOnDisk},
     problem::Severity,
     ssh::{Connection, RemoteFile},
     workspace::extensions::Viewed,
@@ -44,27 +47,83 @@ impl Workspace {
 
     /// Opens a file in a new tab, or goes to the tab that has it. Opens folders too.
     pub fn open_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_path_then(path, |_, _, _| {}, window, cx);
+    }
+
+    /// Opens a file or folder and does something afterwards, even if it could not be opened. Large texts are
+    /// read in the background.
+    pub(super) fn open_path_then(
+        &mut self,
+        path: &Path,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if path.is_dir() {
-            return self.open_folder(path, window, cx);
+            self.open_folder(path, window, cx);
+            return then(self, window, cx);
         }
         if let Some(known) = self.extension_for(path).filter(|_| path.exists()) {
-            return self.view_file(&known, path, window, cx);
+            self.view_file(&known, path, window, cx);
+            return then(self, window, cx);
         }
-        let (file, text) = match FileOnDisk::open(path) {
-            Ok(opened) => opened,
+        if !self.is_large_text(path) {
+            self.show_loaded(path, FileOnDisk::load(path), window, cx);
+            return then(self, window, cx);
+        }
+        if let Some(file) = self.open_file_at(path) {
+            self.show_opened(Place::Local(file), Buffer::new(""), window, cx);
+            return then(self, window, cx);
+        }
+        let path = path.to_owned();
+        let wanted = path.clone();
+        let loading = cx.background_spawn(async move { FileOnDisk::load(&wanted) });
+        cx.spawn_in(window, async move |this, cx| {
+            let loaded = busy(&this, cx, format!("Opening {}…", name(&path)), loading).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.show_loaded(&path, loaded, window, cx);
+                then(this, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Whether reading this file would hold up the window.
+    pub(super) fn is_large_text(&self, path: &Path) -> bool {
+        path.metadata().is_ok_and(|data| data.is_file() && data.len() > AT_ONCE as u64)
+            && self.extension_for(path).is_none()
+    }
+
+    /// The file of the tab that has it, if there is one.
+    fn open_file_at(&self, path: &Path) -> Option<FileOnDisk> {
+        let path = path.canonicalize().ok()?;
+        self.tabs.iter().find_map(|tab| match &tab.file {
+            Place::Local(file) if file.path == path => Some(file.clone()),
+            _ => None,
+        })
+    }
+
+    pub(super) fn show_loaded(
+        &mut self,
+        path: &Path,
+        loaded: Result<(FileOnDisk, Buffer), FileError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match loaded {
+            Ok((file, text)) => self.show_opened(Place::Local(file), text, window, cx),
             Err(error) => {
                 let text = format!("Cannot open {}: {error}", path.display());
-                return self.notify(Severity::Error, text, NoticeAction::None, cx);
+                self.notify(Severity::Error, text, NoticeAction::None, cx);
             }
-        };
-        self.show_opened(Place::Local(file), &text, window, cx);
+        }
     }
 
     /// Shows an opened file in a new tab, or goes to the tab that has it.
     pub(crate) fn show_opened(
         &mut self,
         file: Place,
-        text: &str,
+        text: Buffer,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -89,7 +148,7 @@ impl Workspace {
     pub(super) fn show_opened_here(
         &mut self,
         file: Place,
-        text: &str,
+        text: Buffer,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -125,7 +184,7 @@ impl Workspace {
     }
 
     pub(crate) fn new_file(&mut self, _: &NewFile, window: &mut Window, cx: &mut Context<Self>) {
-        self.add_tab(Place::New, "", window, cx);
+        self.add_tab(Place::New, Buffer::new(""), window, cx);
     }
 
     pub(super) fn new_window(&mut self, _: &NewWindow, _: &mut Window, cx: &mut Context<Self>) {

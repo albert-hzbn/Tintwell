@@ -57,7 +57,7 @@ impl Workspace {
             is_text && tab.dirty.1 && !tab.cannot_save && waits != Some(tab.id)
         });
         for id in ready.map(|tab| tab.id).collect::<Vec<_>>() {
-            self.write(id, false, cx);
+            self.write(id, false, cx).detach();
         }
     }
 }

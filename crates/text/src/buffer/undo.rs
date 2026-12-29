@@ -1,5 +1,7 @@
 //! Undo and redo, also of single steps while later ones stay.
 
+use std::sync::Arc;
+
 use super::{Author, Buffer, Change, Conflict, ConflictKind, Edit, OpId, Operation, StepId, is_visible};
 
 impl Buffer {
@@ -9,6 +11,22 @@ impl Buffer {
 
     pub fn can_redo(&self) -> bool {
         !self.redo.is_empty()
+    }
+
+    /// About how many bytes undoing has to look at.
+    pub fn undo_size(&self) -> usize {
+        self.ops.iter().rev().find(|o| o.author.in_undo_history() && !o.undone).map_or(0, |op| self.size(op))
+    }
+
+    pub fn redo_size(&self) -> usize {
+        self.redo.last().map_or(0, |op| self.size(&self.ops[op.0 as usize]))
+    }
+
+    fn size(&self, op: &Operation) -> usize {
+        let inserted: usize = op.insertions.iter().map(|insertion| insertion.range.len()).sum();
+        let deleted: usize = op.deletions.iter().map(|(_, range)| range.len()).sum();
+        // Every piece of the text is looked at, in about the time that this many bytes take.
+        inserted + deleted + self.fragments.len() * 10
     }
 
     /// Undoes the most recent operation by the user, an extension or a formatter. Agent edits stay.
@@ -79,7 +97,7 @@ impl Buffer {
 
     pub(super) fn set_undone(&mut self, ops: &[OpId], undone: bool) -> Vec<Change> {
         for op in ops {
-            self.ops[op.0 as usize].undone = undone;
+            Arc::make_mut(&mut self.ops[op.0 as usize]).undone = undone;
         }
         self.open = false;
         let all = &self.ops;

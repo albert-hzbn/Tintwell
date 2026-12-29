@@ -310,3 +310,62 @@ fn ordinary_undo_covers_formatters_and_extensions_but_not_agents() {
     b.edit(Author::Formatter, vec![Edit::insert(0, "-")]).unwrap();
     assert!(b.redo().is_none());
 }
+
+/// Many edits are applied in one pass, with the same result as one operation for each group of a few.
+#[test]
+fn many_edits_at_once_are_like_a_few_at_a_time() {
+    let mut rng = Rng(11);
+    for round in 0..60 {
+        let mut one = Buffer::new(&"aé\nword ".repeat(300));
+        let mut model = one.text();
+        let mut steps = vec![model.clone()];
+        for step in 0..6 {
+            // Steps with few edits in between leave hidden and split pieces.
+            let wanted = if step % 2 == 0 { 400 } else { 3 };
+            let mut places: Vec<_> = (0..wanted * 2).map(|_| boundary(&mut rng, &model)).collect();
+            places.sort_unstable();
+            let edits = places.chunks(2).map(|pair| {
+                let text = ["", "x", "ü", "new\n"][rng.below(4)];
+                Edit::new(pair[0]..if rng.below(3) == 0 { pair[0] } else { pair[1] }, text)
+            });
+            let edits: Vec<_> = edits.collect();
+            let author = if step == 2 { agent(1) } else { Author::User };
+            let mut overlay = one.fork();
+            let changes = one.edit(author.clone(), edits.clone()).unwrap();
+            apply(&mut model, &changes);
+            assert_eq!(one.text(), model, "round {round}");
+            check(&one);
+            // An overlay does the same and is replayed.
+            overlay.edit(author, edits).unwrap();
+            let mut base = Buffer::new("");
+            assert!(base.merge(&overlay, false).is_err(), "not from there");
+            steps.push(model.clone());
+        }
+        assert_eq!(one.provenance().iter().map(|span| span.range.len()).sum::<usize>(), model.len());
+        // Undo goes back through the steps of the user, and redo leads here again.
+        let end = one.text();
+        while one.undo().is_some() {
+            check(&one);
+        }
+        while one.redo().is_some() {
+            check(&one);
+        }
+        assert_eq!(one.text(), end);
+        one.undo_step_anyway(StepId(1));
+        check(&one);
+    }
+}
+
+#[test]
+fn an_overlay_with_many_edits_merges() {
+    let mut buffer = Buffer::new(&"value one\n".repeat(500));
+    let mut overlay = buffer.fork();
+    let edits = (0..500).map(|i| Edit::new(i * 10..i * 10 + 5, "word")).collect();
+    overlay.edit(agent(1), edits).unwrap();
+    buffer.edit(Author::User, vec![Edit::insert(10 * 250 + 9, "!")]).unwrap();
+    buffer.merge(&overlay, false).unwrap();
+    assert_eq!(buffer.text(), "word one\n".repeat(250) + "word one!\n" + &"word one\n".repeat(249));
+    check(&buffer);
+    buffer.undo_step(StepId(1)).unwrap();
+    assert_eq!(buffer.text(), "value one\n".repeat(250) + "value one!\n" + &"value one\n".repeat(249));
+}

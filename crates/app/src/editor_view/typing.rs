@@ -52,11 +52,13 @@ impl EntityInputHandler for EditorView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.catch_up(cx);
         let range = range.map(|r| Self::from_utf16(&self.editor.snapshot(), &r)).or(self.composing.take());
-        self.update(cx, |e| match range {
-            Some(range) => e.replace(range, text),
-            None => e.type_text(text),
-        });
+        if let Some(range) = range {
+            return self.update(cx, |e| e.replace(range, text));
+        }
+        let text = text.to_owned();
+        self.run(move |e| e.type_text(&text), false, cx);
     }
 
     fn replace_and_mark_text_in_range(
@@ -67,6 +69,7 @@ impl EntityInputHandler for EditorView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.catch_up(cx);
         let range = range
             .map(|r| Self::from_utf16(&self.editor.snapshot(), &r))
             .or(self.composing.take())

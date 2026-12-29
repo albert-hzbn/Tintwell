@@ -451,3 +451,33 @@ fn the_partner_of_a_bracket() {
     assert_eq!(editor("f(a|{1)").bracket_pair(), None);
     assert_eq!(editor("[(|)").bracket_pair(), None, "something is selected");
 }
+
+#[test]
+fn a_copy_that_was_changed_takes_the_place_of_the_text() {
+    let mut e = editor("a a| a");
+    let before = e.clone();
+    let mut after = before.clone();
+    let changes = after.apply(Author::User, vec![Edit::new(0..1, "long"), Edit::new(4..5, "end")]).unwrap();
+    // A cursor that moved meanwhile stays where it is in the text.
+    e.select(vec![Selection::cursor(4)]);
+    assert!(e.take_over(&before, after.clone(), &changes).is_ok());
+    assert_eq!((e.buffer().text().as_str(), e.newest().head), ("long a end", 7));
+    // What was typed since then is not thrown away.
+    e.insert("x");
+    let text = e.buffer().text();
+    assert!(e.take_over(&before, after, &changes).is_err());
+    assert_eq!(e.buffer().text(), text);
+    e.undo();
+    e.undo();
+    assert_eq!(e.buffer().text(), "a a a");
+}
+
+#[test]
+fn spaces_at_the_ends_of_lines_are_found_everywhere() {
+    // Long enough to be in many pieces.
+    let line = "  word \t é  \r\n\t\nend\n   ";
+    let mut e = Editor::new(Buffer::new(&line.repeat(500)));
+    e.trim_trailing_whitespace();
+    let clean = "  word \t é\r\n\nend\n";
+    assert_eq!(e.buffer().text(), clean.to_owned() + &clean.replacen("  ", "     ", 1).repeat(499));
+}

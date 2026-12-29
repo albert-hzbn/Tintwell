@@ -33,6 +33,8 @@ files in `crates/app/src/workspace/` have one topic each: `tabs`, `split`, `open
 `extensions`, `assistant` and so on. A tab always has an `EditorView`. If an extension shows the file, the tab has a
 `Viewer` in front of it, which can hold a form, a notebook or a whole program.
 
+- **GPUI's part for Linux** is a changed copy in `vendor/gpui_platform_linux`, so that the clipboard does not hold up the
+  window. Its `CHANGES.md` says what is different and what to do with a new version of GPUI.
 - **Commands** are GPUI actions. One table in `crates/app/src/commands.rs` has each with its menu, name and shortcut. The
   menus, the palette and the key bindings come from it. `crates/app/src/workspace/actions.rs` connects them to functions, and says
   which can be used now.

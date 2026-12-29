@@ -89,7 +89,7 @@ impl Picker {
     pub fn new(placeholder: &str, empty: &str, items: Vec<PickerItem>, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| EditorView::single_line(placeholder, cx));
         let changes = cx.subscribe(&input, |this, _, event, cx| {
-            if matches!(event, EditorEvent::Changed(..)) {
+            if matches!(event, EditorEvent::Changed) {
                 this.filter(cx);
             }
         });

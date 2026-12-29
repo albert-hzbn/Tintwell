@@ -281,12 +281,21 @@ impl Editor {
 
     pub(crate) fn trailing_whitespace(&self) -> Vec<Edit> {
         let text = self.snapshot();
-        let edits = (0..text.rope().len_lines()).filter_map(|line| {
-            let range = line_range(&text, line);
-            let kept = range.start + slice(&text, range.clone()).trim_end_matches([' ', '\t']).len();
-            (kept < range.end).then(|| Edit::delete(kept..range.end))
-        });
-        edits.collect()
+        let mut edits = vec![];
+        // Where the spaces started that are before `at`, while there is nothing else.
+        let (mut at, mut spaces) = (0, None);
+        for chunk in text.rope().chunks() {
+            for byte in chunk.bytes() {
+                match byte {
+                    b' ' | b'\t' => _ = spaces.get_or_insert(at),
+                    b'\n' | b'\r' => edits.extend(spaces.take().map(|start| Edit::delete(start..at))),
+                    _ => spaces = None,
+                }
+                at += 1;
+            }
+        }
+        edits.extend(spaces.map(|start| Edit::delete(start..at)));
+        edits
     }
 
     pub fn trim_trailing_whitespace(&mut self) -> Vec<Change> {

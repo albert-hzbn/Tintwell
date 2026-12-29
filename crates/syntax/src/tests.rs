@@ -213,3 +213,33 @@ fn the_screen_gets_its_colors_before_the_minimap() {
     h.accept(second.run());
     assert!(h.next_job().is_none());
 }
+
+#[test]
+fn many_edits_at_once_move_colors_like_one_after_the_other() {
+    let line = "let a = 1; // one\n";
+    let mut buffer = Buffer::new(&line.repeat(3000));
+    let mut many = Highlighter::new("rust", buffer.snapshot());
+    many.show(1000..1040);
+    finish(&mut many);
+    let mut single = Highlighter::new("rust", buffer.snapshot());
+    single.show(1000..1040);
+    finish(&mut single);
+    let edits: Vec<_> =
+        (0..3000).step_by(7).map(|i| Edit::new(i * 18 + 4..i * 18 + 5, ["b\nc", "long"][i % 2])).collect();
+    let mut other = buffer.clone();
+    for edit in edits.iter().rev() {
+        let changes = other.edit(Author::User, vec![edit.clone()]).unwrap();
+        single.edited(&changes, other.snapshot());
+    }
+    let changes = buffer.edit(Author::User, edits).unwrap();
+    many.edited(&changes, buffer.snapshot());
+    assert_eq!(buffer.text(), other.text());
+    assert_eq!((many.first, &many.lines), (single.first, &single.lines));
+    assert!(many.first > 1000 && !many.lines.is_empty());
+    many.show(1080..1120);
+    finish(&mut many);
+    let mut fresh = Highlighter::new("rust", buffer.snapshot());
+    fresh.show(1080..1120);
+    finish(&mut fresh);
+    assert!((1080..1120).all(|line| many.line(line) == fresh.line(line)));
+}

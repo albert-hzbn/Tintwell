@@ -22,11 +22,14 @@ impl Searching {
         let events = cx.subscribe_in(&panel, window, |this, _, event, window, cx| match event {
             SearchEvent::Wanted => this.search_files(cx),
             SearchEvent::Open(path, hit) => {
-                this.open_path(path, window, cx);
-                if this.active_path() == Some(path.as_path()) && this.active_viewer().is_none() {
-                    this.go_to_hit(hit, cx);
-                }
-                window.focus(&this.focus_handle(cx), cx);
+                let (wanted, hit) = (path.clone(), hit.clone());
+                let then = move |this: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| {
+                    if this.active_path() == Some(wanted.as_path()) && this.active_viewer().is_none() {
+                        this.go_to_hit(&hit, cx);
+                    }
+                    window.focus(&this.focus_handle(cx), cx);
+                };
+                this.open_path_then(path, then, window, cx);
             }
             SearchEvent::Close => {
                 this.searching.visible = false;

@@ -14,6 +14,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/clipboard.rs`: Copying and pasting, also with what is selected on Linux, which the middle mouse button pastes.
 - `src/commands.rs`: Every command that has a menu entry, with its shortcut.
 - `src/context_menus.rs`: What a right click offers, for each thing in the window that has such a menu.
+- `src/editor_view/behind.rs`: Commands that take a moment in large texts.
 - `src/editor_view/blinking.rs`: Lets the cursor blink, if that is wanted, while the text has the keyboard.
 - `src/editor_view/blocks.rs`: Which blocks a line is in, known from how far lines are indented, and their first lines at the top of the view.
 - `src/editor_view/color_marks.rs`: Shows colors that are written in the text, such as `#86a5ff`, below their letters.
@@ -119,6 +120,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `tests/window/folders.rs`: The file tree.
 - `tests/window/helping.rs`: What the editor does by itself while typing and saving, and what it shows besides the text.
 - `tests/window/hosts.rs`: Files, terminals and saved logins on other computers, with a stand-in for `ssh`.
+- `tests/window/large.rs`: Large texts, which are worked on in the background while the window can be used.
 - `tests/window/looks.rs`: Colors, themes, zoom and the settings dialog.
 - `tests/window/main.rs`: Drives the real window without a display.
 - `tests/window/orientation.rs`: What helps to find one's way: the minimap, the headers of blocks, the bar with the path, Zen Mode, the status bar, and what was open last time.
@@ -215,6 +217,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 
 - `examples/bench.rs`: Measures buffer latency: `cargo run --release -p text --example bench`
 - `src/buffer/anchors.rs`: Places that survive edits, and who wrote what.
+- `src/buffer/many.rs`: Applying thousands of edits in one pass, since looking up the place of each takes much longer.
 - `src/buffer/overlay.rs`: Copies that somebody else edits, and taking their changes over.
 - `src/buffer/undo.rs`: Undo and redo, also of single steps while later ones stay.
 - `src/buffer.rs`: A text with its log of edits, each by an author.

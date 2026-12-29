@@ -1,6 +1,7 @@
 //! Remembers which files and folder are open, and opens them again at the next start.
 
 use std::{
+    collections::HashMap,
     fs::File,
     path::{Path, PathBuf},
     time::Duration,
@@ -8,8 +9,10 @@ use std::{
 
 use gpui::{AppContext, Context, Focusable, Task, Window};
 use serde_json::{Value, json};
+use text::Buffer;
 
-use super::{Place, Workspace};
+use super::{Place, Workspace, remote::busy};
+use crate::file::FileOnDisk;
 
 /// So that going through many tabs writes once.
 const DELAY: Duration = Duration::from_secs(1);
@@ -21,6 +24,8 @@ pub(super) struct Session {
     /// Held as long as this window is open, so that others neither read nor write.
     _lock: File,
     soon: Option<Task<()>>,
+    /// What was open before, until all of it is open again.
+    reopening: Option<Value>,
 }
 
 impl Workspace {
@@ -32,27 +37,64 @@ impl Workspace {
         if lock.try_lock().is_err() {
             return;
         }
-        if reopens && self.settings.reopen {
-            let read = std::fs::read(&file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
-            if let Some(before) = read {
-                self.reopen(&before, window, cx);
-            }
+        let read = || std::fs::read(&file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let before: Option<Value> = if reopens && self.settings.reopen { read() } else { None };
+        self.session = Some(Session { file, _lock: lock, soon: None, reopening: before.clone() });
+        if let Some(before) = before {
+            self.reopen(before, window, cx);
         }
-        self.session = Some(Session { file, _lock: lock, soon: None });
     }
 
-    fn reopen(&mut self, before: &Value, window: &mut Window, cx: &mut Context<Self>) {
+    fn reopen(&mut self, before: Value, window: &mut Window, cx: &mut Context<Self>) {
         let path = |value: &Value| value.as_str().map(PathBuf::from);
         if let Some(folder) = path(&before["folder"]).filter(|folder| folder.is_dir()) {
             self.folder = folder;
             self.sidebar.visible = before["tree"] == true;
             self.update_tree(cx);
         }
+        let paths = before["files"].as_array().into_iter().flatten().take(MOST_FILES);
+        let paths = paths.filter_map(|open| path(&open["path"]));
+        let large: Vec<_> = paths.filter(|path| self.is_large_text(path)).collect();
+        if large.is_empty() {
+            return self.reopen_files(&before, HashMap::new(), window, cx);
+        }
+        // All of them wait for the large ones, so that they stay in their order.
+        let loading = cx.background_spawn(async move {
+            let loaded =
+                large.into_iter().filter_map(|path| Some((path.clone(), FileOnDisk::load(&path).ok()?)));
+            loaded.collect()
+        });
+        let shown = self.tab_id();
+        cx.spawn_in(window, async move |this, cx| {
+            let loaded = busy(&this, cx, "Opening files…".into(), loading).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                // Somebody may work on something else already.
+                let other = (this.tab_id() != shown || this.is_dirty()).then(|| this.tab_id());
+                this.reopen_files(&before, loaded, window, cx);
+                if let Some(id) = other {
+                    this.activate_tab(id, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn reopen_files(
+        &mut self,
+        before: &Value,
+        mut loaded: HashMap<PathBuf, (FileOnDisk, Buffer)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let path = |value: &Value| value.as_str().map(PathBuf::from);
         let mut active = None;
         for (index, open) in before["files"].as_array().into_iter().flatten().take(MOST_FILES).enumerate() {
             // Files that are gone are no reason for a message.
             let Some(path) = path(&open["path"]).filter(|path| path.is_file()) else { continue };
-            self.open_path(&path, window, cx);
+            match loaded.remove(&path) {
+                Some((file, text)) => self.show_opened(Place::Local(file), text, window, cx),
+                None => self.open_path(&path, window, cx),
+            }
             if self.tab().path() != Some(&path) {
                 continue;
             }
@@ -74,10 +116,16 @@ impl Workspace {
             self.activate_tab(id, window, cx);
         }
         window.focus(&self.focus_handle(cx), cx);
+        if let Some(session) = &mut self.session {
+            session.reopening = None;
+        }
     }
 
     /// What is open now. Files on hosts need a login, and new texts have no place, so both are left out.
     fn session(&self, cx: &gpui::App) -> Value {
+        if let Some(before) = self.session.as_ref().and_then(|session| session.reopening.clone()) {
+            return before;
+        }
         let mut active = None;
         let mut files = vec![];
         for tab in &self.tabs {
@@ -112,6 +160,7 @@ impl Workspace {
 
     /// Writes down what is open at once, since the window closes.
     pub(super) fn end_session(&mut self, cx: &mut Context<Self>) {
+        crate::clipboard::catch_up(cx);
         let now = self.settings.reopen.then(|| self.session(cx));
         if let Some(session) = &mut self.session {
             session.soon = None;

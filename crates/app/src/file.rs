@@ -9,7 +9,7 @@ use std::{
 };
 
 use editor::Comments;
-use text::Snapshot;
+use text::{Buffer, Snapshot};
 
 const BOM: &str = "\u{feff}";
 
@@ -19,6 +19,7 @@ pub enum FileError {
     NotText,
     /// Another program changed the file since it was read or saved here.
     ChangedOnDisk,
+    TooLarge,
 }
 
 impl fmt::Display for FileError {
@@ -28,6 +29,7 @@ impl fmt::Display for FileError {
             FileError::NotText => {
                 f.write_str("the file is not UTF-8 text, which is all that is supported so far")
             }
+            FileError::TooLarge => f.write_str("the file is larger than 4 GB, which is not supported"),
             FileError::ChangedOnDisk => f.write_str("the file was changed by another program"),
         }
     }
@@ -67,6 +69,9 @@ impl FileOnDisk {
         let path = fs::canonicalize(path).or_else(|_| std::path::absolute(path))?;
         // Taken before reading: a change in between is then noticed when saving.
         let stamp = stamp(&path)?;
+        if stamp.is_some_and(|(_, length)| length > u32::MAX as u64) {
+            return Err(FileError::TooLarge);
+        }
         let bytes = if stamp.is_some() { fs::read(&path)? } else { vec![] };
         let mut text = String::from_utf8(bytes).map_err(|_| FileError::NotText)?;
         let has_bom = text.starts_with(BOM);
@@ -74,6 +79,13 @@ impl FileOnDisk {
             text.drain(..BOM.len());
         }
         Ok((FileOnDisk { path, has_bom, stamp }, text))
+    }
+
+    /// Reads a file, and prepares its text for editing. For large files this belongs in the background.
+    pub fn load(path: &Path) -> Result<(FileOnDisk, Buffer), FileError> {
+        let (file, text) = Self::open(path)?;
+        let text = Buffer::try_new(&text).map_err(|_| FileError::TooLarge)?;
+        Ok((file, text))
     }
 
     /// A place for saving a new text or a copy. What is there now gets replaced on saving.

@@ -237,9 +237,11 @@ impl Workspace {
         let name = path.to_string_lossy().into_owned();
         self.expected = Some((name.clone(), target, side));
         if self.is_tree_local(cx) {
-            self.open_path(&path, window, cx);
-            // It is open now, or was not opened.
-            self.expected = None;
+            // Then it is open, or could not be opened.
+            let then = move |this: &mut Self, _: &mut Window, _: &mut Context<Self>| {
+                this.expected.take_if(|(wanted, ..)| *wanted == name);
+            };
+            self.open_path_then(&path, then, window, cx);
         } else {
             self.open_remote(name, window, cx);
         }

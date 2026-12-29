@@ -90,7 +90,7 @@ impl TerminalView {
 
     pub(super) fn middle_click(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
-        if let Some(text) = clipboard::selection(cx) {
+        if let Some(text) = clipboard::selection(cx).and_then(|item| item.text()) {
             self.paste_text(&text, cx);
         }
     }

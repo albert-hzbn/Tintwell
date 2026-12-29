@@ -1,5 +1,6 @@
 //! Draws an `Editor` and turns input into commands.
 
+mod behind;
 mod blinking;
 mod blocks;
 mod color_marks;
@@ -11,14 +12,16 @@ mod mouse;
 mod typing;
 mod wrapping;
 
+use behind::Work;
+pub use behind::{AT_ONCE, Done};
 use blinking::Blinking;
 use element::{Drawn, EditorElement};
 use guides::Pair;
 pub use guides::{CursorShape, Looks};
 use marks::Mark;
-use wrapping::CellRows;
+use wrapping::{CellRows, KnownRows};
 
-use std::ops::Range;
+use std::{cell::RefCell, collections::VecDeque, ops::Range, rc::Rc};
 
 use editor::{Editor, Motion, Selection, Typing};
 use gpui::{
@@ -26,9 +29,12 @@ use gpui::{
     Render, SharedString, Window, actions, div, prelude::*, px,
 };
 use syntax::Highlighter;
-use text::{Anchor, Author, Bias, Buffer, Change, Edit, EditError, Snapshot};
+use text::{Anchor, Author, Bias, Buffer, Change, Edit, EditError};
 
-use crate::{clipboard, file, theme};
+use crate::{
+    clipboard::{self, Pasted},
+    file, theme,
+};
 
 actions!(
     editor,
@@ -119,9 +125,8 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 pub enum EditorEvent {
-    /// The text changed, by anyone. Events arrive after the update that caused them, when there
-    /// may have been further changes, so each brings the text that it led to.
-    Changed(Vec<Change>, Snapshot),
+    /// The text changed, by anyone.
+    Changed,
     /// A right click at a place in the window.
     MenuWanted(Point<Pixels>),
     /// The cursor of a cell should be seen. It is between these heights in the window.
@@ -169,6 +174,8 @@ pub struct EditorView {
     /// The line at the top and its number of rows, to stay there when that number changes.
     top_rows: (usize, usize),
     cell_rows: Option<CellRows>,
+    /// The rows of the long lines seen last.
+    known_rows: Rc<RefCell<VecDeque<KnownRows>>>,
     zoom: f32,
     /// Where the scroll bar was grabbed, from its top.
     grabbed: Option<Pixels>,
@@ -179,6 +186,9 @@ pub struct EditorView {
     language: &'static str,
     /// Colors are being worked out in the background.
     coloring: bool,
+    /// Commands that run in the background, from the first to the last.
+    working: Vec<Work>,
+    last_work: usize,
 }
 
 impl EventEmitter<EditorEvent> for EditorView {}
@@ -217,6 +227,7 @@ impl EditorView {
             wrap_width: None,
             top_rows: (0, 1),
             cell_rows: None,
+            known_rows: Default::default(),
             zoom: 1.,
             grabbed: None,
             map_grabbed: None,
@@ -224,6 +235,8 @@ impl EditorView {
             colors,
             language: "plaintext",
             coloring: false,
+            working: vec![],
+            last_work: 0,
         }
     }
 
@@ -269,14 +282,8 @@ impl EditorView {
     }
 
     /// Cleans up before saving, without moving the view.
-    pub fn tidy(&mut self, trim: bool, end_with_break: bool, cx: &mut Context<Self>) {
-        if !self.read_only {
-            let changes = self.editor.tidy(trim, end_with_break);
-            if !changes.is_empty() {
-                self.matches.clear();
-            }
-            self.report(changes, cx);
-        }
+    pub fn tidy(&mut self, trim: bool, end_with_break: bool, cx: &mut Context<Self>) -> Option<Done> {
+        self.run_behind(move |e| e.tidy(trim, end_with_break), cx)
     }
 
     /// The scale of the text, where 1 is normal.
@@ -379,7 +386,11 @@ impl EditorView {
     fn report(&mut self, changes: Vec<Change>, cx: &mut Context<Self>) {
         if !changes.is_empty() {
             self.colors.edited(&changes, self.editor.snapshot());
-            cx.emit(EditorEvent::Changed(changes, self.editor.snapshot()));
+            cx.emit(EditorEvent::Changed);
+            if changes.len() > 1000 || changes.iter().any(|change| change.text.len() > AT_ONCE) {
+                // Even letting go of so much takes a moment.
+                cx.background_spawn(async move { drop(changes) }).detach();
+            }
         }
         cx.notify();
     }
@@ -417,6 +428,7 @@ impl EditorView {
     }
 
     fn go(&mut self, motion: Motion, extend: bool, window: &Window, cx: &mut Context<Self>) {
+        self.catch_up(cx);
         let wrapping = self.wrapping(window);
         self.update(cx, |e| {
             e.go_with(motion, extend, |at, goal| wrapping.as_ref()?.go(at, motion, goal));
@@ -433,7 +445,13 @@ impl EditorView {
         if self.masked {
             return;
         }
-        let keep = if self.copies_line() { clipboard::copy_lines } else { clipboard::copy };
+        self.catch_up(cx);
+        let whole_lines = self.copies_line();
+        if self.copies_much() {
+            let editor = self.editor.clone();
+            return clipboard::copy_later(move || editor.copy(), whole_lines, cx);
+        }
+        let keep = if whole_lines { clipboard::copy_lines } else { clipboard::copy };
         keep(self.editor.copy(), cx);
     }
 
@@ -442,25 +460,55 @@ impl EditorView {
             return;
         }
         self.copy(&Copy, window, cx);
-        self.update(cx, |e| e.cut().1);
+        let is_large = self.copies_much();
+        self.run(|e| e.cut().1, is_large, cx);
     }
 
     fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some((text, whole_lines)) = clipboard::read_lines(cx) {
-            self.paste_text(&text, whole_lines, cx);
+        if let Some(pasted) = clipboard::pasted(cx) {
+            self.paste_item(pasted, cx);
         }
     }
 
-    fn paste_text(&mut self, text: &str, whole_lines: bool, cx: &mut Context<Self>) {
-        if self.single_line {
-            let text = text.lines().collect::<Vec<_>>().join(" ");
-            self.update(cx, |e| e.paste(&text));
-        } else {
-            self.update(cx, |e| if whole_lines { e.paste_lines(text) } else { e.paste(text) });
+    fn paste_item(&mut self, pasted: Pasted, cx: &mut Context<Self>) {
+        let single_line = self.single_line;
+        let is_large = pasted.item().is_some_and(|item| clipboard::size(item) > AT_ONCE);
+        let coming = matches!(pasted, Pasted::Coming(_)).then(|| pasted.clone());
+        let paste = move |e: &mut Editor| {
+            let Some(item) = pasted.item() else { return vec![] };
+            match item.text() {
+                Some(text) if single_line => e.paste(&text.lines().collect::<Vec<_>>().join(" ")),
+                Some(text) if clipboard::is_whole_lines(item) => e.paste_lines(&text),
+                Some(text) => e.paste(&text),
+                None => vec![],
+            }
+        };
+        match coming {
+            Some(coming) => self.run_when_here(paste, coming, cx),
+            None => self.run(paste, is_large && !single_line, cx),
         }
+    }
+
+    fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+        let is_large = self.editor.buffer().undo_size() > AT_ONCE;
+        self.run(Editor::undo, is_large, cx);
+    }
+
+    fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
+        let is_large = self.editor.buffer().redo_size() > AT_ONCE;
+        self.run(Editor::redo, is_large, cx);
+    }
+
+    fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
+        self.catch_up(cx);
+        self.update(cx, |e| {
+            e.select_all();
+            vec![]
+        });
     }
 
     fn single_cursor(&mut self, _: &SingleCursor, _: &mut Window, cx: &mut Context<Self>) {
+        self.catch_up(cx);
         self.update(cx, |e| {
             let newest = e.newest();
             let one = if e.selections().len() > 1 { newest } else { Selection::cursor(newest.head) };
@@ -488,17 +536,9 @@ macro_rules! motions {
 macro_rules! commands {
     ($div:expr, $cx:expr, $($action:ident => $command:expr;)*) => {
         $div$(.on_action($cx.listener(|this: &mut EditorView, _: &$action, _, cx| {
-            this.update(cx, |e: &mut Editor| $command(e))
+            this.run(|e: &mut Editor| $command(e), false, cx)
         })))*
     };
-}
-
-/// Wraps a command that only moves cursors.
-fn moving(command: impl Fn(&mut Editor)) -> impl Fn(&mut Editor) -> Vec<Change> {
-    move |editor| {
-        command(editor);
-        vec![]
-    }
 }
 
 impl Render for EditorView {
@@ -524,6 +564,9 @@ impl Render for EditorView {
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::single_cursor))
+            .on_action(cx.listener(Self::undo))
+            .on_action(cx.listener(Self::redo))
+            .on_action(cx.listener(Self::select_all))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::right_click))
             .on_mouse_move(cx.listener(Self::mouse_move))
@@ -546,7 +589,6 @@ impl Render for EditorView {
             PageDown, SelectPageDown => |this: &EditorView| Motion::Down(this.page());
         };
         let root = commands! { root, cx,
-            SelectAll => moving(|e| e.select_all());
             Backspace => Editor::backspace;
             Delete => |e: &mut Editor| e.delete(Motion::Right);
             DeleteWordLeft => |e: &mut Editor| e.delete(Motion::WordLeft);
@@ -554,8 +596,6 @@ impl Render for EditorView {
             NewLine => Editor::new_line;
             Indent => Editor::indent;
             Outdent => Editor::outdent;
-            Undo => Editor::undo;
-            Redo => Editor::redo;
         };
         root.child(EditorElement(cx.entity()))
     }

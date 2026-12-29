@@ -14,7 +14,7 @@ use crate::{
 /// How much is selected, if anything is.
 fn selected(editor: &Editor) -> String {
     let text = editor.snapshot();
-    let ranges = editor.selections().iter().map(|s| s.range());
+    let ranges = editor.selections().iter().map(|s| s.range()).filter(|r| !r.is_empty());
     let letters: usize =
         ranges.map(|r| text.rope().byte_to_char(r.end) - text.rope().byte_to_char(r.start)).sum();
     match (editor.selections().len(), letters) {
@@ -58,6 +58,7 @@ impl Workspace {
                 e.message_at_cursor(),
             )
         });
+        let is_slow = self.editor().read(cx).is_slow();
         let mut shown_format = None;
         let (kind, place) = match (&self.tab().file, self.active_viewer()) {
             (Place::Viewed(viewed), Some(viewer)) => {
@@ -136,6 +137,7 @@ impl Workspace {
             .text_size(theme::scaled(12.5))
             .text_color(theme::muted())
             .children(remote)
+            .when(is_slow, |bar| bar.child(item("working").cursor_default().child("Working…")))
             .children(counts("errors", errors, Severity::Error, cx))
             .children(counts("warnings", warnings, Severity::Warning, cx))
             .child(div().flex_1().min_w_0().px_2().overflow_hidden().whitespace_nowrap().children(

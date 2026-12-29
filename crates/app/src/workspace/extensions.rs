@@ -9,6 +9,7 @@ use std::{
 
 use extension::{Known, Manifest, Process, Store, notebook::Start};
 use gpui::{AppContext, Context, Entity, Focusable, InteractiveElement, PathPromptOptions, Task, Window};
+use text::Buffer;
 
 use crate::{
     commands::ShowExtensions,
@@ -284,7 +285,7 @@ impl Workspace {
             home,
             watch: None,
         };
-        self.show_opened(Place::Viewed(viewed), "", window, cx);
+        self.show_opened(Place::Viewed(viewed), Buffer::new(""), window, cx);
     }
 
     pub(crate) fn offer_extension(&mut self, known: &Known, path: &Path, then: Then, cx: &mut Context<Self>) {

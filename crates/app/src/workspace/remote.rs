@@ -9,6 +9,7 @@ use std::{
 use extension::Known;
 use futures::future::{self, Either};
 use gpui::{AppContext, AsyncWindowContext, Context, Task, WeakEntity, Window};
+use text::Buffer;
 
 use crate::{
     commands::*,
@@ -367,15 +368,20 @@ impl Workspace {
         }
         // What is open already needs no answer from the host.
         if let Some(file) = self.open_file_on(&connection.host, &path) {
-            return self.show_opened(Place::Remote(file), "", window, cx);
+            return self.show_opened(Place::Remote(file), Buffer::new(""), window, cx);
         }
         let wanted = path.clone();
-        let opening = cx.background_spawn(async move { connection.open(&wanted) });
+        let opening = cx.background_spawn(async move {
+            let opened = connection.open(&wanted);
+            let text = if let Ok(Opened::File(_, text)) = &opened { text } else { "" };
+            let text = Buffer::new(text);
+            (opened, text)
+        });
         cx.spawn_in(window, async move |this, cx| {
-            let opened = announced(&this, cx, &path, opening).await;
+            let (opened, text) = announced(&this, cx, &path, opening).await;
             let _ = this.update_in(cx, |this, window, cx| match opened {
                 Ok(Opened::Folder(folder)) => this.browse(folder, window, cx),
-                Ok(Opened::File(file, text)) => this.show_opened(Place::Remote(file), &text, window, cx),
+                Ok(Opened::File(file, _)) => this.show_opened(Place::Remote(file), text, window, cx),
                 Err(error) => this.remote_error(&format!("Cannot open {path}"), &error, cx),
             });
         })

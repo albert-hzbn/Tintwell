@@ -284,12 +284,26 @@ impl Highlighter {
     /// Moves colors along with edits, whose ranges are in the text before them, in order.
     pub fn edited(&mut self, changes: &[Change], after: Snapshot) {
         let before = std::mem::replace(&mut self.text, after);
-        for change in changes.iter().rev() {
+        let Some(first) = changes.first() else { return };
+        let first = before.rope().byte_to_line(first.range.start);
+        self.states.truncate(first / CHUNK + 1);
+        // There may be thousands of changes, and only those among the lines with colors matter one by one.
+        let count = before.rope().len_lines();
+        let place = |line: usize| before.rope().line_to_byte(line.min(count));
+        let start = place(self.first);
+        let end = place(self.first + self.lines.len());
+        let above = changes.partition_point(|change| change.range.end < start);
+        let below = changes.partition_point(|change| change.range.start <= end);
+        for change in changes[above..below.max(above)].iter().rev() {
             self.shift(change, &before);
         }
+        if above > 0 {
+            let moved = |at: usize, change: &Change| at + change.text.len() - change.range.len();
+            let start = changes[..above].iter().fold(start, moved);
+            self.first = self.text.rope().byte_to_line(start);
+        }
         // What is above the first change stays as it is.
-        let first = changes.iter().map(|change| before.rope().byte_to_line(change.range.start)).min();
-        let end = first.map_or(self.exact.end, |line| line.min(self.exact.end));
+        let end = first.min(self.exact.end);
         self.exact =
             if self.lines.is_empty() || end <= self.exact.start { 0..0 } else { self.exact.start..end };
     }
@@ -301,12 +315,11 @@ impl Highlighter {
         };
         let (start, start_column) = place(change.range.start);
         let (end, end_column) = place(change.range.end);
-        self.states.truncate(start / CHUNK + 1);
-        let added = change.text.matches('\n').count();
-        if end < self.first {
-            self.first = self.first + added - (end - start);
-            return;
+        if change.text.len() > MAX_BYTES {
+            // Counting its lines takes longer than starting over, and such a text has no colors anyway.
+            return self.lines.clear();
         }
+        let added = change.text.matches('\n').count();
         let Some(from) = start.checked_sub(self.first).filter(|_| added <= MAX_LINES) else {
             return self.lines.clear();
         };

@@ -34,6 +34,10 @@ fn main() -> ExitCode {
     let is_plain_start = path.is_none();
     let shown = path.take_if(|p| p.is_dir());
     let viewed = path.take_if(|p| p.exists() && store.for_file(p).is_some());
+    // The window does not wait for a large one.
+    let is_large =
+        |p: &mut PathBuf| p.metadata().is_ok_and(|data| data.len() > app::editor_view::AT_ONCE as u64);
+    let viewed = viewed.or_else(|| path.take_if(is_large));
     let opened = match path.as_deref().map(FileOnDisk::open).transpose() {
         Ok(opened) => opened,
         Err(error) => {

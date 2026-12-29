@@ -206,3 +206,26 @@ fn one_very_long_line_can_be_read_to_its_end() {
     t.click_at(870., TEXT + 11.);
     assert!(end.1 - t.position().1 < 200, "scrolled to the last row: {:?} of {end:?}", t.position());
 }
+
+#[test]
+fn typing_goes_on_while_a_file_is_written() {
+    let mut t = Test::new("saving", "a.txt", "one\n");
+    let (changed, unchanged) = (["a.txt •"], ["a.txt"]);
+    t.quick_keys("a ctrl-s b");
+    assert_eq!((t.on_disk("a.txt").as_str(), &t.titles()[..]), ("one\n", &changed.map(String::from)[..]));
+    t.draw();
+    assert_eq!((t.on_disk("a.txt").as_str(), &t.titles()[..]), ("aone\n", &changed.map(String::from)[..]));
+    // The second one waits for the first, and nothing thinks that another program was there.
+    t.quick_keys("ctrl-s c ctrl-s d ctrl-s");
+    t.draw();
+    assert_eq!(
+        (t.on_disk("a.txt").as_str(), &t.titles()[..]),
+        ("abcdone\n", &unchanged.map(String::from)[..])
+    );
+    assert!(t.notices().is_empty());
+    // A tab that is closed at once is saved too, without a question.
+    t.quick_keys("e ctrl-s ctrl-w");
+    t.draw();
+    assert_eq!((t.on_disk("a.txt").as_str(), t.titles().len()), ("abcdeone\n", 1));
+    assert_eq!(t.titles(), ["Untitled-1"]);
+}

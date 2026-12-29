@@ -17,6 +17,14 @@ impl Test {
         }
     }
 
+    /// Presses keys so fast that nothing in the background is done in between.
+    pub fn quick_keys(&mut self, keys: &'static str) {
+        for key in keys.split(' ') {
+            let key = Keystroke::parse(key).unwrap();
+            self.cx.update_window(self.window, |_, window, cx| window.dispatch_keystroke(key, cx)).unwrap();
+        }
+    }
+
     /// Presses a key and lets it go again, which matters to programs that look at what is held.
     pub fn press_key(&mut self, key: &'static str) {
         self.keys(key);

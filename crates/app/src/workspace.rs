@@ -38,11 +38,12 @@ pub(crate) use notices::NoticeAction;
 
 use std::path::{Path, PathBuf};
 
+use futures::{channel::oneshot, future::Shared};
 use gpui::{
     Action, App, Context, Entity, FocusHandle, Focusable, IntoElement, MouseButton, Render, Subscription,
     Window, div, prelude::*, px,
 };
-use text::Snapshot;
+use text::{Buffer, Snapshot};
 
 use crate::{
     editor_view::EditorView,
@@ -96,6 +97,9 @@ pub(crate) enum Place {
     Viewed(Viewed),
 }
 
+/// The end of a save, for everyone who waits for it.
+type Saving = Shared<oneshot::Receiver<bool>>;
+
 struct Tab {
     id: TabId,
     file: Place,
@@ -112,6 +116,10 @@ struct Tab {
     dirty: (u64, bool),
     /// The last try failed, so nothing is saved again without being asked to.
     cannot_save: bool,
+    /// While the file is being written: whether that worked, once it is done.
+    saving: Option<Saving>,
+    /// The same for a save that waits for work on the text.
+    waiting: Option<Saving>,
     _changes: Vec<Subscription>,
 }
 
@@ -128,15 +136,6 @@ impl Tab {
     fn set_language(&mut self, language: &'static str, cx: &mut App) {
         self.language = language;
         self.editor.update(cx, |e, cx| e.set_language(language, cx));
-    }
-
-    fn update_dirty(&mut self, cx: &App) {
-        let text = self.editor.read(cx).editor().snapshot();
-        if self.dirty.0 != text.version() {
-            // Comparing the text notices when undo leads back to what was saved.
-            let same = text.len() == self.saved.len() && text.rope() == self.saved.rope();
-            self.dirty = (text.version(), !same);
-        }
     }
 
     fn mark_saved(&mut self, text: Snapshot) {
@@ -298,7 +297,7 @@ impl Workspace {
         };
         let (file, text) =
             opened.map_or((Place::New, String::new()), |(file, text)| (Place::Local(file), text));
-        workspace.add_tab(file, &text, window, cx);
+        workspace.add_tab(file, Buffer::new(&text), window, cx);
         workspace
     }
 

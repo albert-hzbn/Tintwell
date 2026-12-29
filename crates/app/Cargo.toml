@@ -30,6 +30,9 @@ syntax.workspace = true
 tar.workspace = true
 text.workspace = true
 
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+gpui_platform_linux.workspace = true
+
 [dev-dependencies]
 testing.workspace = true
 gpui = { workspace = true, features = ["test-support"] }

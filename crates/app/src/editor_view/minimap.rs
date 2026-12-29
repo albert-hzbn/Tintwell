@@ -101,9 +101,12 @@ impl EditorView {
                 quads.push(across(line, theme::search_match()));
             }
         }
-        for selection in self.editor.selections() {
+        let mut last = None;
+        let selections = self.editor.selections();
+        let from = selections.partition_point(|selection| selection.range().end < start);
+        for selection in selections[from..].iter().take_while(|selection| selection.range().start <= end) {
             let line = rope.byte_to_line(selection.head);
-            if shown.contains(&line) {
+            if shown.contains(&line) && last.replace(line) != Some(line) {
                 quads.push(across(line, theme::selection()));
             }
         }

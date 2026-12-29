@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/*", "extensions/*"]
 # This belongs to the workspace of AtomForge, which is built with it.
-exclude = ["extensions/atomforge-app/eframe"]
+exclude = ["extensions/atomforge-app/eframe", "vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -36,6 +36,7 @@ glam = "0.30"
 # Before 1.0 any release may break the API, so upgrades are deliberate.
 gpui = { version = "=0.3.0", default-features = false }
 gpui_platform = { version = "=0.3.0", default-features = false }
+gpui_platform_linux = { version = "=0.3.0", default-features = false }
 gpui_renderer_wgpu = "=0.3.0"
 hayro = "0.10"
 heifer = { version = "1.9", default-features = false }
@@ -65,6 +66,10 @@ tokio = "1"
 two-face = { version = "0.5.3", default-features = false }
 unicode-segmentation = "1"
 vp8-decoder = "0.1"
+
+# GPUI's part for Linux, changed so that the clipboard does not hold up the window. Its CHANGES.md says how.
+[patch.crates-io]
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }
 
 [profile.dev]
 debug = "line-tables-only"

@@ -2,16 +2,36 @@
 
 use std::path::Path;
 
+use futures::{FutureExt, channel::oneshot, future::join_all};
 use gpui::{Context, Task, Window, prelude::*};
 use text::{Author, Edit, Snapshot};
 
-use super::{Place, Tab, TabId, Workspace, copies::Send, name, notices::NoticeAction};
+use super::{Place, Saving, Tab, TabId, Workspace, copies::Send, name, notices::NoticeAction};
 use crate::{
     commands::*,
+    editor_view::{AT_ONCE, Done},
     file::{self, FileError, FileOnDisk},
     problem::Severity,
     ssh::{Opened, RemoteFile, SshError},
 };
+
+/// The place that a text was read from, and what differs there. Or why it could not be read.
+type Reverted = Result<(Place, Edit), String>;
+
+/// Turns the old text into the new one. Replacing only what differs keeps the cursor and scroll position.
+fn difference(old: &Snapshot, new: &str) -> Edit {
+    let old = old.text();
+    let mut start = old.bytes().zip(new.bytes()).take_while(|(a, b)| a == b).count();
+    while !old.is_char_boundary(start) || !new.is_char_boundary(start) {
+        start -= 1;
+    }
+    let rest = old[start..].bytes().rev().zip(new[start..].bytes().rev());
+    let mut end = rest.take_while(|(a, b)| a == b).count();
+    while !old.is_char_boundary(old.len() - end) || !new.is_char_boundary(new.len() - end) {
+        end -= 1;
+    }
+    Edit::new(start..old.len() - end, &new[start..new.len() - end])
+}
 
 impl Workspace {
     pub(super) fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
@@ -46,14 +66,13 @@ impl Workspace {
     }
 
     /// Cleans up a text as the settings want it, right before it is saved.
-    fn tidy(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn tidy(&mut self, index: usize, cx: &mut Context<Self>) -> Option<Done> {
         let tab = &self.tabs[index];
         // At the end of a line of Markdown, spaces have a meaning.
         let trim = self.settings.trim_on_save && tab.language != "markdown";
         let end_with_break = self.settings.break_at_end;
-        if (trim || end_with_break) && !matches!(tab.file, Place::Viewed(_)) {
-            tab.editor.update(cx, |e, cx| e.tidy(trim, end_with_break, cx));
-        }
+        let is_wanted = (trim || end_with_break) && !matches!(tab.file, Place::Viewed(_));
+        tab.editor.update(cx, |e, cx| if is_wanted { e.tidy(trim, end_with_break, cx) } else { None })
     }
 
     /// Saves a tab, asking for a place if it has none. The result tells whether it was saved.
@@ -69,13 +88,52 @@ impl Workspace {
                 }
             });
         }
-        if let Some(index) = self.index(id) {
-            self.tidy(index, cx);
+        let Some(index) = self.index(id) else { return Task::ready(false) };
+        // What was asked for before belongs in the file.
+        if let Some(done) = self.tabs[index].editor.read(cx).when_done() {
+            return self.save_after(id, done, Self::save_tab, window, cx);
         }
+        if let Some(tidied) = self.tidy(index, cx) {
+            return self.save_after(id, tidied.map(drop), Self::save_tidied, window, cx);
+        }
+        self.save_tidied(id, window, cx)
+    }
+
+    /// Saves when something else is done. Closing the tab waits for that.
+    fn save_after(
+        &mut self,
+        id: TabId,
+        done: impl Future<Output = ()> + 'static,
+        save: fn(&mut Self, TabId, &mut Window, &mut Context<Self>) -> Task<bool>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
+        let (sender, waiting) = oneshot::channel();
+        let waiting = waiting.shared();
+        if let Some(index) = self.index(id) {
+            let before = self.tabs[index].waiting.replace(waiting.clone());
+            // One that waits already is not forgotten.
+            if let Some(before) = before.filter(|before| before.peek().is_none()) {
+                self.tabs[index].waiting = Some(before);
+            }
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            done.await;
+            let saved = match this.update_in(cx, |this, window, cx| save(this, id, window, cx)) {
+                Ok(saved) => saved.await,
+                Err(_) => false,
+            };
+            let _ = sender.send(saved);
+        })
+        .detach();
+        cx.spawn(async move |_, _| waiting.await == Ok(true))
+    }
+
+    fn save_tidied(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
         match self.index(id) {
             None => Task::ready(false),
             Some(index) => match self.tabs[index].file {
-                Place::Local(_) => Task::ready(self.write(id, false, cx)),
+                Place::Local(_) => self.write(id, false, cx),
                 Place::Remote(_) => self.write_remote(id, false, cx),
                 Place::New => self.ask_where_to_save(id, window, cx),
                 Place::Viewed(_) => {
@@ -122,74 +180,155 @@ impl Workspace {
                 Ok(Err(error)) => {
                     let text = format!("Cannot show the file dialog: {error}");
                     this.notify(Severity::Error, text, NoticeAction::None, cx);
-                    false
+                    Task::ready(false)
                 }
-                _ => false,
+                _ => Task::ready(false),
             });
-            saved.unwrap_or(false)
+            match saved {
+                Ok(saved) => saved.await,
+                Err(_) => false,
+            }
         })
     }
 
     /// Saves a tab in a new place, where it stays from then on.
-    fn save_to(&mut self, id: TabId, path: &Path, cx: &mut Context<Self>) -> bool {
-        let Some(index) = self.index(id) else { return false };
+    fn save_to(&mut self, id: TabId, path: &Path, cx: &mut Context<Self>) -> Task<bool> {
+        let Some(index) = self.index(id) else { return Task::ready(false) };
         let file = match FileOnDisk::at(path) {
             Ok(file) => file,
             Err(error) => {
                 self.notify(Severity::Error, format!("Not saved: {error}"), NoticeAction::None, cx);
-                return false;
+                return Task::ready(false);
             }
         };
         if self.tabs.iter().any(|t| t.id != id && t.path() == Some(&file.path)) {
             let text = format!("Not saved: {} is open in another tab", name(&file.path));
             self.notify(Severity::Error, text, NoticeAction::None, cx);
-            return false;
+            return Task::ready(false);
         }
         let new_path = file.path.clone();
         let old = std::mem::replace(&mut self.tabs[index].file, Place::Local(file));
         // The dialog has already asked about replacing an existing file.
-        if !self.write(id, true, cx) {
-            self.tabs[index].file = old;
-            return false;
-        }
-        let tab = &mut self.tabs[index];
-        tab.title = name(&new_path);
-        tab.set_language(file::language(&new_path), cx);
-        self.note_recent(new_path.clone());
-        self.saved_in_tree(new_path, true, cx);
-        cx.notify();
-        true
+        let writing = self.write(id, true, cx);
+        cx.spawn(async move |this, cx| {
+            let saved = writing.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(index) = this.index(id) else { return };
+                let tab = &mut this.tabs[index];
+                if !saved {
+                    tab.file = old;
+                    return;
+                }
+                tab.title = name(&new_path);
+                tab.set_language(file::language(&new_path), cx);
+                this.note_recent(new_path.clone());
+                this.saved_in_tree(new_path, true, cx);
+                cx.notify();
+            });
+            saved
+        })
     }
 
-    /// Returns whether the file was saved. Failures are shown.
-    pub(super) fn write(&mut self, id: TabId, overwrite: bool, cx: &mut Context<Self>) -> bool {
-        let Some(index) = self.index(id) else { return false };
+    /// Writes the file in the background, since disks can take long. The result tells whether that worked. Failures
+    /// are shown. The tab counts as changed until everything is on the disk.
+    pub(super) fn write(&mut self, id: TabId, overwrite: bool, cx: &mut Context<Self>) -> Task<bool> {
+        let Some(index) = self.index(id) else { return Task::ready(false) };
         let tab = &mut self.tabs[index];
-        let Place::Local(file) = &mut tab.file else { return false };
+        if let Some(before) = tab.saving.clone() {
+            // Two at once would disturb each other. The later one saves what was typed until its turn.
+            return cx.spawn(async move |this, cx| {
+                let saved = before.await == Ok(true);
+                let again = this.update(cx, |this, cx| {
+                    let is_done = saved && this.index(id).is_none_or(|index| !this.tabs[index].dirty.1);
+                    if is_done && !overwrite { Task::ready(true) } else { this.write(id, overwrite, cx) }
+                });
+                match again {
+                    Ok(again) => again.await,
+                    Err(_) => false,
+                }
+            });
+        }
+        let Place::Local(file) = &tab.file else { return Task::ready(false) };
+        let mut file = file.clone();
         tab.editor.update(cx, |e, _| e.seal());
         let snapshot = tab.editor.read(cx).editor().snapshot();
-        let result = file.save(&snapshot, overwrite);
-        let path = file.path.clone();
+        let (done, saving) = oneshot::channel();
+        let saving = saving.shared();
+        tab.saving = Some(saving.clone());
+        let text = snapshot.clone();
+        let writing = cx.background_spawn(async move {
+            let result = file.save(&text, overwrite);
+            (file, result)
+        });
+        // Not even closing the tab stops this.
+        cx.spawn(async move |this, cx| {
+            let (file, result) = writing.await;
+            let saved = result.is_ok();
+            let _ = this.update(cx, |this, cx| this.finish_write(id, file, snapshot, result, cx));
+            let _ = done.send(saved);
+        })
+        .detach();
+        cx.spawn(async move |_, _| saving.await == Ok(true))
+    }
+
+    fn finish_write(
+        &mut self,
+        id: TabId,
+        saved: FileOnDisk,
+        text: Snapshot,
+        result: Result<(), FileError>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.notify();
+        let Some(index) = self.index(id) else { return };
+        let tab = &mut self.tabs[index];
+        tab.saving = None;
+        let path = saved.path.clone();
+        // The text may have got another place meanwhile, and is not saved there.
+        if !matches!(&tab.file, Place::Local(file) if file.path == path) {
+            return;
+        }
         self.notices.retain(|n| !matches!(n.action, NoticeAction::Overwrite(tab) if tab == id));
+        let tab = &mut self.tabs[index];
         match result {
             Ok(()) => {
-                self.tabs[index].mark_saved(snapshot);
-                self.tabs[index].cannot_save = false;
+                tab.file = Place::Local(saved);
+                tab.mark_saved(text);
+                tab.cannot_save = false;
+                // The user may have typed on in the meantime.
+                self.update_dirty(id, cx);
                 let settings = self.settings_file.clone();
                 if let Some(file) = settings.filter(|f| f.canonicalize().is_ok_and(|f| f == path)) {
                     self.use_settings(file, cx);
                 }
-                cx.notify();
-                true
+                // A change after this one may have waited for it.
+                self.save_soon(id, cx);
             }
             Err(error) => {
                 let changed = matches!(error, FileError::ChangedOnDisk);
                 let action = if changed { NoticeAction::Overwrite(id) } else { NoticeAction::None };
-                self.tabs[index].cannot_save = true;
+                tab.cannot_save = true;
                 self.notify(Severity::Error, format!("{} not saved: {error}", name(&path)), action, cx);
-                false
             }
         }
+    }
+
+    /// Waits for texts that are being changed in the background, and for files that are being written.
+    pub(super) fn when_written(
+        &self,
+        ids: &[TabId],
+        cx: &Context<Self>,
+    ) -> Option<impl Future<Output = ()> + use<>> {
+        let tabs: Vec<_> = self.tabs.iter().filter(|tab| ids.contains(&tab.id)).collect();
+        let is_running = |saving: &Saving| saving.peek().is_none();
+        let running = tabs.iter().flat_map(|tab| [tab.saving.clone(), tab.waiting.clone()]).flatten();
+        let running: Vec<_> = running.filter(is_running).collect();
+        let changing: Vec<_> = tabs.iter().filter_map(|tab| tab.editor.read(cx).when_done()).collect();
+        let is_any = !running.is_empty() || !changing.is_empty();
+        is_any.then_some(async move {
+            join_all(changing).await;
+            join_all(running).await;
+        })
     }
 
     /// What a save on a host needs. Later edits do not disturb it.
@@ -219,8 +358,8 @@ impl Workspace {
             Ok(()) => {
                 tab.mark_saved(saved);
                 // The user may have typed on in the meantime.
-                tab.update_dirty(cx);
-                if let Place::Remote(file) = &tab.file {
+                self.update_dirty(id, cx);
+                if let Place::Remote(file) = &self.tabs[index].file {
                     let path = file.path.clone().into();
                     self.saved_in_tree(path, false, cx);
                 }
@@ -258,6 +397,7 @@ impl Workspace {
     /// Reads the file again. This can be undone.
     pub(crate) fn revert(&mut self, _: &Revert, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.tab().id;
+        let version = self.editor().read(cx).editor().buffer().version();
         if let Place::Viewed(viewed) = &self.tab().file {
             return match viewed.remote.clone() {
                 Some((_, path)) => self.open_remote(path, window, cx),
@@ -266,51 +406,60 @@ impl Workspace {
         }
         if let Place::Remote(file) = &self.tab().file {
             let (connection, path) = (file.connection.clone(), file.path.clone());
-            let opening = cx.background_spawn(async move { connection.open(&path) });
-            cx.spawn(async move |this, cx| {
-                let opened = opening.await;
-                let _ = this.update(cx, |this, cx| match opened {
-                    Ok(Opened::File(file, text)) => this.replace_text(id, Place::Remote(file), &text, cx),
-                    Ok(Opened::Folder(_)) => {}
-                    Err(error) => {
-                        let text = format!("Cannot revert: {error}");
-                        this.notify(Severity::Error, text, NoticeAction::None, cx);
-                    }
-                });
-            })
-            .detach();
-            return;
+            let old = self.editor().read(cx).editor().snapshot();
+            let opening = cx.background_spawn(async move {
+                match connection.open(&path) {
+                    Ok(Opened::File(file, text)) => Some(Ok((Place::Remote(file), difference(&old, &text)))),
+                    Ok(Opened::Folder(_)) => None,
+                    Err(error) => Some(Err(error.to_string())),
+                }
+            });
+            return self.finish_revert(id, version, opening, cx);
         }
-        let Some(path) = self.tab().path() else { return };
-        let (file, new) = match FileOnDisk::open(path) {
-            Ok(opened) => opened,
-            Err(error) => {
-                return self.notify(
-                    Severity::Error,
-                    format!("Cannot revert: {error}"),
-                    NoticeAction::None,
-                    cx,
-                );
-            }
+        let Some(path) = self.tab().path().map(Path::to_owned) else { return };
+        let old = self.editor().read(cx).editor().snapshot();
+        let is_large = old.len() > AT_ONCE || self.is_large_text(&path);
+        let read = move || {
+            let opened = FileOnDisk::open(&path).map_err(|error| error.to_string())?;
+            Ok((Place::Local(opened.0), difference(&old, &opened.1)))
         };
-        self.replace_text(id, Place::Local(file), &new, cx);
+        if is_large {
+            let reading = cx.background_spawn(async move { Some(read()) });
+            return self.finish_revert(id, version, reading, cx);
+        }
+        self.take_reverted(id, version, read(), cx);
     }
 
-    fn replace_text(&mut self, id: TabId, file: Place, new: &str, cx: &mut Context<Self>) {
+    fn finish_revert(
+        &mut self,
+        id: TabId,
+        version: u64,
+        reading: Task<Option<Reverted>>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            if let Some(read) = reading.await {
+                let _ = this.update(cx, |this, cx| this.take_reverted(id, version, read, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Puts what was saved into a text, unless somebody typed on since `version`.
+    fn take_reverted(&mut self, id: TabId, version: u64, read: Reverted, cx: &mut Context<Self>) {
         let Some(index) = self.index(id) else { return };
         let editor = self.tabs[index].editor.clone();
-        let old = editor.read(cx).text();
-        // Replacing only what differs keeps the cursor and scroll position.
-        let mut start = old.bytes().zip(new.bytes()).take_while(|(a, b)| a == b).count();
-        while !old.is_char_boundary(start) || !new.is_char_boundary(start) {
-            start -= 1;
-        }
-        let rest = old[start..].bytes().rev().zip(new[start..].bytes().rev());
-        let mut end = rest.take_while(|(a, b)| a == b).count();
-        while !old.is_char_boundary(old.len() - end) || !new.is_char_boundary(new.len() - end) {
-            end -= 1;
-        }
-        let edit = Edit::new(start..old.len() - end, &new[start..new.len() - end]);
+        let (file, edit) = match read {
+            Ok(_) if editor.read(cx).editor().buffer().version() != version => {
+                let text = "Not reverted, because the text was changed meanwhile. Revert it again";
+                return self.notify(Severity::Warning, text.to_owned(), NoticeAction::None, cx);
+            }
+            Ok(read) => read,
+            Err(error) => {
+                let text = format!("Cannot revert: {error}");
+                return self.notify(Severity::Error, text, NoticeAction::None, cx);
+            }
+        };
         let applied = editor.update(cx, |e, cx| {
             e.seal();
             e.apply(Author::User, vec![edit], cx)
@@ -329,7 +478,7 @@ impl Workspace {
         match self.tabs[index].file {
             Place::Remote(_) => self.write_remote(id, true, cx).detach(),
             Place::Viewed(_) => self.send_home(id, Send::Over, cx).detach(),
-            _ => drop(self.write(id, true, cx)),
+            _ => self.write(id, true, cx).detach(),
         }
     }
 }

@@ -38,7 +38,7 @@ fn saving_writes_the_file() {
 }
 ```
 
-- **Do:** `keys`, `type_text`, `click_at`, `click`, `drag`, `wheel`, `click_button`, `open`, and `change` for what no key does.
+- **Do:** `keys`, `quick_keys` (which does not wait for what is in the background), `type_text`, `click_at`, `click`, `drag`, `wheel`, `click_button`, `open`, and `change` for what no key does.
 - **Look:** `text`, `selected`, `position`, `titles`, `tree`, `offered`, `menu`, `notices`, `screen` (of the terminal), `copied`,
   `screenshot`, `count` (of pixels), and `work` for everything else in `Workspace`.
 - **Wait** with `wait("what", |t| …)` for programs, hosts and models. Do not sleep: `wait` ends as soon as it is true, and

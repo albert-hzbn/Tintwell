@@ -278,6 +278,34 @@ fn exit_waits_for_the_answers(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn exit_waits_for_a_file_that_is_being_written(cx: &mut TestAppContext) {
+    let folder = Folder::new("exit-writing");
+    let (a, b) = (folder.file("a.txt", ""), folder.file("b.txt", ""));
+    let keys = if cfg!(target_os = "macos") { ["x", "cmd-s", "cmd-q"] } else { ["x", "ctrl-s", "ctrl-q"] };
+    // Nothing in the background is done between the keys.
+    let quickly = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            for key in keys {
+                window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+            }
+        });
+        cx.run_until_parked();
+    };
+    let mut other = cx.clone();
+    let (_workspace, first) = open(cx, &folder, Some(&a));
+    quickly(first);
+    assert_eq!((folder.read("a.txt").unwrap().as_str(), first.windows().len()), ("x", 0));
+
+    // If the file cannot be written, the window stays and asks.
+    let (workspace, second) = open(&mut other, &folder, Some(&b));
+    folder.file("b.txt", "by another program");
+    quickly(second);
+    assert_eq!(second.windows().len(), 1);
+    assert!(question(&workspace, second).is_some());
+    assert_eq!(folder.read("b.txt").unwrap(), "by another program");
+}
+
+#[gpui::test]
 fn save_all_and_revert(cx: &mut TestAppContext) {
     let folder = Folder::new("save-all");
     let (a, b) = (folder.file("a.txt", "a"), folder.file("b.txt", "b"));

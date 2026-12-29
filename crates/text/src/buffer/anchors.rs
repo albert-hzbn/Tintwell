@@ -40,6 +40,9 @@ impl Buffer {
 
     /// Current offsets for anchors made on this buffer. Resolving many at once costs one scan.
     pub fn resolve(&self, anchors: &[Anchor]) -> Vec<usize> {
+        if anchors.is_empty() {
+            return vec![];
+        }
         let mut result: Vec<usize> =
             anchors.iter().map(|a| if a.bias == Bias::Left { 0 } else { self.len() }).collect();
         // Sorted by offset within each operation, so a fragment finds its anchors quickly.

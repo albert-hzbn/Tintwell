@@ -1,11 +1,12 @@
 //! What each command does, and when it can be used.
 
+use editor::Editor;
 use gpui::{Action, App, Context, Focusable, Window, prelude::*};
 
 use super::{Place, Workspace, notices::NoticeAction, options::ZOOM_STEP};
 use crate::{
     commands::*,
-    editor_view::{Redo, Undo},
+    editor_view::{AT_ONCE, Redo, Undo},
     file::{self},
     problem::Severity,
     settings::AutoSave,
@@ -21,11 +22,10 @@ impl Workspace {
         let Some(text) = self.text_to_change(window, cx) else { return };
         let is_file = text == *self.editor();
         let comments = file::comments(if is_file { self.tab().language } else { text.read(cx).language() });
-        text.update(cx, |e, cx| {
-            e.update(cx, |e| {
-                if block { e.toggle_block_comment(comments) } else { e.toggle_line_comment(comments) }
-            })
-        });
+        let toggle = move |e: &mut Editor| {
+            if block { e.toggle_block_comment(comments) } else { e.toggle_line_comment(comments) }
+        };
+        text.update(cx, |e, cx| e.run(toggle, false, cx));
     }
 
     fn step_problem(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -234,7 +234,10 @@ impl Workspace {
             ($action:ident) => {
                 root = root.on_action(cx.listener(|this, _: &$action, window, cx| {
                     if let Some(text) = this.text_to_change(window, cx) {
-                        text.update(cx, |e, cx| e.update(cx, <$action as DocumentAction>::COMMAND));
+                        text.update(cx, |e, cx| {
+                            let is_large = may_change_everything(&$action, e.editor());
+                            e.run(<$action as DocumentAction>::COMMAND, is_large, cx)
+                        });
                     }
                 }));
             };
@@ -245,6 +248,20 @@ impl Workspace {
         let root = Self::extension_actions(Self::frame_actions(root, cx), cx);
         Self::menu_actions(Self::assistant_actions(Self::panel_actions(root, cx), cx), cx)
     }
+}
+
+/// Whether a command goes through the whole text, and that is large.
+fn may_change_everything(action: &dyn Action, editor: &Editor) -> bool {
+    let action = action.as_any();
+    let is_whole = action.is::<TrimTrailingWhitespace>()
+        || action.is::<IndentWithSpaces>()
+        || action.is::<IndentWithTabs>()
+        || action.is::<SwitchLineBreaks>()
+        // Without a selection these are about all lines.
+        || action.is::<SortLines>()
+        || action.is::<SortLinesDescending>()
+        || action.is::<RemoveDuplicateLines>();
+    is_whole && editor.buffer().len() > AT_ONCE
 }
 
 /// Whether a command makes sense for pages that an extension shows.

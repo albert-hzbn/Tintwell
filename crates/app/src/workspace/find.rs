@@ -1,17 +1,17 @@
 //! Find and replace in the active tab.
 
-use std::ops::Range;
+use std::{collections::VecDeque, ops::Range};
 
-use editor::{Query, SearchOptions};
+use editor::{Editor, Query, SearchOptions};
 use gpui::{
     App, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Subscription, Window, actions, div,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, actions, div,
     prelude::FluentBuilder, px,
 };
 
 use crate::{
     commands::{Find, FindNext, FindPrevious, Replace},
-    editor_view::{EditorEvent, EditorView},
+    editor_view::{AT_ONCE, EditorEvent, EditorView},
     picker::field,
     theme,
     workspace::{TabId, Workspace},
@@ -24,6 +24,24 @@ actions!(
 
 /// Beyond this, only the first matches are shown and counted.
 const MATCH_LIMIT: usize = 20_000;
+
+/// What to do when the matches are known.
+enum After {
+    /// Show the first one from the cursor on.
+    First,
+    /// Go to the next one, or to the one before.
+    Step(bool),
+    /// Replace the selected one and go to the next. Without one selected, only go there.
+    Replace,
+}
+
+fn neighbor<'a>(matches: &'a [Range<usize>], from: &Range<usize>, forward: bool) -> Option<&'a Range<usize>> {
+    if forward {
+        matches.iter().find(|m| m.start >= from.end).or(matches.first())
+    } else {
+        matches.iter().rfind(|m| m.end <= from.start).or(matches.last())
+    }
+}
 
 pub fn bind_keys(cx: &mut App) {
     crate::bind(cx, "escape", Box::new(CloseFind), "Find");
@@ -46,6 +64,18 @@ pub(crate) struct FindBar {
     /// What the fields ask for, or why it cannot be searched.
     built: Result<Option<Query>, String>,
     matches: Vec<Range<usize>>,
+    /// The tab they are from.
+    tab: Option<TabId>,
+    /// Counts what was asked for, to know an answer that comes too late.
+    round: u64,
+    /// The matches are not known yet.
+    is_searching: bool,
+    /// A search runs in the background, perhaps for something that nobody wants any more.
+    is_busy: bool,
+    /// What to do with the matches, in this order.
+    waiting: VecDeque<After>,
+    /// A step to another match while the bar is closed.
+    stepping: Option<Task<()>>,
     _changes: Subscription,
 }
 
@@ -53,7 +83,7 @@ impl FindBar {
     pub fn new(cx: &mut Context<Workspace>) -> Self {
         let query = cx.new(|cx| EditorView::single_line("Find", cx));
         let changes = cx.subscribe(&query, |this, _, event, cx| {
-            if matches!(event, EditorEvent::Changed(..)) {
+            if matches!(event, EditorEvent::Changed) {
                 this.query_changed(cx);
             }
         });
@@ -65,6 +95,12 @@ impl FindBar {
             options: SearchOptions::default(),
             built: Ok(None),
             matches: vec![],
+            tab: None,
+            round: 0,
+            is_searching: false,
+            is_busy: false,
+            waiting: VecDeque::new(),
+            stepping: None,
             _changes: changes,
         }
     }
@@ -113,6 +149,8 @@ impl Workspace {
 
     fn close_find(&mut self, _: &CloseFind, window: &mut Window, cx: &mut Context<Self>) {
         self.find.visible = false;
+        self.find.is_searching = false;
+        self.find.waiting.clear();
         self.find.matches.clear();
         self.editor().update(cx, |e, cx| e.set_matches(vec![], cx));
         window.focus(&self.editor().focus_handle(cx), cx);
@@ -129,22 +167,92 @@ impl Workspace {
     fn query_changed(&mut self, cx: &mut Context<Self>) {
         self.find.built = Query::new(&self.find.query.read(cx).text(), self.find.options);
         self.refresh_matches(cx);
-        // Show the first match while typing, starting where the cursor is.
-        let start = self.editor().read(cx).editor().newest().range().start;
-        let next = self.find.matches.iter().find(|m| m.start >= start).or(self.find.matches.first());
-        if let Some(range) = next.cloned().filter(|_| self.find.visible) {
-            self.show(range, cx);
+        self.find.waiting.clear();
+        if self.find.visible {
+            self.after_search(After::First, cx);
         }
     }
 
-    /// Searches again. Called whenever the text, the tab or the query changes.
+    /// Searches again. Called whenever the text, the tab or the query changes. Large texts are searched in the
+    /// background, and have no matches until that is done.
     pub(crate) fn refresh_matches(&mut self, cx: &mut Context<Self>) {
+        self.find.round += 1;
+        if self.find.tab.replace(self.tab_id()) != Some(self.tab_id()) {
+            self.find.waiting.clear();
+        }
         let query = self.find.built.as_ref().ok().and_then(|q| q.as_ref()).filter(|_| self.find.visible);
         let text = self.editor().read(cx).editor().snapshot();
-        self.find.matches = query.map_or(vec![], |q| q.find_all(&text, MATCH_LIMIT));
-        let matches = self.find.matches.clone();
+        self.find.is_searching = query.is_some() && text.len() > AT_ONCE;
+        if self.find.is_searching {
+            self.set_matches(vec![], cx);
+            return self.search(cx);
+        }
+        let matches = query.map_or(vec![], |q| q.find_all(&text, MATCH_LIMIT));
+        self.set_matches(matches, cx);
+    }
+
+    fn set_matches(&mut self, matches: Vec<Range<usize>>, cx: &mut Context<Self>) {
+        self.find.matches = matches.clone();
         self.editor().update(cx, |e, cx| e.set_matches(matches, cx));
         cx.notify();
+    }
+
+    /// Searches in the background, once more if something changed meanwhile. Only one search runs at a time.
+    fn search(&mut self, cx: &mut Context<Self>) {
+        let Ok(Some(query)) = self.find.built.clone() else { return };
+        if std::mem::replace(&mut self.find.is_busy, true) {
+            return;
+        }
+        let (round, text) = (self.find.round, self.editor().read(cx).editor().snapshot());
+        let searching = cx.background_spawn(async move { query.find_all(&text, MATCH_LIMIT) });
+        cx.spawn(async move |this, cx| {
+            let matches = searching.await;
+            let _ = this.update(cx, |this, cx| {
+                this.find.is_busy = false;
+                if !this.find.is_searching {
+                    return;
+                }
+                if this.find.round != round {
+                    return this.search(cx);
+                }
+                this.find.is_searching = false;
+                this.set_matches(matches, cx);
+                while !this.find.is_searching
+                    && let Some(after) = this.find.waiting.pop_front()
+                {
+                    this.after_search(after, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Does something with the matches, as soon as they are known.
+    fn after_search(&mut self, after: After, cx: &mut Context<Self>) {
+        if self.find.is_searching {
+            return self.find.waiting.push_back(after);
+        }
+        let current = self.editor().read(cx).editor().newest().range();
+        let matches = &self.find.matches;
+        let next = match after {
+            // While typing, starting where the cursor is.
+            After::First => matches.iter().find(|m| m.start >= current.start).or(matches.first()),
+            After::Step(forward) => neighbor(matches, &current, forward),
+            After::Replace => {
+                if matches.contains(&current) {
+                    self.replace_ranges(vec![current], cx);
+                    self.refresh_matches(cx);
+                    // Before anything that was asked for later.
+                    if self.find.is_searching {
+                        return self.find.waiting.push_front(After::Step(true));
+                    }
+                }
+                return self.after_search(After::Step(true), cx);
+            }
+        };
+        if let Some(range) = next.cloned() {
+            self.show(range, cx);
+        }
     }
 
     fn show(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
@@ -155,21 +263,33 @@ impl Workspace {
         if self.find.query.read(cx).text().is_empty() {
             return self.open_find(false, window, cx);
         }
-        // The keys also work while the bar is closed.
-        let text = self.editor().read(cx).editor().snapshot();
-        let matches = match &self.find.built {
-            Ok(Some(query)) if !self.find.visible => query.find_all(&text, MATCH_LIMIT),
-            _ => self.find.matches.clone(),
-        };
-        let current = self.editor().read(cx).editor().newest().range();
-        let next = if forward {
-            matches.iter().find(|m| m.start >= current.end).or(matches.first())
-        } else {
-            matches.iter().rfind(|m| m.end <= current.start).or(matches.last())
-        };
-        if let Some(range) = next.cloned() {
-            self.show(range, cx);
+        if self.find.visible {
+            return self.after_search(After::Step(forward), cx);
         }
+        // The keys also work while the bar is closed.
+        let Ok(Some(query)) = self.find.built.clone() else { return };
+        let (id, text) = (self.tab_id(), self.editor().read(cx).editor().snapshot());
+        let step = move |this: &mut Self, matches: &[Range<usize>], cx: &mut Context<Self>| {
+            let current = this.editor().read(cx).editor().newest().range();
+            if let Some(range) = neighbor(matches, &current, forward) {
+                this.show(range.clone(), cx);
+            }
+        };
+        if text.len() <= AT_ONCE {
+            return step(self, &query.find_all(&text, MATCH_LIMIT), cx);
+        }
+        let version = text.version();
+        let searching = cx.background_spawn(async move { query.find_all(&text, MATCH_LIMIT) });
+        // A key that is held down steps as fast as the text can be searched.
+        self.find.stepping = Some(cx.spawn(async move |this, cx| {
+            let matches = searching.await;
+            let _ = this.update(cx, |this, cx| {
+                let is_same = this.editor().read(cx).editor().buffer().version() == version;
+                if this.tab_id() == id && is_same {
+                    step(this, &matches, cx);
+                }
+            });
+        }));
     }
 
     pub(crate) fn find_next(&mut self, _: &FindNext, window: &mut Window, cx: &mut Context<Self>) {
@@ -190,21 +310,21 @@ impl Workspace {
 
     /// Replaces the selected match and goes to the next. Without one selected, only goes there.
     fn replace_one(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let current = self.editor().read(cx).editor().newest().range();
-        if self.find.matches.contains(&current) {
-            self.replace_ranges(vec![current], cx);
-            self.refresh_matches(cx);
+        if self.find.query.read(cx).text().is_empty() {
+            return self.open_find(false, window, cx);
         }
-        self.step_match(true, window, cx);
+        self.after_search(After::Replace, cx);
     }
 
     fn replace_all(&mut self, _: &ReplaceAll, _: &mut Window, cx: &mut Context<Self>) {
-        // More than are shown, but still an exact answer.
-        let text = self.editor().read(cx).editor().snapshot();
-        if let Ok(Some(query)) = &self.find.built {
-            let matches = query.find_all(&text, usize::MAX);
-            self.replace_ranges(matches, cx);
-        }
+        let Ok(Some(query)) = self.find.built.clone() else { return };
+        let with = self.find.replacement.read(cx).text();
+        let replace = move |e: &mut Editor| {
+            // More than are shown, but still an exact answer.
+            let matches = query.find_all(&e.snapshot(), usize::MAX);
+            e.replace_matches(&query, &matches, &with)
+        };
+        self.editor().update(cx, |e, cx| e.run_behind(replace, cx));
     }
 
     fn replace_ranges(&mut self, ranges: Vec<Range<usize>>, cx: &mut Context<Self>) {
@@ -238,6 +358,7 @@ impl Workspace {
             (Err(error), _) => error.clone(),
             (Ok(None), _) => String::new(),
             _ if reading => "Reading the pages…".into(),
+            _ if find.is_searching => "Searching…".into(),
             _ if count == 0 => "No results".into(),
             (_, Ok(i)) => format!("{} of {count}", i + 1),
             _ => format!("{count} results"),

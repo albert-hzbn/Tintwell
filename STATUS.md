@@ -13,11 +13,13 @@ Last checked 2026-12-29, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
 - **Word wrap:** by words, also in the cells of notebooks and what they print, with rows that start under the text of their line. In large files the size of the scroll bar is an
   estimate, since not all rows are counted.
 - **Copy and paste:** in texts, fields and terminals, by keyboard, menu and, on Linux, the middle mouse button. Tests paste
-  from here into a shell on a stand-in for an SSH host. The clipboard of a real desktop was not part of the tests.
+  from here into a shell on a stand-in for an SSH host. With the clipboard of a real desktop,
+  copying, pasting and the middle mouse button were tried by a script in a GNOME 46 session without a screen, not by the tests.
 - **Window:** minimize, maximize and close buttons, moving and resizing where the desktop leaves them to
   the program. The buttons were seen in pictures; minimizing and maximizing were not tried by a test.
 - **Saving:** atomic; keeps permissions, symbolic links, byte order marks and line endings. Asks before
-  overwriting a file that another program changed.
+  overwriting a file that another program changed. Files are written in the background, and closing waits for that. Tests press keys
+  while a file is being written, but not with a slow or full disk.
 - **Colors for 79 languages,** recognized by file name or a script's first line, or chosen by
   clicking the language in the status bar. Work happens beside typing, and only up to what is on screen.
   Files over 20 MB or 300,000 lines stay plain, like in VS Code, and so do lines over 5,000 characters.
@@ -60,6 +62,30 @@ Last checked 2026-12-29, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
   Blocks are found by indentation alone, not by grammar. Tests click in the first three, and pictures were looked at.
 - **What was open last time** comes back: local files, their folder and the cursors. A test covers files that are gone, a second window
   and the setting that turns it off. Unsaved text is not part of it.
+- **Work that the window does not wait for** (29 December 2026, release build, without a display). Texts over 1 MB are opened, searched,
+  cleaned up, reverted and replaced in on a copy in the background, and so are commands on more than 1 MB of selected text, large pastes,
+  and undoing any of this. The window's own part, for 100 MB with 1.7 million lines:
+
+  | | Before | Now | All done after |
+  |---|---|---|---|
+  | Opening | about 150 ms | under 0.1 ms | 0.14 to 0.4 s |
+  | Ctrl+S | 1.3 to 2 s | 1 ms | 0.6 to 3.5 s |
+  | Replace All, 1.7 million places | not measured | 1 ms | 0.7 s |
+  | Undoing that | 400 ms | 5 ms | 0.6 to 1.4 s |
+  | Comment all lines | 1.3 s | 3 ms | 1.6 s |
+  | Indent all lines | 950 ms | 3 ms | 1.2 s |
+  | Copy 100 MB | 57 to 100 ms | 1 ms | 60 ms |
+  | Paste 100 MB that was copied here | 650 ms | 15 ms | 0.7 to 1.8 s |
+  | Paste 100 MB from another program | at least 260 ms | 12 ms | not measured |
+
+  The two lines on pasting are from the real program with Wayland, in the GNOME session without a screen. There the text was compared
+  after saving it. For this, GPUI's part for Linux was changed, see [CHANGES.md](vendor/gpui_platform_linux/CHANGES.md).
+  With 6 MB, none of these takes more than 5 ms of it. After a quarter of a second the status bar
+  says "Working…", which was seen in a picture. A key that is pressed meanwhile first finishes
+  the command, so that the order stays right, and only then the window waits. Replace All starts again instead. Saving and closing wait
+  too. Tests press keys in between. Before this, "Undo" of a large Replace All also left a cursor at each place; above 10,000 there is one now.
+  `cargo test --release -p app --test window single_actions -- --ignored --nocapture` measures this for `LINES` lines, and
+  `hard_situations` measures frames: typing in a wrapped line of 120 KB takes 1.3 ms (before 8.6 ms), with 2000 cursors 2.5 ms (before 4.9 ms).
 - **Speed of drawing** with a release build, 50,000 lines and all of this: 1.4 ms a frame while typing (99%: 1.7 ms), and
   0.6 ms with the new parts turned off. Colors follow 2.8 ms after the key. Measured without a display on 29 December 2026.
 - **Saving by itself** after a pause or when leaving the window, and cleaning up when saving. Leaving the window was not tried by a test.
@@ -147,13 +173,17 @@ What to keep in mind:
 
 - Nine crates, a test kit and nine extensions. No file has more than 700 lines, apart from the generated themes, and each says
   what it is for. A test checks that, and that the documents name only files that exist.
-- 345 tests ran on Linux with `tools/check.sh`, 113 of them in the real window without a display. Another 26 need a
+- 370 tests ran on Linux with `tools/check.sh`, 128 of them in the real window without a display. Another 28 need a
   server, a model, files or AtomForge, and are run by hand.
 - On 23 December 2026 the large files were split by topic, and the two test kits became one. What the editor does was not
   meant to change, and all tests from before still pass.
 
 ## Known gaps
 
+- With macOS, Windows and X11, pasting still waits until GPUI has copied the clipboard, which took about 40 ms for 100 MB on Linux, and longer if
+  another program is slow to hand it over. In terminals and in the file tree this is so with Wayland too. A key that is pressed right after
+  pasting also waits until the text has arrived.
+- Files of more than 4 GB are not opened.
 - Blocks cannot be folded. Unsaved text does not survive a crash, and neither the split view nor files on hosts come back at the next start.
 - Fonts that have signs in colors cannot be used, since GPUI fails with their letters. The editor leaves them out.
 - No Git. Find in Files cannot replace, does not work on SSH hosts, and does not notice changes until it is started again.

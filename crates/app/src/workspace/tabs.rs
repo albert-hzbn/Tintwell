@@ -15,7 +15,7 @@ use text::Buffer;
 use super::{PREVIEW, Place, Tab, TabId, Workspace, name, split};
 use crate::{
     context_menus::Clicked,
-    editor_view::{EditorEvent, EditorView},
+    editor_view::{AT_ONCE, EditorEvent, EditorView},
     file::{self},
     icons,
     theme::{self},
@@ -25,18 +25,18 @@ use crate::{
 };
 
 impl Workspace {
-    pub(super) fn add_tab(&mut self, file: Place, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn add_tab(&mut self, file: Place, text: Buffer, window: &mut Window, cx: &mut Context<Self>) {
         let id = TabId(self.next_id);
         self.next_id += 1;
-        let editor = cx.new(|cx| EditorView::new(Editor::new(Buffer::new(text)), cx));
+        let editor = cx.new(|cx| EditorView::new(Editor::new(text), cx));
         editor.update(cx, |e, cx| {
             self.settings.apply_to(e);
             e.set_zoom(self.zoom, cx);
         });
         let changes = cx.subscribe_in(&editor, window, move |this, _, event, window, cx| match event {
-            EditorEvent::Changed(..) => {
+            EditorEvent::Changed => {
                 let Some(index) = this.index(id) else { return };
-                this.tabs[index].update_dirty(cx);
+                this.update_dirty(id, cx);
                 this.text_changed(id, cx);
                 this.save_soon(id, cx);
                 if index == this.active {
@@ -60,9 +60,11 @@ impl Workspace {
             }
         };
         let saved = editor.read(cx).editor().snapshot();
+        // It may be the only one of a large file.
+        let first_line: String = saved.rope().line(0).chars().take(1000).collect();
         let language = match &file {
-            Place::Local(file) => file::language_of(&file.path, text),
-            Place::Remote(file) => file::language_of(Path::new(&file.path), text),
+            Place::Local(file) => file::language_of(&file.path, &first_line),
+            Place::Remote(file) => file::language_of(Path::new(&file.path), &first_line),
             Place::New | Place::Viewed(_) => "plaintext",
         };
         editor.update(cx, |e, cx| e.set_language(language, cx));
@@ -94,6 +96,8 @@ impl Workspace {
             saved,
             dirty,
             cannot_save: false,
+            saving: None,
+            waiting: None,
             _changes: changes,
         });
         if let Some(path) = self.tabs[self.tabs.len() - 1].path().map(PathBuf::from) {
@@ -102,6 +106,39 @@ impl Workspace {
         self.activate(self.tabs.len() - 1, window, cx);
         self.start_viewer(id, window, cx);
         self.find_helper(id, true, window, cx);
+    }
+
+    /// Notices whether a text differs from what was saved, also when undo leads back to that.
+    pub(super) fn update_dirty(&mut self, id: TabId, cx: &mut Context<Self>) {
+        let Some(index) = self.index(id) else { return };
+        let tab = &mut self.tabs[index];
+        let text = tab.editor.read(cx).editor().snapshot();
+        let version = text.version();
+        if tab.dirty.0 == version {
+            return;
+        }
+        let may_be_same = text.len() == tab.saved.len();
+        if !may_be_same || text.len() <= AT_ONCE {
+            tab.dirty = (version, !may_be_same || text.rope() != tab.saved.rope());
+            return;
+        }
+        // Until a large text is compared, it counts as changed, which loses nothing.
+        tab.dirty = (version, true);
+        let saved = tab.saved.clone();
+        let saved_version = saved.version();
+        let comparing = cx.background_spawn(async move { text.rope() == saved.rope() });
+        cx.spawn(async move |this, cx| {
+            let is_same = comparing.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(index) = this.index(id) else { return };
+                let tab = &mut this.tabs[index];
+                if is_same && tab.dirty.0 == version && tab.saved.version() == saved_version {
+                    tab.dirty.1 = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// The tab of a text, by its file.
@@ -141,7 +178,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> TabId {
         let (active, mut before) = (self.tab_id(), self.layout.clone());
-        self.show_opened_here(file, text, window, cx);
+        self.show_opened_here(file, Buffer::new(text), window, cx);
         let new = self.tab_id();
         // An unused empty file goes away when another is opened.
         before.panes().into_iter().filter(|id| self.index(*id).is_none()).for_each(|id| before.remove(id));
@@ -297,6 +334,14 @@ impl Workspace {
         self.note_session(cx);
         // The text of a preview may have been saved meanwhile.
         self.refresh_viewers(window, cx);
+        let all: Vec<_> = self.tabs.iter().map(|tab| tab.id).collect();
+        if let Some(written) = self.when_written(&all, cx) {
+            cx.spawn_in(window, async move |this, cx| {
+                written.await;
+                let _ = this.update_in(cx, |this, window, cx| this.refresh_viewers(window, cx));
+            })
+            .detach();
+        }
     }
 
     pub(crate) fn active_place(&self) -> &Place {

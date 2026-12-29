@@ -1,6 +1,7 @@
 //! A text with its log of edits, each by an author.
 
 mod anchors;
+mod many;
 mod overlay;
 mod undo;
 
@@ -183,7 +184,8 @@ pub struct Buffer {
     family: u64,
     snapshot: Snapshot,
     fragments: Fragments,
-    ops: Vec<Operation>,
+    /// Shared, so that a copy of a buffer costs little.
+    ops: Vec<Arc<Operation>>,
     /// Typing may extend the last operation instead of adding one.
     open: bool,
     /// Operations the user can redo, most recent last.
@@ -194,7 +196,13 @@ pub struct Buffer {
 
 impl Buffer {
     pub fn new(text: &str) -> Self {
-        Self::from_rope(Rope::from_str(text)).expect("a &str this large is not supported")
+        Self::try_new(text).expect("a &str this large is not supported")
+    }
+
+    /// Fails for texts of more than 4 GB.
+    pub fn try_new(text: &str) -> Result<Self, EditError> {
+        to_u32(text.len())?;
+        Self::from_rope(Rope::from_str(text))
     }
 
     pub fn from_rope(rope: Rope) -> Result<Self, EditError> {
@@ -204,13 +212,13 @@ impl Buffer {
             family: NEXT_BUFFER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             snapshot: Snapshot { rope: rope.clone(), version: 0 },
             fragments: Fragments::new((len > 0).then_some(root)),
-            ops: vec![Operation {
+            ops: vec![Arc::new(Operation {
                 author: Author::Original,
                 text: InsertedText::Original(rope),
                 insertions: vec![],
                 deletions: vec![],
                 undone: false,
-            }],
+            })],
             open: false,
             redo: vec![],
             forked_from: None,
@@ -260,6 +268,14 @@ impl Buffer {
         }
 
         let op = self.next_op();
+        if let Some(done) = many::apply(&mut self.fragments, op, &edits) {
+            let (text, insertions, deletions) = done?;
+            self.open = false;
+            let text = InsertedText::Typed(text);
+            self.ops.push(Arc::new(Operation { author, text, insertions, deletions, undone: false }));
+            self.commit(&edits);
+            return Ok(edits);
+        }
         let mut text = String::new();
         let mut insertions = vec![];
         let mut deletions = vec![];
@@ -284,19 +300,15 @@ impl Buffer {
             }
         }
         self.open = edits.len() == 1 && edits[0].range.is_empty();
-        self.ops.push(Operation {
-            author,
-            text: InsertedText::Typed(text),
-            insertions,
-            deletions,
-            undone: false,
-        });
+        let text = InsertedText::Typed(text);
+        self.ops.push(Arc::new(Operation { author, text, insertions, deletions, undone: false }));
         self.commit(&edits);
         Ok(edits)
     }
 
     fn validate(&self, edits: &[Edit]) -> Result<(), EditError> {
         let rope = &self.snapshot.rope;
+        let mut walk = many::are_many(edits).then(|| many::Walk::new(rope));
         let mut inserted = 0usize;
         let mut end = 0;
         for edit in edits {
@@ -307,7 +319,11 @@ impl Buffer {
                 return Err(EditError::Overlapping);
             }
             for byte in [edit.range.start, edit.range.end] {
-                if rope.char_to_byte(rope.byte_to_char(byte)) != byte {
+                let is_boundary = match &mut walk {
+                    Some(walk) => walk.to(byte, |_| {}),
+                    None => rope.char_to_byte(rope.byte_to_char(byte)) == byte,
+                };
+                if !is_boundary {
                     return Err(EditError::NotCharBoundary);
                 }
             }
@@ -325,6 +341,7 @@ impl Buffer {
         if !self.open || last.undone || last.author != *author || !edit.range.is_empty() {
             return Ok(false);
         }
+        let last = Arc::make_mut(last);
         let InsertedText::Typed(text) = &mut last.text else { return Ok(false) };
         let end = to_u32(text.len())?;
         let Some((at, visible)) = self.fragments.locate_near(op, end - 1, edit.range.start) else {
@@ -366,7 +383,12 @@ impl Buffer {
     }
 
     fn commit(&mut self, changes: &[Change]) {
+        self.snapshot.version += 1;
         let rope = &mut self.snapshot.rope;
+        if let Some(new) = many::rebuilt(rope, changes) {
+            *rope = new;
+            return;
+        }
         for change in changes.iter().rev() {
             let start = rope.byte_to_char(change.range.start);
             if !change.range.is_empty() {
@@ -376,7 +398,6 @@ impl Buffer {
                 rope.insert(start, &change.text);
             }
         }
-        self.snapshot.version += 1;
     }
 
     /// Rebuilds the text from fragments. Tests use it to check the rope against the edit log.
@@ -393,7 +414,7 @@ impl Buffer {
     }
 }
 
-fn is_visible(ops: &[Operation], f: &Fragment) -> bool {
+fn is_visible(ops: &[Arc<Operation>], f: &Fragment) -> bool {
     let undone = |op: &OpId| ops[op.0 as usize].undone;
     !undone(&f.op) && f.deleted_by.iter().all(undone)
 }

@@ -38,7 +38,8 @@ impl Selection {
     }
 }
 
-/// A buffer with cursors. Commands that change text return the changes, for others to follow.
+/// A buffer with cursors. Commands that change text return the changes, for others to follow. A copy costs little.
+#[derive(Clone)]
 pub struct Editor {
     buffer: Buffer,
     /// Sorted, never overlapping, never empty.
@@ -379,7 +380,10 @@ impl Editor {
     /// The selected text. Cursors without a selection contribute their whole line.
     pub fn copy(&self) -> String {
         let text = self.snapshot();
-        let parts: Vec<_> = self.copied_ranges().into_iter().map(|r| slice(&text, r)).collect();
+        let mut parts: Vec<_> = self.copied_ranges().into_iter().map(|r| slice(&text, r)).collect();
+        if parts.len() == 1 {
+            return parts.remove(0);
+        }
         let whole_lines = parts.iter().all(|p| p.ends_with('\n'));
         parts.join(if whole_lines { "" } else { "\n" })
     }
@@ -417,15 +421,17 @@ impl Editor {
         changes
     }
 
-    /// Puts cursors after each changed place.
+    /// Puts cursors after each changed place. After thousands of changes there is only one, at the last of them.
     fn select_changed(&mut self, changes: &[Change]) {
+        const MOST: usize = 10_000;
         let mut shift = 0isize;
         let cursors = changes.iter().map(|c| {
             let end = (c.range.start as isize + shift) as usize + c.text.len();
             shift += c.text.len() as isize - c.range.len() as isize;
             Selection::cursor(end)
         });
-        let cursors: Vec<_> = cursors.collect();
+        let cursors =
+            if changes.len() > MOST { cursors.last().into_iter().collect() } else { cursors.collect() };
         self.set_selections(cursors);
     }
 
@@ -437,21 +443,51 @@ impl Editor {
     }
 
     pub(crate) fn follow(&mut self, changes: &[Change]) {
+        // How far the text after each change moved.
+        let mut shift = 0isize;
+        let shifts = changes.iter().map(|c| {
+            shift += c.text.len() as isize - c.range.len() as isize;
+            shift
+        });
+        let shifts: Vec<_> = shifts.collect();
+        let shift_after = |count: usize| count.checked_sub(1).map_or(0, |last| shifts[last]);
         let moved = |offset: usize| {
-            let mut shift = 0isize;
-            for c in changes.iter().take_while(|c| c.range.start < offset || c.range.end <= offset) {
-                if offset < c.range.end {
-                    return (c.range.start as isize + shift) as usize + c.text.len();
-                }
-                shift += c.text.len() as isize - c.range.len() as isize;
+            let count = changes.partition_point(|c| c.range.start < offset || c.range.end <= offset);
+            if let Some(last) = count.checked_sub(1).map(|i| &changes[i])
+                && offset < last.range.end
+            {
+                return (last.range.start as isize + shift_after(count - 1)) as usize + last.text.len();
             }
-            (offset as isize + shift) as usize
+            (offset as isize + shift_after(count)) as usize
         };
         let mut selections: Vec<_> =
             self.selections.iter().map(|s| Selection::new(moved(s.anchor), moved(s.head))).collect();
         let newest = selections.remove(self.newest);
         selections.push(newest);
         self.set_selections(selections);
+    }
+
+    /// Takes the text of `after`, which is a copy of `before` with changes, and returns the old one. Cursors that
+    /// were moved since stay where they are. If this text is not that of `before` any more, returns `after`.
+    pub fn take_over(
+        &mut self,
+        before: &Editor,
+        after: Editor,
+        changes: &[Change],
+    ) -> Result<Buffer, Box<Editor>> {
+        if self.buffer.version() != before.buffer.version() {
+            return Err(Box::new(after));
+        }
+        let old = std::mem::replace(&mut self.buffer, after.buffer);
+        if self.selections == before.selections {
+            self.newest = after.newest;
+            self.selections = after.selections;
+            self.closers = after.closers;
+        } else {
+            self.closers.clear();
+            self.follow(changes);
+        }
+        Ok(old)
     }
 
     /// Undoes one step of an agent. Unless forced, does nothing if later edits stand in the way.

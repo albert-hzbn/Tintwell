@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use extension::form::Fill;
 use gpui::{AppContext, Context, Window};
+use text::Buffer;
 
 use crate::{
     commands::NewFromExtension,
@@ -247,7 +248,7 @@ impl Workspace {
         let path = std::iter::once(name.to_owned()).chain(names).map(|name| folder.join(name));
         let Some(path) = path.into_iter().find(|path| !path.exists()) else { return };
         match FileOnDisk::at(&path) {
-            Ok(file) => self.show_opened(Place::Local(file), "", window, cx),
+            Ok(file) => self.show_opened(Place::Local(file), Buffer::new(""), window, cx),
             Err(error) => {
                 let text = format!("Cannot start {}: {error}", path.display());
                 self.notify(Severity::Error, text, NoticeAction::None, cx);

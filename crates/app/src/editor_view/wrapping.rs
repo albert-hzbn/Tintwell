@@ -1,7 +1,7 @@
 //! Rows of long lines, which go on below when words are wrapped. Only lines on the way are looked at, so
 //! that large files stay fast.
 
-use std::ops::Range;
+use std::{cell::RefCell, collections::VecDeque, ops::Range, rc::Rc};
 
 use editor::{DisplayLine, Motion};
 use gpui::{Font, IndentAdjustment, LineFragment, Pixels, ShapedLine, TextRun, Window, px};
@@ -30,6 +30,21 @@ pub(super) struct Wrapping<'a> {
     /// The width of a space.
     space: Pixels,
     tab_size: usize,
+    known: Rc<RefCell<VecDeque<KnownRows>>>,
+}
+
+/// Shorter lines break faster than they are looked up.
+const LONG: usize = 500;
+/// How many long lines are remembered.
+const MOST_KNOWN: usize = 8;
+
+/// The rows of a long line, which are wanted several times for each frame.
+pub(super) struct KnownRows {
+    display: DisplayLine,
+    width: Pixels,
+    font: Font,
+    font_size: Pixels,
+    rows: Vec<Row>,
 }
 
 /// Where the lines of a cell start, in rows. A cell is as high as its text, so its rows have to be counted,
@@ -118,6 +133,7 @@ impl EditorView {
             font_size: px(self.font_size() * self.zoom),
             space: px(0.),
             tab_size: self.editor.tab_size,
+            known: self.known_rows.clone(),
         };
         wrapping.space = wrapping.shape(" ".into()).width();
         Some(wrapping)
@@ -148,6 +164,32 @@ impl Wrapping<'_> {
 
     /// Breaks do not depend on colors, so they stay when those arrive.
     pub(super) fn rows(&self, display: &DisplayLine) -> Vec<Row> {
+        if display.text.len() < LONG {
+            return self.find_rows(display);
+        }
+        let mut known = self.known.borrow_mut();
+        let is_it = |known: &KnownRows| {
+            known.width == self.width
+                && known.font_size == self.font_size
+                && known.font == self.font
+                && known.display == *display
+        };
+        if let Some(found) = known.iter().find(|known| is_it(known)) {
+            return found.rows.clone();
+        }
+        let rows = self.find_rows(display);
+        known.truncate(MOST_KNOWN - 1);
+        known.push_front(KnownRows {
+            display: display.clone(),
+            width: self.width,
+            font: self.font.clone(),
+            font_size: self.font_size,
+            rows: rows.clone(),
+        });
+        rows
+    }
+
+    fn find_rows(&self, display: &DisplayLine) -> Vec<Row> {
         let mut rows = vec![];
         let (mut start, mut indent) = (0, px(0.));
         // Letters are at most this wide in most fonts, so short lines need no closer look.

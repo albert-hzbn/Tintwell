@@ -184,12 +184,17 @@ impl Element for EditorElement {
         );
         let line_height = view.line_height();
         let (single_line, is_cell) = (view.single_line, view.is_cell);
-        let selections = view.editor.selections().to_vec();
         let end = frame.lines.last().map_or(0, |l| l.line_start + l.display.text.len());
         let begin = frame.lines.first().map_or(0, |l| l.start);
         let from = view.matches.partition_point(|m| m.end < begin);
         let to = view.matches.partition_point(|m| m.start <= end);
         let matches = view.matches[from.min(to)..to].to_vec();
+        // There may be thousands of cursors, of which only a few are in view.
+        let all = view.editor.selections();
+        let is_only = all.len() == 1;
+        let from = all.partition_point(|s| s.range().end < begin);
+        let to = all.partition_point(|s| s.range().start <= end);
+        let selections = all[from.min(to)..to].to_vec();
 
         let area = Area {
             bounds,
@@ -230,6 +235,7 @@ impl Element for EditorElement {
         for (i, line) in frame.lines.iter().enumerate().filter(|_| shows_line) {
             let next = frame.lines.get(i + 1).map(|l| l.start);
             if let [only] = selections.as_slice()
+                && is_only
                 && only.is_empty()
                 && !single_line
                 && (!is_cell || focused)
@@ -404,12 +410,12 @@ impl EditorView {
             let colors: Vec<_> =
                 self.colors.line(index).iter().map(|(end, kind)| (display.to_display(*end), *kind)).collect();
             let runs = split_runs(run(display.text.len(), style.color), &colors, &underlines);
-            let shaped = if count == 1 && display.text.is_empty() && !self.placeholder.is_empty() {
+            let hint = if count == 1 && display.text.is_empty() && !self.placeholder.is_empty() {
                 let hint = self.placeholder.to_string();
                 let runs = [run(hint.len(), theme::muted().into())];
-                shape(window, hint, &runs)
+                Some(shape(window, hint, &runs))
             } else {
-                shape(window, display.text.clone(), &runs)
+                None
             };
             let top_row = lines.len();
             if let Some(wrapping) = &wrapping {
@@ -423,10 +429,13 @@ impl EditorView {
                 }
                 let room = (rows + above).ceil() as usize + 1;
                 let (display, line_start) = (Rc::new(display), start);
-                let mut cursor = shaped.cursor();
                 for (i, row) in parts.into_iter().enumerate().take(hidden + room) {
-                    let shaped = cursor.take_until(row.shown.end);
                     if i >= hidden {
+                        // Of a line with hundreds of rows only a few are in view.
+                        let shown = display.text[row.shown.clone()].to_owned();
+                        let shaped = hint
+                            .clone()
+                            .unwrap_or_else(|| shape(window, shown, &runs_within(&runs, &row.shown)));
                         let start = start + display.from_display(row.shown.start);
                         lines.push(DrawnLine { line_start, start, display: display.clone(), row, shaped });
                     }
@@ -436,6 +445,7 @@ impl EditorView {
                 }
             } else {
                 let row = Row { shown: 0..display.text.len(), indent: px(0.), is_last: true };
+                let shaped = hint.unwrap_or_else(|| shape(window, display.text.clone(), &runs));
                 lines.push(DrawnLine { line_start: start, start, display: Rc::new(display), row, shaped });
             }
 
@@ -523,6 +533,18 @@ impl EditorView {
             self.top = self.top.clamp(0., end);
         }
     }
+}
+
+/// The runs of a part of a line.
+fn runs_within(runs: &[TextRun], part: &Range<usize>) -> Vec<TextRun> {
+    let mut end = 0;
+    let parts = runs.iter().filter_map(|run| {
+        let start = end;
+        end += run.len;
+        let len = end.min(part.end).saturating_sub(start.max(part.start));
+        (len > 0).then(|| TextRun { len, ..run.clone() })
+    });
+    parts.collect()
 }
 
 /// Splits one run where colors and underlines start and end. Colors are given by their ends. Of

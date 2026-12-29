@@ -1,5 +1,7 @@
 //! Copies that somebody else edits, and taking their changes over.
 
+use std::sync::Arc;
+
 use super::{
     Buffer, Change, Conflict, ConflictKind, InsertedText, MergeError, OpId, Operation, new_fragment,
 };
@@ -21,7 +23,7 @@ impl Buffer {
             Some(fork) if overlay.family == self.family && fork.len() <= self.ops.len() => fork,
             _ => return Err(MergeError::Unrelated),
         };
-        let unchanged = |ops: &[Operation]| ops.iter().zip(fork).all(|(op, was)| op.undone == *was);
+        let unchanged = |ops: &[Arc<Operation>]| ops.iter().zip(fork).all(|(op, was)| op.undone == *was);
         if !unchanged(&self.ops) || !unchanged(&overlay.ops) {
             return Err(MergeError::HistoryDiverged);
         }
@@ -73,7 +75,7 @@ impl Buffer {
                 });
             }
         }
-        self.ops.push(op);
+        self.ops.push(Arc::new(op));
     }
 
     fn op_len(&self, op: OpId) -> u32 {

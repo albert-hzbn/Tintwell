@@ -81,7 +81,7 @@ impl SearchPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| EditorView::single_line("Find in all files", cx));
         let changes = cx.subscribe(&input, |this, _, event, cx| {
-            if matches!(event, EditorEvent::Changed(..)) {
+            if matches!(event, EditorEvent::Changed) {
                 this.search_soon(cx);
             }
         });
