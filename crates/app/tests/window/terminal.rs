@@ -136,6 +136,23 @@ fn copying_and_pasting_from_here_to_a_host() {
     copy_and_paste(&mut t);
 }
 
+#[cfg(unix)]
+#[test]
+fn what_is_typed_after_a_large_paste_comes_after_it() {
+    let mut t = Test::new("terminal-large", "a.txt", "");
+    t.use_plain_shell();
+    t.keys("ctrl-`");
+    t.wait("the prompt", |t| t.screen().starts_with('$'));
+    t.type_text("stty -echo; wc -c; echo then-$((40+2))");
+    t.keys("enter");
+    let much = "nothing in this line\n".repeat(60_000);
+    t.set_clipboard(&much);
+    // The paste is put together in the background, and the end of the file has to come after all of it.
+    t.quick_keys("ctrl-v x enter ctrl-d");
+    t.wait("the end", |t| t.screen().contains("\nthen-42"));
+    assert!(t.screen().contains(&(much.len() + 2).to_string()), "{}", t.screen());
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn the_middle_button_pastes_what_is_selected() {

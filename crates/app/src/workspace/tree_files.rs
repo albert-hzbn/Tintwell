@@ -7,7 +7,8 @@ use gpui::{Context, Window, prelude::*};
 
 use super::{Picking, Place, TabId, Workspace, name, notices::NoticeAction, remote::busy, split::Side};
 use crate::{
-    clipboard, file,
+    clipboard::{self, Pasted},
+    file,
     picker::{Picker, PickerItem},
     problem::Severity,
     ssh::SshError,
@@ -311,7 +312,27 @@ impl Workspace {
 
     /// Pastes what was copied or cut in the tree, or files that a file manager has copied.
     fn paste_in_tree(&mut self, root: Root, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let copied = clipboard::read(cx).unwrap_or_default();
+        let pasted = clipboard::pasted(cx);
+        let Some(coming @ Pasted::Coming(_)) = pasted else {
+            let copied = pasted.as_ref().and_then(Pasted::short_text).unwrap_or_default();
+            return self.paste_paths(root, folder, copied, window, cx);
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            coming.clone().arrives().await;
+            let copied = coming.short_text().unwrap_or_default();
+            let _ = this.update_in(cx, |this, window, cx| this.paste_paths(root, folder, copied, window, cx));
+        })
+        .detach();
+    }
+
+    fn paste_paths(
+        &mut self,
+        root: Root,
+        folder: PathBuf,
+        copied: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let carried = self.carried.take().filter(|carried| carried.text == copied);
         // What was cut can be pasted only once.
         self.carried = carried.clone().filter(|carried| !carried.is_cut);

@@ -7,11 +7,16 @@ mod element;
 mod keys;
 mod typing;
 
+use clipboard::Held;
 use colors::{default_color, to_hsla};
 use element::TerminalElement;
 use keys::key_bytes;
 
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::{HashMap, VecDeque},
+    path::PathBuf,
+    sync::Arc,
+};
 
 use alacritty_terminal::{
     Term,
@@ -96,6 +101,8 @@ pub struct TerminalView {
     /// Text that an input method is still composing.
     composing: String,
     selecting: bool,
+    /// What was pasted but has not arrived, and what was typed since.
+    held: VecDeque<Held>,
     /// Scrolling by less than a line, kept for the next time.
     scrolled: f32,
 }
@@ -175,6 +182,7 @@ impl TerminalView {
             origin: Point::default(),
             composing: String::new(),
             selecting: false,
+            held: VecDeque::new(),
             scrolled: 0.,
         }
     }
@@ -210,6 +218,9 @@ impl TerminalView {
     }
 
     fn type_bytes(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        if !self.held.is_empty() {
+            return self.held.push_back(Held::Typed(bytes));
+        }
         let mut term = self.term.lock();
         term.scroll_display(Scroll::Bottom);
         term.selection = None;

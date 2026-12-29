@@ -1,12 +1,14 @@
 //! Copying and pasting, also with what is selected on Linux, which the middle mouse button pastes.
 
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 use futures::{
     FutureExt,
     future::{BoxFuture, Shared},
 };
 use gpui::{App, AppContext, ClipboardEntry, ClipboardItem, ClipboardReadError, Global, Task};
+
+use crate::editor_view::AT_ONCE;
 
 /// Goes along with lines that were copied without selecting them.
 const WHOLE_LINES: &str = "whole lines";
@@ -19,11 +21,19 @@ enum Kind {
 
 type Make = Arc<dyn Fn() -> ClipboardItem + Send + Sync>;
 
+/// How to get a text that is still coming at once.
+#[derive(Clone)]
+enum Hurry {
+    Make(Make),
+    /// Makes somebody else call `arrived`.
+    Ask(Rc<dyn Fn(&mut App)>),
+}
+
 /// Large texts that are still being put together. What is copied or pasted next has to wait for them.
 #[derive(Default)]
 struct Coming {
     last: usize,
-    all: Vec<(usize, Kind, Make)>,
+    all: Vec<(usize, Kind, Hurry)>,
 }
 
 impl Global for Coming {}
@@ -65,29 +75,48 @@ fn forget(kind: Kind, cx: &mut App) {
     cx.default_global::<Coming>().all.retain(|(_, other, _)| *other != kind);
 }
 
-fn write_later(kind: Kind, make: Make, cx: &mut App) {
+fn expect(kind: Kind, hurry: Hurry, cx: &mut App) -> usize {
     forget(kind, cx);
     let coming = cx.default_global::<Coming>();
     coming.last += 1;
-    let id = coming.last;
-    coming.all.push((id, kind, make.clone()));
+    coming.all.push((coming.last, kind, hurry));
+    coming.last
+}
+
+/// Something that was expected is there. It counts unless something newer was copied.
+fn arrived(id: usize, item: ClipboardItem, cx: &mut App) {
+    let coming = cx.default_global::<Coming>();
+    if let Some(index) = coming.all.iter().position(|(other, ..)| *other == id) {
+        let (_, kind, _) = coming.all.remove(index);
+        write(kind, item, cx);
+    }
+}
+
+/// Says that something will be copied. Returns what to call with the text, and whether it is whole lines.
+/// `hurry` has to make that happen, for whoever wants to paste it before.
+pub fn copy_soon(hurry: Rc<dyn Fn(&mut App)>, cx: &mut App) -> impl FnOnce(String, bool, &mut App) + use<> {
+    let id = expect(Kind::Copied, Hurry::Ask(hurry), cx);
+    move |text, whole_lines, cx| arrived(id, item(text, whole_lines), cx)
+}
+
+fn write_later(kind: Kind, make: Make, cx: &mut App) {
+    let id = expect(kind, Hurry::Make(make.clone()), cx);
     cx.spawn(async move |cx| {
         let item = cx.background_spawn(async move { make() }).await;
-        cx.update(|cx| {
-            let coming = cx.default_global::<Coming>();
-            if let Some(index) = coming.all.iter().position(|(other, ..)| *other == id) {
-                coming.all.remove(index);
-                write(kind, item, cx);
-            }
-        });
+        cx.update(|cx| arrived(id, item, cx));
     })
     .detach();
 }
 
 /// Finishes copying at once, before something else needs what was copied.
 pub fn catch_up(cx: &mut App) {
-    for (_, kind, make) in std::mem::take(&mut cx.default_global::<Coming>().all) {
-        write(kind, make(), cx);
+    while let Some((id, _, hurry)) = cx.default_global::<Coming>().all.first().cloned() {
+        match hurry {
+            Hurry::Make(make) => arrived(id, make(), cx),
+            Hurry::Ask(ask) => ask(cx),
+        }
+        // Whoever wanted to copy it may be gone.
+        cx.default_global::<Coming>().all.retain(|(other, ..)| *other != id);
     }
 }
 
@@ -109,16 +138,6 @@ pub fn copy_lines(text: String, cx: &mut App) {
 /// Copies a text that takes a moment to put together.
 pub fn copy_later(make: impl Fn() -> String + Send + Sync + 'static, whole_lines: bool, cx: &mut App) {
     write_later(Kind::Copied, Arc::new(move || item(make(), whole_lines)), cx);
-}
-
-pub fn read(cx: &mut App) -> Option<String> {
-    read_item(cx)?.text()
-}
-
-/// What was copied. Taking the text out of it copies it once more.
-fn read_item(cx: &mut App) -> Option<ClipboardItem> {
-    catch_up(cx);
-    cx.read_from_clipboard()
 }
 
 /// What was copied, or what is selected. Large texts, and those of other programs, take a moment to arrive.
@@ -143,6 +162,11 @@ impl Pasted {
             Self::Here(item) => Some(item),
             Self::Coming(item) => item.peek()?.as_ref(),
         }
+    }
+
+    /// Its text if it has arrived, unless it is so long that it can only be meant for an editor.
+    pub fn short_text(&self) -> Option<String> {
+        self.item().filter(|item| size(item) <= AT_ONCE)?.text()
     }
 
     /// Ends when the item has arrived, or when it is clear that none will.

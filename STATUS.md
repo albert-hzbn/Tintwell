@@ -79,10 +79,11 @@ Last checked 2026-12-29, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
   | Paste 100 MB from another program | at least 260 ms | 12 ms | not measured |
 
   The two lines on pasting are from the real program with Wayland, in the GNOME session without a screen. There the text was compared
-  after saving it. For this, GPUI's part for Linux was changed, see [CHANGES.md](vendor/gpui_platform_linux/CHANGES.md).
+  after saving it, also with keys typed right after pasting, and so was what a terminal got. For this, GPUI's part for Linux was changed, see [CHANGES.md](vendor/gpui_platform_linux/CHANGES.md).
   With 6 MB, none of these takes more than 5 ms of it. After a quarter of a second the status bar
-  says "Working…", which was seen in a picture. A key that is pressed meanwhile first finishes
-  the command, so that the order stays right, and only then the window waits. Replace All starts again instead. Saving and closing wait
+  says "Working…", which was seen in a picture. Keys that are pressed meanwhile come
+  after it, without holding up the window. The window waits only if the cursor was moved
+  with the mouse in between, or if what is being copied is pasted before it is there. Replace All starts again instead. Saving and closing wait
   too. Tests press keys in between. Before this, "Undo" of a large Replace All also left a cursor at each place; above 10,000 there is one now.
   `cargo test --release -p app --test window single_actions -- --ignored --nocapture` measures this for `LINES` lines, and
   `hard_situations` measures frames: typing in a wrapped line of 120 KB takes 1.3 ms (before 8.6 ms), with 2000 cursors 2.5 ms (before 4.9 ms).
@@ -173,16 +174,15 @@ What to keep in mind:
 
 - Nine crates, a test kit and nine extensions. No file has more than 700 lines, apart from the generated themes, and each says
   what it is for. A test checks that, and that the documents name only files that exist.
-- 370 tests ran on Linux with `tools/check.sh`, 128 of them in the real window without a display. Another 28 need a
+- 374 tests ran on Linux with `tools/check.sh`, 130 of them in the real window without a display. Another 28 need a
   server, a model, files or AtomForge, and are run by hand.
 - On 23 December 2026 the large files were split by topic, and the two test kits became one. What the editor does was not
   meant to change, and all tests from before still pass.
 
 ## Known gaps
 
-- With macOS, Windows and X11, pasting still waits until GPUI has copied the clipboard, which took about 40 ms for 100 MB on Linux, and longer if
-  another program is slow to hand it over. In terminals and in the file tree this is so with Wayland too. A key that is pressed right after
-  pasting also waits until the text has arrived.
+- On macOS, pasting still waits until GPUI has copied the clipboard, which took about 40 ms for 100 MB on Linux before that was changed, and
+  longer if another program is slow to hand it over. The same goes for builds with the feature `x11`, which is off by default.
 - Files of more than 4 GB are not opened.
 - Blocks cannot be folded. Unsaved text does not survive a crash, and neither the split view nor files on hosts come back at the next start.
 - Fonts that have signs in colors cannot be used, since GPUI fails with their letters. The editor leaves them out.

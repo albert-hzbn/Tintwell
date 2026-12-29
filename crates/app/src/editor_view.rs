@@ -189,6 +189,8 @@ pub struct EditorView {
     /// Commands that run in the background, from the first to the last.
     working: Vec<Work>,
     last_work: usize,
+    /// Whether the cursor was moved by hand while something was going on.
+    has_moved: bool,
 }
 
 impl EventEmitter<EditorEvent> for EditorView {}
@@ -237,6 +239,7 @@ impl EditorView {
             coloring: false,
             working: vec![],
             last_work: 0,
+            has_moved: false,
         }
     }
 
@@ -370,6 +373,7 @@ impl EditorView {
     /// Runs a command, then shows the cursor and reports changes.
     pub fn update(&mut self, cx: &mut Context<Self>, command: impl FnOnce(&mut Editor) -> Vec<Change>) {
         self.composing = None;
+        self.note_move();
         self.keep_cursor();
         let mut changes = command(&mut self.editor);
         if self.read_only && !changes.is_empty() {
@@ -428,7 +432,17 @@ impl EditorView {
     }
 
     fn go(&mut self, motion: Motion, extend: bool, window: &Window, cx: &mut Context<Self>) {
-        self.catch_up(cx);
+        self.finish_if_moved(cx);
+        if self.is_working_in_order() {
+            // Rows depend on the text that is still being made.
+            let wrapping = self.wrapping_elsewhere(cx);
+            let go = move |e: &mut Editor| {
+                let wrapping = wrapping.as_ref().map(|wrapping| wrapping(e.snapshot()));
+                e.go_with(motion, extend, |at, goal| wrapping.as_ref()?.go(at, motion, goal));
+                vec![]
+            };
+            return self.run_in_turn(go, cx);
+        }
         let wrapping = self.wrapping(window);
         self.update(cx, |e| {
             e.go_with(motion, extend, |at, goal| wrapping.as_ref()?.go(at, motion, goal));
@@ -436,17 +450,14 @@ impl EditorView {
         });
     }
 
-    /// Whether copying takes the line of the cursor, since nothing is selected.
-    fn copies_line(&self) -> bool {
-        !self.single_line && matches!(self.editor.selections(), [one] if one.is_empty())
-    }
-
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         if self.masked {
             return;
         }
-        self.catch_up(cx);
-        let whole_lines = self.copies_line();
+        if self.copy_in_turn(cx) {
+            return;
+        }
+        let whole_lines = behind::copies_line(&self.editor, self.single_line);
         if self.copies_much() {
             let editor = self.editor.clone();
             return clipboard::copy_later(move || editor.copy(), whole_lines, cx);
@@ -465,6 +476,7 @@ impl EditorView {
     }
 
     fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+        self.finish_copying(cx);
         if let Some(pasted) = clipboard::pasted(cx) {
             self.paste_item(pasted, cx);
         }
@@ -500,21 +512,21 @@ impl EditorView {
     }
 
     fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
-        self.catch_up(cx);
-        self.update(cx, |e| {
+        let select = |e: &mut Editor| {
             e.select_all();
             vec![]
-        });
+        };
+        self.run_in_turn(select, cx);
     }
 
     fn single_cursor(&mut self, _: &SingleCursor, _: &mut Window, cx: &mut Context<Self>) {
-        self.catch_up(cx);
-        self.update(cx, |e| {
+        let select = |e: &mut Editor| {
             let newest = e.newest();
             let one = if e.selections().len() > 1 { newest } else { Selection::cursor(newest.head) };
             e.select(vec![one]);
             vec![]
-        });
+        };
+        self.run_in_turn(select, cx);
     }
 }
 

@@ -52,7 +52,9 @@ impl EntityInputHandler for EditorView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.catch_up(cx);
+        if range.is_some() || self.composing.is_some() {
+            self.catch_up(cx);
+        }
         let range = range.map(|r| Self::from_utf16(&self.editor.snapshot(), &r)).or(self.composing.take());
         if let Some(range) = range {
             return self.update(cx, |e| e.replace(range, text));

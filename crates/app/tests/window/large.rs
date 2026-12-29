@@ -119,6 +119,8 @@ fn commands_on_much_text_keep_their_order() {
     assert!(t.text() == lines(&large("one\n"), "// "));
     // One after the other, and what is typed comes last.
     t.quick_keys("tab ctrl-/ ctrl-home x");
+    assert!(t.text() == lines(&large("one\n"), "// "), "the window did not wait for them");
+    t.draw();
     let text = t.text();
     assert!(text == format!("x{}", lines(&large("one\n"), "    ")), "{:?}", &text[..60]);
     t.quick_keys("ctrl-z ctrl-z ctrl-z ctrl-z");
@@ -142,10 +144,75 @@ fn a_large_paste_is_there_when_something_is_typed_after_it() {
     t.set_clipboard(&much);
     t.quick_keys("right ctrl-v");
     assert_eq!(t.text(), "ab\n");
-    t.quick_keys("x");
-    assert!(t.text() == format!("a{much}xb\n"));
+    t.quick_keys("x y left z");
+    assert_eq!(t.text(), "ab\n", "the window did not wait");
+    t.draw();
+    assert!(t.text() == format!("a{much}xzyb\n"));
+    t.quick_keys("ctrl-end ctrl-shift-home");
+    t.draw();
+    assert!(t.selected() == t.text());
+    t.quick_keys("ctrl-z ctrl-z ctrl-z ctrl-v x");
+    // Copying needs the text, so that it is all there now.
+    t.quick_keys("ctrl-c");
     t.draw();
     assert!(t.text() == format!("a{much}xb\n"), "not pasted twice");
+}
+
+#[test]
+fn copying_and_moving_by_rows_wait_their_turn() {
+    let mut t = Test::new("large-turn", "a.txt", &large("one\n"));
+    let lines = large("one\n").lines().map(|line| format!("    {line}\n")).collect::<String>();
+    // Indenting leaves the first spaces out of the selection.
+    t.keys("ctrl-a tab ctrl-c");
+    let wanted = t.clipboard();
+    assert!(wanted == lines[4..]);
+    t.keys("ctrl-z");
+    t.quick_keys("ctrl-a tab ctrl-c");
+    t.draw();
+    assert!(t.clipboard() == wanted);
+    t.keys("ctrl-z");
+    t.set_clipboard("before");
+    t.quick_keys("ctrl-a tab ctrl-a ctrl-c");
+    assert_eq!(
+        (t.clipboard(), t.text() == large("one\n")),
+        ("before".into(), true),
+        "the window did not wait"
+    );
+    t.draw();
+    assert!(t.clipboard() == lines);
+    // Pasting before it is there pastes this, and not what was copied before.
+    t.set_clipboard("before");
+    t.quick_keys("ctrl-z ctrl-a tab ctrl-a ctrl-c ctrl-end ctrl-v x");
+    t.draw();
+    assert!(t.text() == lines.repeat(2) + "x");
+    // Another place asks for it.
+    t.set_clipboard("before");
+    t.quick_keys("ctrl-a shift-tab ctrl-a ctrl-c ctrl-f ctrl-v");
+    t.draw();
+    assert!(t.clipboard() == large("one\n").repeat(2) + "x");
+    // What is copied last counts, and cutting takes the text away.
+    t.quick_keys("escape ctrl-a tab ctrl-a ctrl-c ctrl-home shift-right ctrl-c");
+    t.draw();
+    assert_eq!(t.clipboard(), " ");
+    t.quick_keys("ctrl-a tab ctrl-a ctrl-x");
+    t.draw();
+    assert_eq!(t.text(), "");
+    assert!(t.clipboard().starts_with("        one\n"));
+
+    // Rows of wrapped lines, after a paste and without waiting for it, are where they are otherwise.
+    let long = "word ".repeat(300) + "\n" + &large("one\n");
+    t.set_clipboard(&long);
+    t.keys("alt-z ctrl-v ctrl-home down down end");
+    let wanted = t.position();
+    assert!(wanted.0 == 0 && (100..1400).contains(&wanted.1), "in the third row: {wanted:?}");
+    // Over a text with as many lines, since the width of their numbers matters too.
+    let other = long.replace("word", "text");
+    t.set_clipboard(&other);
+    t.quick_keys("ctrl-a ctrl-v ctrl-home down down end");
+    assert!(t.text() == long, "the window did not wait");
+    t.draw();
+    assert!(t.text() == other);
+    assert_eq!(t.position(), wanted);
 }
 
 #[test]
@@ -173,6 +240,7 @@ fn copying_much_text_does_not_hold_up_the_window() {
     // Pasting at once pastes this, and not what was copied before.
     t.set_clipboard("before");
     t.quick_keys("ctrl-c ctrl-end ctrl-v x");
+    t.draw();
     assert!(t.text() == large("one\n").repeat(2) + "x");
     // What is copied last stays, though the first one takes longer.
     t.quick_keys("ctrl-a ctrl-c ctrl-home shift-right ctrl-c");

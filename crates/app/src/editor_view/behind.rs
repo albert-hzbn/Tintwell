@@ -1,18 +1,22 @@
 //! Commands that take a moment in large texts. They run in the background, on a copy of the text.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    rc::Rc,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
-use editor::Editor;
+use editor::{Editor, Selection};
 use futures::{
     FutureExt,
     channel::oneshot,
     future::{Shared, join_all},
 };
-use gpui::{AppContext, Context};
+use gpui::{App, AppContext, Context};
 use text::Change;
 
 use super::EditorView;
-use crate::clipboard::Pasted;
+use crate::clipboard::{self, Pasted};
 
 /// Work on texts up to this many bytes is done at once, which takes less than a frame.
 pub const AT_ONCE: usize = 1_000_000;
@@ -22,6 +26,7 @@ const MANY_CURSORS: usize = 10_000;
 const SLOW: Duration = Duration::from_millis(250);
 
 type Command = Arc<dyn Fn(&mut Editor) -> Vec<Change> + Send + Sync>;
+type Copies = Box<dyn FnOnce(&mut App)>;
 pub type Done = Shared<oneshot::Receiver<()>>;
 
 /// A command that runs in the background. Taking it out of the list cancels it.
@@ -35,8 +40,15 @@ pub(super) struct Work {
     /// What the user does next builds on it.
     in_order: bool,
     is_slow: bool,
+    /// Copies what it has found.
+    copies: Option<Copies>,
     /// Ends when nothing is left to wait for.
     done: Done,
+}
+
+/// Whether copying takes the line of the cursor, since nothing is selected.
+pub(super) fn copies_line(editor: &Editor, single_line: bool) -> bool {
+    !single_line && matches!(editor.selections(), [one] if one.is_empty())
 }
 
 impl EditorView {
@@ -49,10 +61,79 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         if self.read_only || !(is_large || self.is_much_selected()) {
-            self.catch_up(cx);
-            return self.update(cx, command);
+            return self.run_in_turn(command, cx);
         }
+        self.finish_if_moved(cx);
         drop(self.start(Arc::new(command), None, true, cx));
+    }
+
+    /// Runs something quick, after what was started before it. The window does not wait for that.
+    pub(super) fn run_in_turn(
+        &mut self,
+        command: impl Fn(&mut Editor) -> Vec<Change> + Send + Sync + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.finish_if_moved(cx);
+        match self.is_working_in_order() {
+            true => drop(self.start(Arc::new(command), None, true, cx)),
+            false => self.update(cx, command),
+        }
+    }
+
+    /// Selects what the mouse says, also while something is going on.
+    pub(super) fn select_by_hand(&mut self, selections: Vec<Selection>) {
+        self.editor.select(selections);
+        self.note_move();
+    }
+
+    /// Remembers that the cursor is not where the commands that still run will leave it.
+    pub(super) fn note_move(&mut self) {
+        self.has_moved = self.is_working_in_order();
+    }
+
+    /// What is done next is then about the place of the cursor now, so that the commands before it have to end.
+    pub(super) fn finish_if_moved(&mut self, cx: &mut Context<Self>) {
+        if self.has_moved {
+            self.catch_up(cx);
+        }
+    }
+
+    /// Copies what will be selected once the commands before are done, or returns false if nothing has to wait.
+    pub(super) fn copy_in_turn(&mut self, cx: &mut Context<Self>) -> bool {
+        self.finish_if_moved(cx);
+        if !self.is_working_in_order() {
+            return false;
+        }
+        let view = cx.weak_entity();
+        let hurry = move |cx: &mut App| drop(view.update(cx, |view, cx| view.catch_up(cx)));
+        let copy = clipboard::copy_soon(Rc::new(hurry), cx);
+        let found = Arc::new(Mutex::new(None));
+        let (keep, single_line) = (found.clone(), self.single_line);
+        let look = move |e: &mut Editor| {
+            let whole_lines = copies_line(e, single_line);
+            *keep.lock().unwrap() = Some((e.copy(), whole_lines));
+            vec![]
+        };
+        drop(self.start(Arc::new(look), None, true, cx));
+        if let Some(work) = self.working.last_mut() {
+            work.copies = Some(Box::new(move |cx| {
+                if let Some((text, whole_lines)) = found.lock().unwrap().take() {
+                    copy(text, whole_lines, cx);
+                }
+            }));
+        }
+        true
+    }
+
+    /// Has to come before pasting here, since the clipboard can not ask this view while it is busy with a key.
+    pub(super) fn finish_copying(&mut self, cx: &mut Context<Self>) {
+        if self.working.iter().any(|work| work.copies.is_some()) {
+            self.catch_up(cx);
+        }
+    }
+
+    pub(super) fn is_working_in_order(&self) -> bool {
+        self.working.iter().any(|work| work.in_order)
     }
 
     /// Runs a command once what it pastes has arrived, which may take as long as the program it comes from.
@@ -63,6 +144,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         if !self.read_only {
+            self.finish_if_moved(cx);
             drop(self.start(Arc::new(command), Some(needs), true, cx));
         }
     }
@@ -102,12 +184,15 @@ impl EditorView {
                 if self.editor.take_over(&before, after.clone(), &changes).is_ok() {
                     self.hand_on(after);
                     self.finish(changes, true, cx);
+                    work.copies.into_iter().for_each(|copy| copy(cx));
                     continue;
                 }
             }
             let changes = (work.command)(&mut self.editor);
             self.finish(changes, true, cx);
+            work.copies.into_iter().for_each(|copy| copy(cx));
         }
+        self.has_moved = false;
     }
 
     /// The next command is about the selection that the one before it leaves, even if a click moved the cursor.
@@ -156,6 +241,9 @@ impl EditorView {
         let earlier = self.working.iter().rev().find(|work| work.in_order && in_order);
         let earlier = earlier.map(|work| work.done.clone());
         let before = earlier.is_none().then(|| self.editor.clone());
+        if in_order && earlier.is_none() {
+            self.has_moved = false;
+        }
         let work = Work {
             id,
             command: command.clone(),
@@ -163,6 +251,7 @@ impl EditorView {
             before,
             in_order,
             is_slow: false,
+            copies: None,
             done: done.clone(),
         };
         self.working.push(work);
@@ -204,11 +293,13 @@ impl EditorView {
                     // Letting go of a large text takes a moment too.
                     cx.background_spawn(async move { drop((old, before)) }).detach();
                     if is_taken {
-                        this.working.retain(|work| work.id != id);
+                        let index = this.working.iter().position(|work| work.id == id);
+                        let copies = index.and_then(|index| this.working.remove(index).copies);
                         if let Some(next) = next {
                             this.hand_on(next);
                         }
                         this.finish(changes, in_order, cx);
+                        copies.into_iter().for_each(|copy| copy(cx));
                     }
                     is_taken
                 });
@@ -268,6 +359,7 @@ mod tests {
                 before: None,
                 in_order: true,
                 is_slow: false,
+                copies: None,
                 done: done.shared(),
             });
             view.run(|e| e.trim_trailing_whitespace(), true, cx);
@@ -291,7 +383,7 @@ mod tests {
             Ok(sent.map(|text| gpui::ClipboardItem::new_string(text.into())))
         });
         view.update(cx, |view, cx| {
-            view.editor.select(vec![editor::Selection::cursor(3)]);
+            view.editor.select(vec![Selection::cursor(3)]);
             view.paste_item(Pasted::from(reading).unwrap(), cx);
         });
         view
@@ -322,16 +414,27 @@ mod tests {
 
     #[gpui::test]
     fn what_is_typed_after_pasting_comes_after_it(cx: &mut TestAppContext) {
-        let view = cx.new(|cx| EditorView::new(Editor::new(Buffer::new("")), cx));
+        let view = waiting_paste(cx, Some(" and"));
+        view.update(cx, |view, cx| view.run(|e| e.paste(" then"), false, cx));
+        assert_eq!(text(&view, cx), "one two", "nothing waits");
+        cx.executor().advance_clock(Duration::from_secs(2));
+        assert_eq!(text(&view, cx), "one and then two");
+    }
+
+    #[gpui::test]
+    fn what_is_typed_somewhere_else_after_pasting_stays_there(cx: &mut TestAppContext) {
+        let view = cx.new(|cx| EditorView::new(Editor::new(Buffer::new("one two")), cx));
         let reading =
-            cx.executor().spawn(async { Ok(Some(gpui::ClipboardItem::new_string("pasted".into()))) });
+            cx.executor().spawn(async { Ok(Some(gpui::ClipboardItem::new_string("pasted ".into()))) });
+        // The window waits here, since the key is about another place than the paste.
         cx.executor().allow_parking();
         view.update(cx, |view, cx| {
             view.paste_item(Pasted::from(reading).unwrap(), cx);
-            view.run(|e| e.paste(" typed"), false, cx);
+            view.select_by_hand(vec![Selection::cursor(7)]);
+            view.run(|e| e.paste("!"), false, cx);
         });
-        assert_eq!(text(&view, cx), "pasted typed");
+        assert_eq!(text(&view, cx), "pasted one two!");
         cx.run_until_parked();
-        assert_eq!(text(&view, cx), "pasted typed");
+        assert_eq!(text(&view, cx), "pasted one two!");
     }
 }

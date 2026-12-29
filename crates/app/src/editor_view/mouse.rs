@@ -66,7 +66,7 @@ impl EditorView {
             self.drag = Some(picked);
         }
         self.composing = None;
-        self.editor.select(selections);
+        self.select_by_hand(selections);
         cx.notify();
     }
 
@@ -80,7 +80,7 @@ impl EditorView {
         if let Some(at) = self.offset_at(event.position)
             && !self.editor.selections().iter().any(|s| s.range().start <= at && at <= s.range().end)
         {
-            self.editor.select(vec![Selection::cursor(at)]);
+            self.select_by_hand(vec![Selection::cursor(at)]);
         }
         if self.single_line {
             // Fields are in many places, and all have the same menu.
@@ -109,11 +109,12 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.finish_copying(cx);
         let (Some(text), Some(at)) = (clipboard::pasted_selection(cx), self.offset_at(event.position)) else {
             return;
         };
         window.focus(&self.focus, cx);
-        self.editor.select(vec![Selection::cursor(at)]);
+        self.select_by_hand(vec![Selection::cursor(at)]);
         self.paste_item(text, cx);
     }
 
@@ -137,7 +138,7 @@ impl EditorView {
         } else {
             Selection::new(origin.start, at.max(origin.end))
         };
-        self.editor.select(vec![selection]);
+        self.select_by_hand(vec![selection]);
         self.reveal = true;
         cx.notify();
     }

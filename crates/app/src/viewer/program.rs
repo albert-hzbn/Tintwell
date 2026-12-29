@@ -14,7 +14,10 @@ use gpui::{
 };
 
 use super::{Viewer, ViewerEvent};
-use crate::theme;
+use crate::{
+    clipboard::{self, Pasted},
+    theme,
+};
 
 /// How many lines a step of the wheel has, and a line in pixels for wheels without steps.
 const LINES: f32 = 3.;
@@ -29,6 +32,8 @@ const LOOK: Duration = Duration::from_millis(50);
 pub(super) struct Program {
     /// What the user did that it does not know yet.
     waiting: Vec<Input>,
+    /// Where in it a paste belongs that has not arrived. It has to wait with all that follows.
+    paste_at: Option<usize>,
     /// The size of the view in pixels, and how many a point has.
     size: (u32, u32),
     scale: f32,
@@ -57,6 +62,24 @@ fn number(button: MouseButton) -> u8 {
 impl Program {
     pub(super) fn is_unsaved(&self) -> bool {
         self.is_unsaved
+    }
+
+    fn has_news(&self) -> bool {
+        self.paste_at.unwrap_or(self.waiting.len()) > 0
+    }
+
+    fn take_news(&mut self) -> Vec<Input> {
+        let end = self.paste_at.as_mut().map_or(self.waiting.len(), std::mem::take);
+        self.waiting.drain(..end).collect()
+    }
+
+    /// Puts what was pasted before the key that pasted it.
+    fn arrived(&mut self, text: Option<String>) {
+        if let Some(at) = self.paste_at.take()
+            && let Some(text) = text
+        {
+            self.waiting.insert(at, Input::Clipboard(text));
+        }
     }
 
     fn hold(&mut self, held: Modifiers) {
@@ -175,13 +198,13 @@ impl Viewer {
         let again = self.pictures.is_empty();
         let Some(program) = self.program.as_mut().filter(|program| program.is_on_screen) else { return };
         let is_fit = self.pictures.values().all(|picture| picture.size == program.size);
-        if self.drawing || !(is_due || again || !is_fit || !program.waiting.is_empty()) {
+        if self.drawing || !(is_due || again || !is_fit || program.has_news()) {
             return;
         }
         self.drawing = true;
         self.clock = None;
         let (width, height) = program.size;
-        let events = std::mem::take(&mut program.waiting);
+        let events = program.take_news();
         let scale = program.scale;
         let dark = Some(!theme::current().light);
         let drive = Drive { width, height, scale, again: again || !is_fit, dark, events, got: None };
@@ -292,12 +315,33 @@ impl Viewer {
         let keystroke = &event.keystroke;
         let Modifiers { control, shift, alt, platform, .. } = keystroke.modifiers;
         let pastes = keystroke.key == "v" && (control || platform) || keystroke.key == "insert" && shift;
-        let clipboard = pastes.then(|| cx.read_from_clipboard()).flatten().and_then(|item| item.text());
+        let pasted = pastes.then(|| clipboard::pasted(cx)).flatten();
+        let clipboard = pasted.as_ref().and_then(|pasted| pasted.item()?.text());
+        // While one is on its way, pressing the key again does nothing more.
+        let is_free = self.program.as_ref().is_some_and(|program| program.paste_at.is_none());
+        let coming = pasted.filter(|pasted| is_free && matches!(pasted, Pasted::Coming(_)));
+        let is_coming = coming.is_some();
+        if let Some(coming) = coming {
+            let opening = self.opening;
+            cx.spawn(async move |this, cx| {
+                coming.clone().arrives().await;
+                let text = cx.background_spawn(async move { coming.item()?.text() }).await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.opening == opening {
+                        this.with_program(|program| program.arrived(text), cx);
+                    }
+                });
+            })
+            .detach();
+        }
         // With AltGr, both are held.
         let types = !platform && control == alt;
         let typed = keystroke.key_char.as_ref().filter(|text| types && !text.chars().any(char::is_control));
         let change = |program: &mut Program| {
             program.hold(keystroke.modifiers);
+            if is_coming {
+                program.paste_at = Some(program.waiting.len());
+            }
             program.waiting.extend(clipboard.map(Input::Clipboard));
             program.waiting.push(Input::Key { key: keystroke.key.clone(), down: true });
             program.waiting.extend(typed.cloned().map(Input::Text));
@@ -484,5 +528,20 @@ mod tests {
             Input::Leave,
         ];
         assert_eq!(program.waiting, wanted);
+    }
+
+    #[test]
+    fn what_follows_a_paste_waits_until_it_has_arrived() {
+        let key = |down| Input::Key { key: "v".into(), down };
+        let mut program =
+            Program { waiting: vec![Input::Focus(true)], paste_at: Some(1), ..Default::default() };
+        program.waiting.push(key(true));
+        assert_eq!(program.take_news(), [Input::Focus(true)]);
+        assert!(!program.has_news());
+        program.waiting.push(key(false));
+        assert_eq!(program.take_news(), []);
+        program.arrived(Some("text".into()));
+        assert!(program.has_news());
+        assert_eq!(program.take_news(), [Input::Clipboard("text".into()), key(true), key(false)]);
     }
 }

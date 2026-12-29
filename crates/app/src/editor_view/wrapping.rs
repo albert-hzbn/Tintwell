@@ -4,7 +4,9 @@
 use std::{cell::RefCell, collections::VecDeque, ops::Range, rc::Rc};
 
 use editor::{DisplayLine, Motion};
-use gpui::{Font, IndentAdjustment, LineFragment, Pixels, ShapedLine, TextRun, Window, px};
+use gpui::{
+    App, Font, IndentAdjustment, LineFragment, Pixels, ShapedLine, TextRun, Window, WindowTextSystem, px,
+};
 use text::Snapshot;
 
 use super::EditorView;
@@ -21,8 +23,8 @@ pub(super) struct Row {
 }
 
 /// How lines break in the width of the last frame.
-pub(super) struct Wrapping<'a> {
-    window: &'a Window,
+pub(super) struct Wrapping {
+    fonts: Rc<WindowTextSystem>,
     text: Snapshot,
     width: Pixels,
     font: Font,
@@ -30,8 +32,10 @@ pub(super) struct Wrapping<'a> {
     /// The width of a space.
     space: Pixels,
     tab_size: usize,
-    known: Rc<RefCell<VecDeque<KnownRows>>>,
+    known: Known,
 }
+
+type Known = Rc<RefCell<VecDeque<KnownRows>>>;
 
 /// Shorter lines break faster than they are looked up.
 const LONG: usize = 500;
@@ -124,23 +128,53 @@ impl EditorView {
     }
 
     /// `None` while lines are not wrapped, or before the first frame.
-    pub(super) fn wrapping<'a>(&self, window: &'a Window) -> Option<Wrapping<'a>> {
-        let mut wrapping = Wrapping {
-            window,
-            text: self.editor.snapshot(),
+    pub(super) fn wrapping(&self, window: &Window) -> Option<Wrapping> {
+        let look = self.look()?;
+        let known = self.known_rows.clone();
+        Some(look.wrapping(self.editor.snapshot(), window.text_system().clone(), known))
+    }
+
+    /// The same for a text that is not here yet, on any thread.
+    pub(super) fn wrapping_elsewhere(
+        &self,
+        cx: &App,
+    ) -> Option<impl Fn(Snapshot) -> Wrapping + Send + Sync + use<>> {
+        let (look, fonts) = (self.look()?, cx.text_system().clone());
+        Some(move |text| {
+            let fonts = Rc::new(WindowTextSystem::new(fonts.clone()));
+            look.wrapping(text, fonts, Rc::default())
+        })
+    }
+
+    fn look(&self) -> Option<Look> {
+        Some(Look {
             width: self.wrap_width?,
             font: theme::code_font(),
             font_size: px(self.font_size() * self.zoom),
-            space: px(0.),
             tab_size: self.editor.tab_size,
-            known: self.known_rows.clone(),
-        };
-        wrapping.space = wrapping.shape(" ".into()).width();
-        Some(wrapping)
+        })
     }
 }
 
-impl Wrapping<'_> {
+/// What decides where lines break.
+struct Look {
+    width: Pixels,
+    font: Font,
+    font_size: Pixels,
+    tab_size: usize,
+}
+
+impl Look {
+    fn wrapping(&self, text: Snapshot, fonts: Rc<WindowTextSystem>, known: Known) -> Wrapping {
+        let &Self { width, font_size, tab_size, .. } = self;
+        let font = self.font.clone();
+        let mut wrapping = Wrapping { fonts, text, width, font, font_size, space: px(0.), tab_size, known };
+        wrapping.space = wrapping.shape(" ".into()).width();
+        wrapping
+    }
+}
+
+impl Wrapping {
     fn shape(&self, text: String) -> ShapedLine {
         let run = TextRun {
             len: text.len(),
@@ -150,7 +184,7 @@ impl Wrapping<'_> {
             underline: None,
             strikethrough: None,
         };
-        self.window.text_system().shape_line(text.into(), self.font_size, &[run], None)
+        self.fonts.shape_line(text.into(), self.font_size, &[run], None)
     }
 
     fn count(&self) -> usize {
@@ -194,7 +228,7 @@ impl Wrapping<'_> {
         let (mut start, mut indent) = (0, px(0.));
         // Letters are at most this wide in most fonts, so short lines need no closer look.
         if self.space * 2. * display.text.len() as f32 > self.width {
-            let mut wrapper = self.window.text_system().line_wrapper(self.font.clone(), self.font_size);
+            let mut wrapper = self.fonts.line_wrapper(self.font.clone(), self.font_size);
             let fragments = [LineFragment::text(&display.text)];
             for end in wrapper.wrap_line(&fragments, self.width, IndentAdjustment::ExtraColumns(0)) {
                 // Not within the spaces of a tab.
