@@ -26,10 +26,20 @@ impl EditorView {
 
     pub(super) fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        self.keep_cursor();
         if let Some(bar) = self.scroll_bar().filter(|bar| event.position.x >= bar.left()) {
             let inside = bar.top() <= event.position.y && event.position.y <= bar.bottom();
             self.grabbed = Some(if inside { event.position.y - bar.top() } else { bar.size.height / 2. });
             return self.drag_bar(event.position.y, cx);
+        }
+        if self.grab_minimap(event.position) {
+            return cx.notify();
+        }
+        if let Some(line) = self.header_at(event.position.y) {
+            return self.update(cx, |e| {
+                e.go_to_line(line, 0);
+                vec![]
+            });
         }
         let Some(at) = self.offset_at(event.position) else { return };
         let picked = match event.click_count {
@@ -107,6 +117,11 @@ impl EditorView {
         if event.pressed_button != Some(MouseButton::Left) {
             self.drag = None;
             self.grabbed = None;
+            self.map_grabbed = None;
+        }
+        if self.map_grabbed.is_some() {
+            self.drag_minimap(event.position.y);
+            return cx.notify();
         }
         if self.grabbed.is_some() {
             return self.drag_bar(event.position.y, cx);
@@ -131,15 +146,23 @@ impl EditorView {
         if self.single_line || self.is_cell || all <= rows {
             return None;
         }
-        let height = (bounds.size.height * (rows / (all - 1. + rows))).max(px(28.));
+        let beyond = if self.looks.past_end { all - 1. } else { all - rows };
+        let height = (bounds.size.height * (rows / (beyond + rows))).max(px(28.));
         let place = (self.top / self.scroll_end()).min(1.) as f32;
         let top = bounds.top() + (bounds.size.height - height) * place;
         Some(Bounds::new(point(bounds.right() - px(BAR_WIDTH), top), size(px(BAR_WIDTH), height)))
     }
 
     /// What `top` is at most, about.
-    fn scroll_end(&self) -> f64 {
+    pub(super) fn scroll_end(&self) -> f64 {
         let lines = self.editor.buffer().snapshot().rope().len_lines();
+        if !self.looks.past_end
+            && self.wrap_width.is_none()
+            && let Some(drawn) = &self.drawn
+        {
+            let rows = (drawn.bounds.size.height / self.line_height()) as f64;
+            return (lines as f64 - rows).max(1.);
+        }
         // The last line may have many rows, and be the only one.
         if self.wrap_width.is_some() { lines as f64 } else { (lines - 1).max(1) as f64 }
     }

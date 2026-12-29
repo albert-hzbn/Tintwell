@@ -22,12 +22,15 @@ mod lists;
 mod notices;
 mod opening;
 mod options;
+mod path_bar;
 mod previews;
 mod saving;
 mod searching;
+mod session;
 mod status_bar;
 mod tabs;
 mod tree_files;
+mod zen;
 
 pub use data::{data_folder, take_old_data};
 use notices::Notice;
@@ -147,6 +150,8 @@ pub(crate) enum Picking {
     Command(Vec<Box<dyn Action>>),
     File(Vec<PathBuf>),
     Language,
+    /// Ways to indent: how many spaces, and whether they are tabs.
+    Indentation(Vec<(usize, bool)>),
     /// The theme from before, since the selected one shows at once.
     Theme(&'static Theme),
     Line,
@@ -207,6 +212,8 @@ pub struct Workspace {
     pub(crate) panels: Panels,
     pub(crate) sidebar: Sidebar,
     pub(crate) searching: Searching,
+    session: Option<session::Session>,
+    zen: Option<zen::Zen>,
     /// Files that were copied or cut in the tree.
     carried: Option<Carried>,
     pub(crate) assistant: Assistant,
@@ -275,6 +282,8 @@ impl Workspace {
             panels: Panels::default(),
             sidebar,
             searching,
+            session: None,
+            zen: None,
             carried: None,
             assistant,
             remote: Remote::default(),
@@ -358,7 +367,7 @@ impl Render for Workspace {
             && matches!(self.tab().file, Place::New)
             && self.active_viewer().is_none();
         let is_unused = is_unused && self.editor().read(cx).editor().buffer().is_empty();
-        let start = is_unused.then(|| self.render_start(cx));
+        let start = is_unused.then(|| self.render_start(window, cx));
         let mark = if self.is_dirty() { "• " } else { "" };
         window.set_window_title(&format!("{mark}{} – Tintwell", self.tab().title));
         let notices: Vec<_> = self.notices.iter().map(|n| self.notice(n, cx)).collect();
@@ -407,6 +416,9 @@ impl Render for Workspace {
                 .child(view.clone())
         });
         // Commands must wait until the question is answered or the settings are closed.
+        let is_zen = self.is_zen();
+        let tree = self.render_tree(cx).map(IntoElement::into_any_element);
+        let (left, right) = if self.settings.tree_right { (None, tree) } else { (tree, None) };
         let root = match question.is_some() || preferences.is_some() {
             true => div(),
             false => Self::actions(div().key_context("Workspace"), cx),
@@ -417,32 +429,36 @@ impl Render for Workspace {
             .flex_col()
             .bg(theme::background())
             .text_color(theme::text())
+            .font(theme::window_font())
             .text_size(px(theme::window_font_size()))
             .when(self.has_own_frame(window) && !window.is_maximized(), |root| {
                 root.border_1().border_color(theme::border())
             })
-            .children(self.render_menu_bar(window, cx))
+            .when(!is_zen, |root| root.children(self.render_menu_bar(window, cx)))
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .children(self.render_tree(cx))
+                    .when(is_zen, |middle| middle.justify_center())
+                    .children(left)
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
+                            .when(is_zen, |text| text.max_w(theme::scaled(zen::WIDTH)).pt_4())
                             .flex()
                             .flex_col()
-                            .child(self.render_tabs(cx))
+                            .when(!is_zen, |text| text.child(self.render_tabs(cx)))
                             .children(self.render_find(cx))
                             .child(div().relative().flex_1().min_h_0().child(shown).children(start))
                             .children(self.render_edit_bar(cx))
                             .children(self.render_terminals(cx)),
                     )
-                    .children(self.render_assistant(cx)),
+                    .children(self.render_assistant(cx))
+                    .children(right),
             )
-            .when(self.settings.status_bar, |root| root.child(self.status(cx)))
+            .when(self.settings.status_bar && !is_zen, |root| root.child(self.status(cx)))
             .child(
                 div()
                     .absolute()

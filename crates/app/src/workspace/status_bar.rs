@@ -1,7 +1,7 @@
 //! The bar at the bottom.
 
 use editor::Editor;
-use gpui::{Context, IntoElement, div, prelude::*, px};
+use gpui::{Action, Context, Div, ElementId, IntoElement, Stateful, Window, div, prelude::*, px};
 
 use super::{Place, Workspace, options::ZOOM_STEP};
 use crate::{
@@ -26,10 +26,24 @@ fn selected(editor: &Editor) -> String {
 }
 
 /// How the text is indented, and how its lines end.
-fn format(editor: &Editor) -> String {
+fn format(editor: &Editor) -> [String; 2] {
     let kind = if editor.uses_tabs { "Tabs" } else { "Spaces" };
     let breaks = if editor.line_break() == "\n" { "LF" } else { "CRLF" };
-    format!("{kind}: {}   {breaks}", editor.tab_size)
+    [format!("{kind}: {}", editor.tab_size), breaks.to_owned()]
+}
+
+/// Something in the bar that can be clicked.
+fn item(id: impl Into<ElementId>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .h_full()
+        .px_2()
+        .flex()
+        .items_center()
+        .gap_1()
+        .cursor_pointer()
+        .hover(|item| item.bg(theme::hover()).text_color(theme::text()))
 }
 
 impl Workspace {
@@ -64,49 +78,74 @@ impl Workspace {
             0 => "Extensions".to_owned(),
             count => format!("Extensions: {count}"),
         };
-        let counts = |n, severity| div().text_color(theme::severity(severity)).child(format!("● {n}"));
+        let counts = |id: &'static str, n: usize, severity, cx: &mut Context<Self>| {
+            let dot = div().size(px(7.)).rounded_full().bg(theme::severity(severity));
+            let problems = item(id).child(dot).child(n.to_string());
+            let next =
+                |this: &mut Self, _: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Self>| {
+                    this.run(Box::new(NextProblem), window, cx)
+                };
+            (n > 0).then(|| problems.on_click(cx.listener(next)))
+        };
+        // What most of the items do is a command too.
+        let run = |id: &'static str, label: String, action: Box<dyn Action>, cx: &mut Context<Self>| {
+            item(id)
+                .child(label)
+                .on_click(cx.listener(move |this, _, window, cx| this.run(action.boxed_clone(), window, cx)))
+        };
+        let formats = shown_format.map(|[indentation, breaks]| {
+            [
+                run("indentation", indentation, Box::new(ChangeIndentation), cx),
+                run("line-breaks", breaks, Box::new(SwitchLineBreaks), cx),
+            ]
+        });
+        let has_lines = self.is_enabled(&GoToLine, cx);
+        let place = match has_lines {
+            true => run("place", place, Box::new(GoToLine), cx),
+            false => item("place").cursor_default().child(place),
+        };
+        let remote = self.remote_status().map(|status| {
+            item("remote").text_color(theme::accent()).child(status).on_click(cx.listener(
+                |this, _, window, cx| {
+                    if this.connection().is_some() {
+                        this.browse_host(&BrowseHost, window, cx);
+                    } else {
+                        this.choose_host(&ConnectToHost, window, cx);
+                    }
+                },
+            ))
+        });
+        let previews = self.preview_offers(cx).into_iter().map(|(label, extension)| {
+            let key = gpui::SharedString::from(format!("preview-{extension}"));
+            item(key).text_color(theme::accent()).child(label).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.preview_with(Some(&extension), window, cx);
+                },
+            ))
+        });
+        let previews: Vec<_> = previews.collect();
         div()
             .flex()
             .flex_none()
             .h(theme::scaled(26.))
-            .px_3()
-            .gap_4()
+            .px_1()
             .items_center()
             .bg(theme::panel())
             .border_t_1()
             .border_color(theme::border())
+            .text_size(theme::scaled(12.5))
             .text_color(theme::muted())
-            .children((errors > 0).then(|| counts(errors, Severity::Error)))
-            .children((warnings > 0).then(|| counts(warnings, Severity::Warning)))
-            .child(div().flex_1().overflow_hidden().whitespace_nowrap().children(
+            .children(remote)
+            .children(counts("errors", errors, Severity::Error, cx))
+            .children(counts("warnings", warnings, Severity::Warning, cx))
+            .child(div().flex_1().min_w_0().px_2().overflow_hidden().whitespace_nowrap().children(
                 message.map(|(severity, text)| div().text_color(theme::severity(severity)).child(text)),
             ))
-            .children(self.remote_status().map(|status| {
-                div().id("remote").cursor_pointer().text_color(theme::accent()).child(status).on_click(
-                    cx.listener(|this, _, window, cx| {
-                        if this.connection().is_some() {
-                            this.browse_host(&BrowseHost, window, cx);
-                        } else {
-                            this.choose_host(&ConnectToHost, window, cx);
-                        }
-                    }),
-                )
-            }))
-            .children(self.preview_offers(cx).into_iter().map(|(label, extension)| {
-                let key = gpui::SharedString::from(format!("preview-{extension}"));
-                let button = div().id(key).cursor_pointer().text_color(theme::accent()).child(label);
-                button.on_click(cx.listener(move |this, _, window, cx| {
-                    this.preview_with(Some(&extension), window, cx);
-                }))
-            }))
-            .child(div().id("extensions").cursor_pointer().child(extensions).on_click(
-                cx.listener(|this, _, window, cx| this.show_extensions(&ShowExtensions, window, cx)),
-            ))
-            .child(div().id("language").cursor_pointer().child(kind).on_click(
-                cx.listener(|this, _, window, cx| this.change_language(&ChangeLanguage, window, cx)),
-            ))
-            .children(shown_format)
+            .children(previews)
             .child(place)
+            .children(formats.into_iter().flatten())
+            .child(run("language", kind, Box::new(ChangeLanguage), cx))
+            .child(run("extensions", extensions, Box::new(ShowExtensions), cx))
             .children(self.render_zoom(cx))
     }
 

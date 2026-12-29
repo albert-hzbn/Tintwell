@@ -2,7 +2,7 @@
 
 use app::commands::Entry;
 use gpui::{KeyContext, Keystroke, Modifiers, MouseButton, MouseDownEvent, PlatformInput, point, px};
-use testing::{TOP, Test};
+use testing::{TEXT, Test};
 
 fn commands() -> impl Iterator<Item = (&'static str, &'static str, &'static str, Box<dyn gpui::Action>)> {
     app::commands::menus().into_iter().flat_map(|m| m.entries).filter_map(|entry| match entry {
@@ -70,7 +70,7 @@ fn menus_by_keyboard_and_mouse() {
 #[test]
 fn right_click_menu() {
     let mut t = Test::new("context-menu", "a.txt", "one two\n");
-    let position = point(px(75.), px(TOP + 10.));
+    let position = point(px(75.), px(TEXT + 10.));
     t.keys("ctrl-right");
     t.event(PlatformInput::MouseDown(MouseDownEvent {
         button: MouseButton::Right,
@@ -93,7 +93,8 @@ fn right_clicks_in_fields() {
     t.set_clipboard("two");
     t.keys("ctrl-f");
     t.screenshot();
-    t.choose(200., TOP + 20., "Paste");
+    // The field is above the bar with the path.
+    t.choose(200., TEXT - 6., "Paste");
     t.screenshot();
     t.keys("enter escape");
     assert_eq!(t.selected(), "two", "the text was pasted into the field and found");

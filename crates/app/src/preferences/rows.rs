@@ -16,15 +16,30 @@ pub(super) struct Switch {
     pub of: fn(&mut Settings) -> &mut bool,
 }
 
-/// How texts look, and the window around them.
-pub(super) static LOOKS: [Switch; 11] = [
-    Switch { name: "Line numbers", about: "", of: |s| &mut s.line_numbers },
+/// What is around the text.
+pub(super) static WINDOW: [Switch; 5] = [
     Switch { name: "Status bar", about: "", of: |s| &mut s.status_bar },
+    Switch {
+        name: "Path above the text",
+        about: "folders of the file, and what the cursor is in",
+        of: |s| &mut s.path_bar,
+    },
     Switch {
         name: "Hidden files",
         about: "in the file tree, with names like .env",
         of: |s| &mut s.hidden_files,
     },
+    Switch { name: "File tree on the right", about: "", of: |s| &mut s.tree_right },
+    Switch {
+        name: "Open the last files",
+        about: "and their folder at the next start",
+        of: |s| &mut s.reopen,
+    },
+];
+
+/// How texts look.
+pub(super) static LOOKS: [Switch; 14] = [
+    Switch { name: "Line numbers", about: "", of: |s| &mut s.line_numbers },
     Switch { name: "Word wrap", about: "long lines go on in the next row", of: |s| &mut s.word_wrap },
     Switch {
         name: "Relative line numbers",
@@ -43,6 +58,19 @@ pub(super) static LOOKS: [Switch; 11] = [
         name: "Same text",
         about: "mark other places with what is selected",
         of: |s| &mut s.looks.same_text,
+    },
+    Switch { name: "Minimap", about: "a small picture of long texts", of: |s| &mut s.looks.minimap },
+    Switch {
+        name: "Block headers",
+        about: "first lines of blocks stay at the top",
+        of: |s| &mut s.looks.headers,
+    },
+    Switch { name: "Color marks", about: "below colors like #86a5ff", of: |s| &mut s.looks.color_marks },
+    Switch { name: "Blinking cursor", about: "", of: |s| &mut s.looks.blinking },
+    Switch {
+        name: "Scroll past the end",
+        about: "until only the last line is left",
+        of: |s| &mut s.looks.past_end,
     },
     Switch { name: "Ligatures", about: "draw signs like -> as one", of: |s| &mut s.fonts.ligatures },
 ];
@@ -80,6 +108,7 @@ pub(super) enum Number {
     WindowSize,
     LineHeight,
     TabSize,
+    Margin,
     Ruler,
 }
 
@@ -95,6 +124,9 @@ impl Number {
                 ("Line height", "of texts, in sizes of a letter", format!("{:.1}", fonts.line_height))
             }
             Number::TabSize => ("Tab size", "in spaces, also for indenting", settings.tab_size.to_string()),
+            Number::Margin => {
+                ("Lines around the cursor", "that stay in view", settings.looks.margin.to_string())
+            }
             Number::Ruler => {
                 let column = settings.looks.ruler;
                 let value = if column == 0 { "off".into() } else { column.to_string() };
@@ -116,6 +148,9 @@ impl Number {
                 settings.fonts.line_height = if is_standard { LINE_HEIGHT } else { new };
             }
             Number::TabSize => settings.tab_size = settings.tab_size.saturating_add_signed(by as isize),
+            Number::Margin => {
+                settings.looks.margin = settings.looks.margin.saturating_add_signed(by as isize)
+            }
             Number::Ruler => {
                 // From off to where most people want it.
                 settings.looks.ruler = match (settings.looks.ruler, by > 0.) {

@@ -32,8 +32,12 @@ impl Connection {
 
     /// The same for going through folders, where links to folders count as folders.
     pub(crate) fn look_into(&self, folder: &str) -> Result<(String, Vec<String>)> {
-        // A link that leads nowhere is still listed, but is a failure for `ls`.
-        self.list_with(folder, "ls >/dev/null && { ls -1ApL 2>/dev/null; :; }")
+        // Not with `ls -L`, which leaves out links that lead nowhere on macOS.
+        self.list_with(
+            folder,
+            "ls >/dev/null && ls -1A | while IFS= read -r f; do \
+             if [ -d \"./$f\" ]; then printf '%s/\\n' \"$f\"; else printf '%s\\n' \"$f\"; fi; done",
+        )
     }
 
     fn list_with(&self, folder: &str, command: &str) -> Result<(String, Vec<String>)> {

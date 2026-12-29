@@ -1,10 +1,13 @@
 //! Fonts, and the colors of the chosen theme.
 
+mod own;
+
 use std::cell::{Cell, RefCell};
 
-use gpui::{Font, FontFeatures, Pixels, Rgba, font, px, rgba};
+use gpui::{App, Font, FontFeatures, Pixels, Rgba, TextRun, WindowTextSystem, font, px, rgba};
 use syntax::Kind;
 
+use self::own::OWN;
 use crate::{problem::Severity, themes::THEMES};
 
 pub const FONT: &str = if cfg!(target_os = "macos") {
@@ -21,7 +24,8 @@ pub struct Fonts {
     pub family: String,
     /// For files and terminals.
     pub size: f32,
-    /// For everything around them.
+    /// For everything around them. Without a name, it is that of the system.
+    pub window_family: String,
     pub window_size: f32,
     /// The height of a line, in sizes of its letters.
     pub line_height: f32,
@@ -37,6 +41,7 @@ impl Default for Fonts {
         Fonts {
             family: FONT.into(),
             size: 15.,
+            window_family: String::new(),
             window_size: WINDOW_FONT_SIZE,
             line_height: LINE_HEIGHT,
             ligatures: true,
@@ -44,8 +49,23 @@ impl Default for Fonts {
     }
 }
 
-pub fn set_fonts(fonts: Fonts) {
+/// Uses these fonts from now on, except for those whose letters cannot be drawn.
+pub fn set_fonts(mut fonts: Fonts, cx: &App) {
+    let shaping = WindowTextSystem::new(cx.text_system().clone());
+    if has_colored_letters(&fonts.family, &shaping) {
+        fonts.family = FONT.into();
+    }
+    if !fonts.window_family.is_empty() && has_colored_letters(&fonts.window_family, &shaping) {
+        fonts.window_family.clear();
+    }
     FONTS.set(Some(fonts));
+}
+
+/// Whether a font has signs in colors, such as emoji. GPUI fails when it draws plain letters of such a font.
+pub fn has_colored_letters(family: &str, system: &WindowTextSystem) -> bool {
+    let run = TextRun { len: 1, font: font(family.to_owned()), ..TextRun::default() };
+    let line = system.layout_line("a", px(14.), &[run], None);
+    line.runs.iter().flat_map(|run| run.glyphs.iter()).any(|glyph| glyph.is_emoji)
 }
 
 fn fonts<T>(read: impl FnOnce(&Fonts) -> T) -> T {
@@ -60,6 +80,34 @@ pub fn code_font() -> Font {
         font.features = FontFeatures::disable_ligatures();
     }
     font
+}
+
+/// The font for everything around the text.
+pub fn window_font() -> Font {
+    let family = fonts(|f| f.window_family.clone());
+    if family.is_empty() { font(SYSTEM_FONT.get()) } else { font(family) }
+}
+
+/// Finds a font for menus and lists on systems where GPUI only knows the name of one that few people have.
+pub fn use_system_font(cx: &App) {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let installed = cx.text_system().all_font_names();
+    let usual = [
+        "IBM Plex Sans",
+        "Adwaita Sans",
+        "Inter",
+        "Cantarell",
+        "Ubuntu",
+        "Noto Sans",
+        "Open Sans",
+        "DejaVu Sans",
+        "Liberation Sans",
+    ];
+    if let Some(name) = usual.into_iter().find(|name| installed.iter().any(|other| other == name)) {
+        SYSTEM_FONT.set(name);
+    }
 }
 
 pub fn line_height() -> f32 {
@@ -124,66 +172,11 @@ pub struct Style {
     pub italic: bool,
 }
 
-/// This editor's own theme, for as long as no other is chosen.
-static OWN: Theme = Theme {
-    id: "Tintwell Dark",
-    label: "Tintwell Dark",
-    light: false,
-    high: false,
-    background: 0x161922ff,
-    panel: 0x1c202bff,
-    border: 0x2b303eff,
-    text: 0xd5dae6ff,
-    muted: 0x8a93a8ff,
-    selection: 0x4a6bf066,
-    current_line: 0xffffff09,
-    cursor: 0xa9c1ffff,
-    line_number: 0x697288ff,
-    button: 0x4460d8ff,
-    button_text: 0xffffffff,
-    button_hover: 0x5672ebff,
-    search_match: 0xd0983866,
-    hover: 0x282d3bff,
-    hover_strong: 0x363d4fff,
-    input: 0x12151dff,
-    accent: 0x86a5ffff,
-    error: 0xf26d6dff,
-    warning: 0xe5b454ff,
-    info: 0x5fa8f5ff,
-    hint: 0x8a919cff,
-    terminal_background: 0x12151dff,
-    terminal_text: 0xd5dae6ff,
-    syntax: [
-        Style { color: 0xd5dae6ff, bold: false, italic: false },
-        Style { color: 0x76809aff, bold: false, italic: false },
-        Style { color: 0xa5d6a0ff, bold: false, italic: false },
-        Style { color: 0xe0b878ff, bold: false, italic: false },
-        Style { color: 0xef9a9aff, bold: false, italic: false },
-        Style { color: 0xf0b27aff, bold: false, italic: false },
-        Style { color: 0xf0b27aff, bold: false, italic: false },
-        Style { color: 0xc4a0f5ff, bold: false, italic: false },
-        Style { color: 0x86a5ffff, bold: false, italic: false },
-        Style { color: 0x7cc7f0ff, bold: false, italic: false },
-        Style { color: 0x74d3c4ff, bold: false, italic: false },
-        Style { color: 0xd5dae6ff, bold: false, italic: false },
-        Style { color: 0x86a5ffff, bold: false, italic: false },
-        Style { color: 0xa9c1ffff, bold: false, italic: false },
-        Style { color: 0x86a5ffff, bold: true, italic: false },
-        Style { color: 0xe6eaf4ff, bold: true, italic: false },
-        Style { color: 0xd5dae6ff, bold: false, italic: true },
-        Style { color: 0x86a5ffff, bold: false, italic: false },
-        Style { color: 0xa5d6a0ff, bold: false, italic: false },
-        Style { color: 0xef8a8aff, bold: false, italic: false },
-    ],
-    terminal: [
-        0x2b303eff, 0xf26d6dff, 0x7fc77fff, 0xe5b454ff, 0x5fa8f5ff, 0xc58af0ff, 0x56c2c9ff, 0xc9ccd1ff,
-        0x6b7079ff, 0xff8a8aff, 0x9be09bff, 0xf5cd78ff, 0x86c1ffff, 0xd9a8ffff, 0x7bdde3ff, 0xf2f3f5ff,
-    ],
-};
-
 thread_local! {
     /// Windows are only drawn on one thread.
-    static CURRENT: Cell<&'static Theme> = const { Cell::new(&OWN) };
+    static CURRENT: Cell<&'static Theme> = const { Cell::new(&OWN[0]) };
+    /// The font of the system, for as long as no other is chosen.
+    static SYSTEM_FONT: Cell<&'static str> = const { Cell::new(".SystemUIFont") };
     static FONTS: RefCell<Option<Fonts>> = const { RefCell::new(None) };
 }
 
@@ -195,15 +188,15 @@ pub fn set_current(theme: &'static Theme) {
     CURRENT.set(theme);
 }
 
-/// All themes: this editor's own and those of VS Code.
+/// All themes: this editor's own, which come first, and those of VS Code.
 pub fn all() -> impl Iterator<Item = &'static Theme> {
-    std::iter::once(&OWN).chain(THEMES)
+    OWN.iter().chain(THEMES)
 }
 
 /// Finds a theme by VS Code's name for it.
 pub fn find(id: &str) -> Option<&'static Theme> {
     // The editor's own had another name once.
-    let id = if id == "Text Editor Dark" { OWN.id } else { id };
+    let id = if id == "Text Editor Dark" { OWN[0].id } else { id };
     all().find(|t| t.id == id)
 }
 
@@ -296,7 +289,7 @@ mod tests {
         let mut ids: Vec<_> = all().map(|t| t.id).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 20);
+        assert_eq!(ids.len(), 22);
         // Known colors, which also shows that the generator's order of kinds is right.
         let dark = find("Dark+").unwrap();
         let color = |theme: &Theme, kind: Kind| theme.syntax[kind as usize].color >> 8;

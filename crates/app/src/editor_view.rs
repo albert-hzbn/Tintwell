@@ -1,12 +1,17 @@
 //! Draws an `Editor` and turns input into commands.
 
+mod blinking;
+mod blocks;
+mod color_marks;
 mod element;
 mod guides;
 mod marks;
+mod minimap;
 mod mouse;
 mod typing;
 mod wrapping;
 
+use blinking::Blinking;
 use element::{Drawn, EditorElement};
 use guides::Pair;
 pub use guides::{CursorShape, Looks};
@@ -156,6 +161,9 @@ pub struct EditorView {
     pub looks: Looks,
     /// The brackets at the cursor, for a version of the text and a place in it.
     pair: Pair,
+    /// The first lines of the blocks around the cursor, for a version of the text, its line and the tab size.
+    blocks: (Option<(u64, usize, usize)>, Vec<usize>),
+    blinking: Blinking,
     /// The width for that, while it is done.
     wrap_width: Option<Pixels>,
     /// The line at the top and its number of rows, to stay there when that number changes.
@@ -164,6 +172,8 @@ pub struct EditorView {
     zoom: f32,
     /// Where the scroll bar was grabbed, from its top.
     grabbed: Option<Pixels>,
+    /// Where the small picture of the text was grabbed, and `top` then.
+    map_grabbed: Option<(Pixels, f64)>,
     drawn: Option<Drawn>,
     colors: Highlighter,
     language: &'static str,
@@ -202,11 +212,14 @@ impl EditorView {
             word_wrap: false,
             looks: Looks::plain(),
             pair: Pair::default(),
+            blocks: Default::default(),
+            blinking: Blinking::default(),
             wrap_width: None,
             top_rows: (0, 1),
             cell_rows: None,
             zoom: 1.,
             grabbed: None,
+            map_grabbed: None,
             drawn: None,
             colors,
             language: "plaintext",
@@ -278,6 +291,7 @@ impl EditorView {
 
     pub fn set_language(&mut self, language: &'static str, cx: &mut Context<Self>) {
         self.language = language;
+        self.blocks.0 = None;
         self.editor.typing.quotes = file::quotes(language);
         self.editor.typing.colon_opens = matches!(language, "python" | "yaml");
         self.colors = Highlighter::new(language, self.editor.snapshot());
@@ -349,6 +363,7 @@ impl EditorView {
     /// Runs a command, then shows the cursor and reports changes.
     pub fn update(&mut self, cx: &mut Context<Self>, command: impl FnOnce(&mut Editor) -> Vec<Change>) {
         self.composing = None;
+        self.keep_cursor();
         let mut changes = command(&mut self.editor);
         if self.read_only && !changes.is_empty() {
             self.editor.undo();
@@ -501,7 +516,8 @@ impl Render for EditorView {
             // What a cell has printed is on the same ground as words.
             .when(!(self.is_cell && self.read_only), |root| root.bg(theme::background()))
             .text_color(theme::text())
-            .font(theme::code_font())
+            // Fields belong to what is around the text.
+            .font(if self.single_line { theme::window_font() } else { theme::code_font() })
             .text_size(px(self.font_size()))
             .line_height(self.line_height())
             .on_action(cx.listener(Self::copy))

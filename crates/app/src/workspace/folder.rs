@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{
     AppContext, Context, CursorStyle, Entity, Focusable, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, PathPromptOptions, Pixels, Styled, Subscription, Window, div, px,
+    ParentElement, PathPromptOptions, Pixels, Styled, Subscription, Window, div, prelude::FluentBuilder, px,
 };
 
 use crate::{
@@ -103,6 +103,7 @@ impl Workspace {
         };
         self.folder = path.clone();
         self.note_recent(path);
+        self.note_session(cx);
         self.show_tree(window, cx);
     }
 
@@ -183,17 +184,19 @@ impl Workspace {
             Some(panel) => panel.clone().into_any_element(),
             None => self.file_tree()?.clone().into_any_element(),
         };
+        let is_right = self.settings.tree_right;
         let edge = div()
             .w(px(5.))
             .flex_none()
             .bg(theme::panel())
-            .border_r_1()
+            .map(|edge| if is_right { edge.border_l_1() } else { edge.border_r_1() })
             .border_color(theme::border())
             .hover(|edge| edge.bg(theme::accent()))
             .cursor(CursorStyle::ResizeLeftRight)
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.sidebar.resizing = true));
         let files = div().flex_1().min_w_0().child(shown);
-        Some(div().flex_none().w(self.sidebar.width).h_full().flex().child(files).child(edge))
+        let side = div().flex_none().w(self.sidebar.width).h_full().flex();
+        Some(if is_right { side.child(edge).child(files) } else { side.child(files).child(edge) })
     }
 
     pub(crate) fn folder_actions(root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {

@@ -18,6 +18,7 @@ const FONT_SIZE: &str = "editor.fontSize";
 const LIGATURES: &str = "editor.fontLigatures";
 const LINE_HEIGHTS: &str = "editor.lineHeight";
 const WINDOW_FONT_SIZE: &str = "window.fontSize";
+const WINDOW_FONT: &str = "window.fontFamily";
 const LINE_NUMBERS: &str = "editor.lineNumbers";
 const WORD_WRAP: &str = "editor.wordWrap";
 const WHITESPACE: &str = "editor.renderWhitespace";
@@ -27,6 +28,15 @@ const CURSOR: &str = "editor.cursorStyle";
 const CURRENT_LINE: &str = "editor.renderLineHighlight";
 const BRACKETS: &str = "editor.matchBrackets";
 const SAME_TEXT: &str = "editor.selectionHighlight";
+const MINIMAP: &str = "editor.minimap.enabled";
+const HEADERS: &str = "editor.stickyScroll.enabled";
+const COLOR_MARKS: &str = "editor.colorDecorators";
+const BLINKING: &str = "editor.cursorBlinking";
+const MARGIN: &str = "editor.cursorSurroundingLines";
+const PAST_END: &str = "editor.scrollBeyondLastLine";
+const PATH_BAR: &str = "breadcrumbs.enabled";
+const TREE_SIDE: &str = "workbench.sideBar.location";
+const REOPEN: &str = "window.restoreWindows";
 const STATUS_BAR: &str = "workbench.statusBar.visible";
 const HIDDEN_FILES: &str = "explorer.showHiddenFiles";
 const TAB_SIZE: &str = "editor.tabSize";
@@ -57,6 +67,12 @@ pub struct Settings {
     pub word_wrap: bool,
     pub looks: Looks,
     pub status_bar: bool,
+    /// Above the text, where its file is and what the cursor is in.
+    pub path_bar: bool,
+    /// The file tree is on the right.
+    pub tree_right: bool,
+    /// Starts with what was open last time.
+    pub reopen: bool,
     /// Files and folders whose names start with a dot are in the file tree.
     pub hidden_files: bool,
     pub tab_size: usize,
@@ -79,6 +95,9 @@ impl Default for Settings {
             word_wrap: false,
             looks: Looks::default(),
             status_bar: true,
+            path_bar: true,
+            tree_right: false,
+            reopen: true,
             hidden_files: true,
             tab_size: 4,
             use_tabs: false,
@@ -108,6 +127,9 @@ impl Settings {
         if let Some(family) = word(FONT).filter(|name| !name.trim().is_empty()) {
             fonts.family = family.to_owned();
         }
+        if let Some(family) = word(WINDOW_FONT) {
+            fonts.window_family = family.trim().to_owned();
+        }
         fonts.size = number(FONT_SIZE).unwrap_or(fonts.size);
         fonts.window_size = number(WINDOW_FONT_SIZE).unwrap_or(fonts.window_size);
         // As in VS Code, large numbers are pixels, and 0 leaves it to the editor.
@@ -132,10 +154,19 @@ impl Settings {
         unless(CURRENT_LINE, &["none", "gutter"], &mut looks.current_line);
         unless(BRACKETS, &["never"], &mut looks.brackets);
         switch(SAME_TEXT, &mut looks.same_text);
+        switch(MINIMAP, &mut looks.minimap);
+        switch(HEADERS, &mut looks.headers);
+        switch(COLOR_MARKS, &mut looks.color_marks);
+        unless(BLINKING, &["solid"], &mut looks.blinking);
+        looks.margin = number(MARGIN).map_or(looks.margin, |lines| lines as usize);
+        switch(PAST_END, &mut looks.past_end);
 
         unless(LINE_NUMBERS, &["off"], &mut settings.line_numbers);
         unless(WORD_WRAP, &["off"], &mut settings.word_wrap);
         switch(STATUS_BAR, &mut settings.status_bar);
+        switch(PATH_BAR, &mut settings.path_bar);
+        settings.tree_right = word(TREE_SIDE) == Some("right");
+        unless(REOPEN, &["none"], &mut settings.reopen);
         switch(HIDDEN_FILES, &mut settings.hidden_files);
         settings.tab_size = number(TAB_SIZE).map_or(settings.tab_size, |n| n as usize);
         let mut spaces = !settings.use_tabs;
@@ -161,6 +192,7 @@ impl Settings {
         self.fonts.line_height = self.fonts.line_height.clamp(1., 3.);
         self.tab_size = self.tab_size.clamp(1, 16);
         self.looks.ruler = self.looks.ruler.min(MAX_RULER);
+        self.looks.margin = self.looks.margin.min(MAX_MARGIN);
     }
 
     /// What has to be written after a change from `before`, so that defaults may still change later.
@@ -184,6 +216,7 @@ impl Settings {
             [
                 (FONT, Value::from(s.fonts.family.clone())),
                 (FONT_SIZE, s.fonts.size.into()),
+                (WINDOW_FONT, s.fonts.window_family.clone().into()),
                 (WINDOW_FONT_SIZE, s.fonts.window_size.into()),
                 (
                     LINE_HEIGHTS,
@@ -199,7 +232,16 @@ impl Settings {
                 (CURRENT_LINE, choose(looks.current_line, "line", "none")),
                 (BRACKETS, choose(looks.brackets, "always", "never")),
                 (SAME_TEXT, looks.same_text.into()),
+                (MINIMAP, looks.minimap.into()),
+                (HEADERS, looks.headers.into()),
+                (COLOR_MARKS, looks.color_marks.into()),
+                (BLINKING, choose(looks.blinking, "blink", "solid")),
+                (MARGIN, looks.margin.into()),
+                (PAST_END, looks.past_end.into()),
                 (STATUS_BAR, s.status_bar.into()),
+                (PATH_BAR, s.path_bar.into()),
+                (TREE_SIDE, choose(s.tree_right, "right", "left")),
+                (REOPEN, choose(s.reopen, "all", "none")),
                 (HIDDEN_FILES, s.hidden_files.into()),
                 (TAB_SIZE, s.tab_size.into()),
                 (INSERT_SPACES, (!s.use_tabs).into()),
@@ -218,6 +260,8 @@ impl Settings {
 
 /// Farther to the right nobody wants a line.
 const MAX_RULER: usize = 400;
+/// More lines than this around the cursor would fill the view.
+const MAX_MARGIN: usize = 30;
 
 /// A file that does not exist has no settings.
 pub fn read(file: &Path) -> io::Result<Map<String, Value>> {
@@ -262,6 +306,7 @@ mod tests {
             fonts: Fonts {
                 family: "Some Font".into(),
                 size: 11.,
+                window_family: "Other Font".into(),
                 window_size: 12.,
                 line_height: 1.8,
                 ligatures: false,
@@ -277,8 +322,17 @@ mod tests {
                 current_line: false,
                 brackets: false,
                 same_text: false,
+                minimap: false,
+                headers: false,
+                color_marks: false,
+                blinking: true,
+                margin: 3,
+                past_end: false,
             },
             status_bar: false,
+            path_bar: false,
+            tree_right: true,
+            reopen: false,
             hidden_files: false,
             tab_size: 3,
             use_tabs: true,
@@ -290,7 +344,7 @@ mod tests {
             break_at_end: true,
         };
         let changes = changed.changes(&Settings::default());
-        assert_eq!(changes.len(), 24, "all of them differ from the defaults");
+        assert_eq!(changes.len(), 34, "all of them differ from the defaults");
         let json = changes.into_iter().map(|(name, value)| (name.to_owned(), value)).collect();
         assert_eq!(Settings::from_json(&json), changed);
         // And back again, over what is in the file.

@@ -10,6 +10,12 @@ use testing::Test;
 fn frame_times() {
     let line = "    let value = compute(input, 42); // a typical line of code\n";
     let mut t = Test::new("frames", "a.rs", &line.repeat(50_000));
+    // Other settings can be compared: `SETTINGS='{ "editor.minimap.enabled": false }'`.
+    if let Ok(settings) = std::env::var("SETTINGS") {
+        let place = t.folder.join("settings.json");
+        std::fs::write(&place, settings).unwrap();
+        t.change(|w, _, cx| w.use_settings(place, cx));
+    }
     t.keys("ctrl-end up up");
     let mut measure = |name: &str, key: &'static str| {
         let key = Keystroke::parse(key).unwrap();

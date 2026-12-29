@@ -30,6 +30,8 @@ fn main() -> ExitCode {
     let program = std::env::current_exe().and_then(|exe| exe.canonicalize()).unwrap_or_default();
     // Those that came with the editor are beside its program.
     let store = Store::new(data_folder().join("extensions"), program.with_file_name("extensions"));
+    // A single file is only looked at, and does not take the place of what was open before.
+    let is_plain_start = path.is_none();
     let shown = path.take_if(|p| p.is_dir());
     let viewed = path.take_if(|p| p.exists() && store.for_file(p).is_some());
     let opened = match path.as_deref().map(FileOnDisk::open).transpose() {
@@ -47,6 +49,7 @@ fn main() -> ExitCode {
 
     gpui_platform::application().run(move |cx: &mut App| {
         app::bind_keys(cx);
+        app::theme::use_system_font(cx);
         cx.set_menus(app::menu::native_menus());
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let bounds = Bounds::centered(None, size(px(1100.), px(760.)), cx);
@@ -64,6 +67,10 @@ fn main() -> ExitCode {
                 workspace.use_ai_settings(data_folder().join("ai.json"));
                 workspace.use_hosts(data_folder().join("ssh.json"), program);
                 workspace.use_extensions(store, window, cx);
+                if is_plain_start || shown.is_some() {
+                    let session = data_folder().join("session.json");
+                    workspace.use_session(session, is_plain_start, window, cx);
+                }
                 if let Some(folder) = shown {
                     workspace.open_folder(&folder, window, cx);
                 }

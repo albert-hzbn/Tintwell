@@ -127,6 +127,11 @@ impl Workspace {
             || action.is::<ToggleStatusBar>() && self.settings.status_bar
             || action.is::<ToggleWhitespace>() && self.settings.looks.whitespace
             || action.is::<ToggleIndentGuides>() && self.settings.looks.guides
+            || action.is::<ToggleMinimap>() && self.settings.looks.minimap
+            || action.is::<ToggleHeaders>() && self.settings.looks.headers
+            || action.is::<TogglePathBar>() && self.settings.path_bar
+            || action.is::<ToggleTreeSide>() && self.settings.tree_right
+            || action.is::<ToggleZen>() && self.is_zen()
             || action.is::<ToggleAutoSave>() && self.settings.auto_save != AutoSave::Off
             || action.is::<ToggleHiddenFiles>() && self.settings.hidden_files
             || action.is::<ToggleFileTree>() && self.file_tree().is_some()
@@ -186,6 +191,16 @@ impl Workspace {
             .on_action(
                 cx.listener(|this, _: &ToggleIndentGuides, _, cx| this.toggle(|s| &mut s.looks.guides, cx)),
             )
+            .on_action(
+                cx.listener(|this, _: &ToggleMinimap, _, cx| this.toggle(|s| &mut s.looks.minimap, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &ToggleHeaders, _, cx| this.toggle(|s| &mut s.looks.headers, cx)),
+            )
+            .on_action(cx.listener(|this, _: &TogglePathBar, _, cx| this.toggle(|s| &mut s.path_bar, cx)))
+            .on_action(cx.listener(|this, _: &ToggleTreeSide, _, cx| this.toggle(|s| &mut s.tree_right, cx)))
+            .on_action(cx.listener(Self::toggle_zen))
+            .on_action(cx.listener(Self::change_indentation))
             .on_action(cx.listener(Self::toggle_auto_save))
             .on_action(cx.listener(Self::show_settings))
             .on_action(cx.listener(Self::about))
@@ -245,6 +260,10 @@ fn works_in_viewer(action: &dyn Action, has_pages: bool) -> bool {
         || any.is::<ToggleWordWrap>()
         || any.is::<ToggleWhitespace>()
         || any.is::<ToggleIndentGuides>()
+        || any.is::<ToggleMinimap>()
+        || any.is::<ToggleHeaders>()
+        || any.is::<TogglePathBar>()
+        || any.is::<ChangeIndentation>()
         || any.is::<EditWithAi>()
         || any.is::<FixProblem>()
         || any.is::<OpenPreview>()

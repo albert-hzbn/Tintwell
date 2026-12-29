@@ -36,11 +36,30 @@ pub struct Looks {
     pub brackets: bool,
     /// Marks other places with the selected text.
     pub same_text: bool,
+    /// A small picture of the text beside the scroll bar.
+    pub minimap: bool,
+    /// The first lines of the blocks at the top of the view stay there.
+    pub headers: bool,
+    /// Colors that are written as `#86a5ff` are shown below the letters.
+    pub color_marks: bool,
+    pub blinking: bool,
+    /// Lines that stay in view above and below the cursor.
+    pub margin: usize,
+    /// The last line can be scrolled to the top.
+    pub past_end: bool,
 }
 
 impl Default for Looks {
     fn default() -> Self {
-        Looks { guides: true, brackets: true, same_text: true, ..Looks::plain() }
+        Looks {
+            guides: true,
+            brackets: true,
+            same_text: true,
+            minimap: true,
+            headers: true,
+            color_marks: true,
+            ..Looks::plain()
+        }
     }
 }
 
@@ -56,6 +75,12 @@ impl Looks {
             current_line: true,
             brackets: false,
             same_text: false,
+            minimap: false,
+            headers: false,
+            color_marks: false,
+            blinking: false,
+            margin: 0,
+            past_end: true,
         }
     }
 }
@@ -135,14 +160,25 @@ impl EditorView {
             quads.push(fill(whole, theme::border()));
         }
         if self.looks.guides {
-            for (row, width) in indentations(lines).into_iter().enumerate() {
-                for column in (0..width).step_by(self.editor.tab_size.max(1)) {
+            let (widths, step) = (indentations(lines), self.editor.tab_size.max(1));
+            let own = own_guide(&widths, self.cursor_index(lines), step);
+            for (row, width) in widths.into_iter().enumerate() {
+                for column in (0..width).step_by(step) {
                     let x = area.origin + area.letter * column as f32;
-                    quads.push(fill(area.upright(x, row), theme::border()));
+                    let is_own = own.as_ref().is_some_and(|(at, rows)| *at == column && rows.contains(&row));
+                    let color = if is_own { theme::line_number() } else { theme::border() };
+                    quads.push(fill(area.upright(x, row), color));
                 }
             }
         }
         quads
+    }
+
+    /// The row with the cursor.
+    fn cursor_index(&self, lines: &[DrawnLine]) -> Option<usize> {
+        let head = self.editor.newest().head;
+        let row = lines.partition_point(|line| line.start() <= head).checked_sub(1)?;
+        (head <= lines[row].whole().end).then_some(row)
     }
 
     /// Dots for spaces and lines for tabs.
@@ -187,7 +223,9 @@ impl EditorView {
         let width = if width > px(0.) { width } else { area.letter };
         let color = theme::cursor();
         match self.looks.cursor {
-            CursorShape::Line => fill(Bounds::new(place, size(px(2.), area.line_height)), color),
+            CursorShape::Line => {
+                fill(Bounds::new(place, size(px(2.), area.line_height)), color).corner_radii(px(1.))
+            }
             // The letter shows through.
             CursorShape::Block => {
                 fill(Bounds::new(place, size(width, area.line_height)), Rgba { a: 0.5 * color.a, ..color })
@@ -201,7 +239,7 @@ impl EditorView {
 }
 
 /// Each line that is at least partly drawn, once, with where it starts.
-fn whole_lines(text: &Snapshot, lines: &[DrawnLine]) -> Vec<(usize, String)> {
+pub(super) fn whole_lines(text: &Snapshot, lines: &[DrawnLine]) -> Vec<(usize, String)> {
     let mut whole: Vec<(usize, String)> = vec![];
     for line in lines {
         let shown = line.whole();
@@ -210,6 +248,15 @@ fn whole_lines(text: &Snapshot, lines: &[DrawnLine]) -> Vec<(usize, String)> {
         }
     }
     whole
+}
+
+/// The guide of the block that the cursor is in: its column, and the rows from its start to its end.
+fn own_guide(widths: &[usize], cursor: Option<usize>, step: usize) -> Option<(usize, Range<usize>)> {
+    let cursor = cursor?;
+    let column = widths[cursor].checked_sub(1)? / step * step;
+    let before = widths[..cursor].iter().rev().take_while(|width| **width > column).count();
+    let after = widths[cursor..].iter().take_while(|width| **width > column).count();
+    Some((column, cursor - before..cursor + after))
 }
 
 /// How many columns each row is indented. Empty lines are as those around them.

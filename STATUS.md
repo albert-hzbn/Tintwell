@@ -27,7 +27,7 @@ Last checked 2026-12-29, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
   focus (local folders), when a folder in it is opened, and with its refresh button.
 - **Files in the tree** can be created, renamed, moved, copied and deleted, here, on hosts, and copied between them. Open tabs
   follow. Hosts were only tried with a stand-in for `ssh`, and the trash by its command alone.
-- **Themes:** the 19 color themes of VS Code and this editor's own, with a preview while choosing. Code is
+- **Themes:** the 19 color themes of VS Code and three of this editor's own, with a preview while choosing. Code is
   colored by 20 kinds of text, so details can differ from VS Code, which has finer rules.
 - **Closing with unsaved changes:** one question lists all files concerned. Save All, Don't Save and
   Cancel work by keyboard too, and clicking a file goes to it.
@@ -55,7 +55,13 @@ Last checked 2026-12-29, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
 - **Typing:** brackets and quotes in pairs, deeper lines after brackets, and the indentation that a file has already. Tested with several
   cursors, undo and other line breaks, but not with keyboards that compose quotes from two keys.
 - **What is shown besides the text:** indent guides, whitespace, a ruler, matching brackets, the same text elsewhere, and three cursors.
-  Seen in pictures. Typing in 50,000 lines takes as long as before.
+  Seen in pictures.
+- **Finding one's way:** the path above the text, headers of blocks, a minimap, color marks, Zen Mode, and a status bar that can be clicked.
+  Blocks are found by indentation alone, not by grammar. Tests click in the first three, and pictures were looked at.
+- **What was open last time** comes back: local files, their folder and the cursors. A test covers files that are gone, a second window
+  and the setting that turns it off. Unsaved text is not part of it.
+- **Speed of drawing** with a release build, 50,000 lines and all of this: 1.4 ms a frame while typing (99%: 1.7 ms), and
+  0.6 ms with the new parts turned off. Colors follow 2.8 ms after the key. Measured without a display on 29 December 2026.
 - **Saving by itself** after a pause or when leaving the window, and cleaning up when saving. Leaving the window was not tried by a test.
 - **Find in files:** on all cores, file by file in the order of the tree. This project takes about 0.02 s, and 1.6 GB of sources
   5 s. Not on SSH hosts.
@@ -96,6 +102,7 @@ Last checked 2026-12-29, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
 
 GitHub's CI builds the editor on macOS and runs the tests of the text core, AI, SSH, dialogs, extensions
 and shortcuts there. The other window tests run only on Linux, and nobody has used the editor on macOS.
+There, folders on hosts lost broken links from their list. The command was changed on 29 December 2026, and has only been tried on Linux since.
 On Windows only the text core and editing commands are built and tested; the window does not build there yet.
 
 ## Compared with VS Code
@@ -130,7 +137,7 @@ What to keep in mind:
 | Phase of [PLAN.md](PLAN.md) | State |
 |---|---|
 | 0. Risky parts | Done on Linux. The host for VS Code's extensions passed and was then removed: it needed Node and doubled the memory |
-| 1. A solid text editor | Mostly done. Missing: own shortcuts, session restore, packages |
+| 1. A solid text editor | Mostly done. Missing: own shortcuts, packages |
 | 2. Files of science, near and far | Done in a first version: nine extensions, and SSH |
 | 3. A developer's editor | Not started: Git, language servers, tasks |
 | 4. AI core | Chat, and edits with Keep and Undo. Overlays and undo by step are in the core. No agents yet |
@@ -140,16 +147,18 @@ What to keep in mind:
 
 - Nine crates, a test kit and nine extensions. No file has more than 700 lines, apart from the generated themes, and each says
   what it is for. A test checks that, and that the documents name only files that exist.
-- 331 tests ran on Linux with `tools/check.sh`, 103 of them in the real window without a display. Another 26 need a
+- 345 tests ran on Linux with `tools/check.sh`, 113 of them in the real window without a display. Another 26 need a
   server, a model, files or AtomForge, and are run by hand.
 - On 23 December 2026 the large files were split by topic, and the two test kits became one. What the editor does was not
   meant to change, and all tests from before still pass.
 
 ## Known gaps
 
+- Blocks cannot be folded. Unsaved text does not survive a crash, and neither the split view nor files on hosts come back at the next start.
+- Fonts that have signs in colors cannot be used, since GPUI fails with their letters. The editor leaves them out.
 - No Git. Find in Files cannot replace, does not work on SSH hosts, and does not notice changes until it is started again.
 - Matching brackets are found by letters alone, also in comments and strings, and at most 50,000 letters away.
-- Grammars and themes are built in; extensions cannot bring more. One icon for all files, and no icon themes.
+- Grammars and themes are built in; extensions cannot bring more. Icons are by kind of file, and there are no icon themes.
 - Extensions can only show files as pages, pictures, videos, things in space, forms, notebooks or whole programs. They cannot add commands, languages or problems yet, and nothing checks
   or confines them. Checking JSON for mistakes went away with VS Code's extension host, so Next Problem
   and Fix Problem have nothing to work on until the editor speaks to language servers itself.

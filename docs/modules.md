@@ -14,9 +14,13 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/clipboard.rs`: Copying and pasting, also with what is selected on Linux, which the middle mouse button pastes.
 - `src/commands.rs`: Every command that has a menu entry, with its shortcut.
 - `src/context_menus.rs`: What a right click offers, for each thing in the window that has such a menu.
+- `src/editor_view/blinking.rs`: Lets the cursor blink, if that is wanted, while the text has the keyboard.
+- `src/editor_view/blocks.rs`: Which blocks a line is in, known from how far lines are indented, and their first lines at the top of the view.
+- `src/editor_view/color_marks.rs`: Shows colors that are written in the text, such as `#86a5ff`, below their letters.
 - `src/editor_view/element.rs`: Drawing the text, its lines, colors and cursors.
 - `src/editor_view/guides.rs`: What can be shown besides the text: whitespace, indentation, a ruler, brackets that belong together, and other places with the selected text.
 - `src/editor_view/marks.rs`: Problems and matches that are marked in the text.
+- `src/editor_view/minimap.rs`: A small picture of the text beside the scroll bar, for finding one's way in long files.
 - `src/editor_view/mouse.rs`: Clicking, dragging and scrolling.
 - `src/editor_view/typing.rs`: What the system's input methods need, also for composing characters.
 - `src/editor_view/wrapping.rs`: Rows of long lines, which go on below when words are wrapped.
@@ -37,6 +41,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/notebook/drawing.rs`: How cells, what they printed, and the bar above them look.
 - `src/notebook.rs`: Shows a notebook: cells with code or words, and what the code has printed and drawn.
 - `src/picker.rs`: A field with a list below it, for choosing a command, file, language or line.
+- `src/preferences/fonts.rs`: Which installed fonts suit code, and which suit the rest of the window.
 - `src/preferences/rows.rs`: The settings that the dialog offers, with their words.
 - `src/preferences.rs`: The settings dialog.
 - `src/problem.rs`: What is wrong with a text, and how serious messages are.
@@ -57,6 +62,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/terminal/keys.rs`: What programs in the terminal get for each key.
 - `src/terminal/typing.rs`: What the system's input methods need.
 - `src/terminal.rs`: A terminal running the user's shell.
+- `src/theme/own.rs`: This editor's own themes.
 - `src/theme.rs`: Fonts, and the colors of the chosen theme.
 - `src/themes.rs`: The color themes of VS Code.
 - `src/tree/root.rs`: The folder that the tree shows, here or on a host, and changing the files in it.
@@ -92,15 +98,18 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/workspace/opening.rs`: Opening files of this computer, and remembering them.
 - `src/workspace/options.rs`: The settings: using, changing and remembering them, and the dialog.
 - `src/workspace/panels.rs`: The terminals below the text.
+- `src/workspace/path_bar.rs`: The bar above a text: the folders that its file is in, and what the cursor is in.
 - `src/workspace/previews.rs`: Which extensions can show the active text in another way, and showing it with one of them.
 - `src/workspace/remote.rs`: Working on another computer: its files in tabs, its folders in the lists, its shell in the terminal.
 - `src/workspace/saving.rs`: Saving texts here and on hosts, and going back to what was saved.
 - `src/workspace/searching.rs`: Finding text in all files of the folder, and going to what was found.
+- `src/workspace/session.rs`: Remembers which files and folder are open, and opens them again at the next start.
 - `src/workspace/split.rs`: Several files at once: how the space for them is divided, and dragging tabs and files into it.
 - `src/workspace/start.rs`: What an empty new file shows until something is typed.
 - `src/workspace/status_bar.rs`: The bar at the bottom.
 - `src/workspace/tabs.rs`: Tabs: adding, showing, moving, and what is in each of them.
 - `src/workspace/tree_files.rs`: What the menu of the file tree does: creating, renaming, copying, moving and deleting files, here, on hosts and between them.
+- `src/workspace/zen.rs`: Zen Mode: only the text, in the middle of the window.
 - `src/workspace.rs`: The window: open files in tabs, and their status.
 - `tests/dialogs.rs`: Everything that asks something: file dialogs and questions about unsaved changes.
 - `tests/window/assistant.rs`: Asking a model and editing with it, with a stand-in for its server.
@@ -112,6 +121,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `tests/window/hosts.rs`: Files, terminals and saved logins on other computers, with a stand-in for `ssh`.
 - `tests/window/looks.rs`: Colors, themes, zoom and the settings dialog.
 - `tests/window/main.rs`: Drives the real window without a display.
+- `tests/window/orientation.rs`: What helps to find one's way: the minimap, the headers of blocks, the bar with the path, Zen Mode, the status bar, and what was open last time.
 - `tests/window/searching.rs`: Finding text in all files of the folder.
 - `tests/window/speed.rs`: How long frames take.
 - `tests/window/tabs.rs`: Tabs, split views, and the questions before closing.

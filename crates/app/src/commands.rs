@@ -43,6 +43,7 @@ actions!(
         NextTab,
         PreviousTab,
         ChangeLanguage,
+        ChangeIndentation,
         ChooseTheme,
         ZoomIn,
         ZoomOut,
@@ -60,6 +61,11 @@ actions!(
         ToggleHiddenFiles,
         ToggleWhitespace,
         ToggleIndentGuides,
+        ToggleMinimap,
+        ToggleHeaders,
+        TogglePathBar,
+        ToggleTreeSide,
+        ToggleZen,
         ToggleAutoSave,
         FindInFiles,
         KeyboardShortcuts,
@@ -318,6 +324,9 @@ pub fn menus() -> Vec<Menu> {
                     "Full Screen", keys("ctrl-cmd-f", "f11") => ToggleFullScreen;
                 }
                 OUTSIDE_TERMINAL {
+                    "Zen Mode", "secondary-k z" => ToggleZen;
+                }
+                OUTSIDE_TERMINAL {
                     "Split Right", "secondary-\\" => SplitRight;
                     "Split Down", "secondary-k secondary-\\" => SplitDown;
                     "Next Split", "f6" => NextPane;
@@ -333,8 +342,15 @@ pub fn menus() -> Vec<Menu> {
                     "Line Numbers", "secondary-k n" => ToggleLineNumbers;
                     "Whitespace", "secondary-k v" => ToggleWhitespace;
                     "Indent Guides", "secondary-k g" => ToggleIndentGuides;
+                    "Minimap", "secondary-k shift-m" => ToggleMinimap;
+                    "Block Headers", "secondary-k shift-h" => ToggleHeaders;
+                    "Path Above the Text", "secondary-k shift-b" => TogglePathBar;
                     "Status Bar", "secondary-k b" => ToggleStatusBar;
+                    "File Tree on the Right", "secondary-k shift-e" => ToggleTreeSide;
+                }
+                OUTSIDE_TERMINAL {
                     "Change Language…", "secondary-k m" => ChangeLanguage;
+                    "Change Indentation…", "secondary-k shift-t" => ChangeIndentation;
                     "Color Theme…", "secondary-k secondary-t" => ChooseTheme;
                 }
             },

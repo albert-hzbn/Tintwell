@@ -1,14 +1,17 @@
 //! The settings dialog. What is changed in it counts at once.
 
+mod fonts;
 mod rows;
 
-use rows::{Choice, HELP, LOOKS, Number, Switch};
+use fonts::Installed;
+use rows::{Choice, HELP, LOOKS, Number, Switch, WINDOW};
 
 use gpui::{
     AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, Render, ScrollStrategy,
-    SharedString, UniformListScrollHandle, Window, actions, div, font, prelude::*, px, relative,
+    SharedString, Task, UniformListScrollHandle, Window, actions, div, font, prelude::*, px, relative, rgba,
     uniform_list,
 };
+use syntax::Kind;
 
 use crate::{
     settings::Settings,
@@ -38,16 +41,20 @@ pub fn bind_keys(cx: &mut App) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Fonts,
+    WindowFont,
     Themes,
+    Window,
     Editor,
     Typing,
     Extensions,
     Files,
 }
 
-const SECTIONS: [(Section, &str); 6] = [
-    (Section::Fonts, "Fonts"),
+const SECTIONS: [(Section, &str); 8] = [
+    (Section::Fonts, "Fonts and sizes"),
+    (Section::WindowFont, "Interface font"),
     (Section::Themes, "Themes"),
+    (Section::Window, "Window"),
     (Section::Editor, "Editor"),
     (Section::Typing, "Typing and saving"),
     (Section::Extensions, "Extensions"),
@@ -93,6 +100,8 @@ enum Row {
     Switch(&'static Switch),
     StandardFonts,
     Font(SharedString),
+    /// For everything around the text. Without a name, it is that of the system.
+    WindowFont(SharedString),
     Theme(&'static Theme),
     Extension(Listed),
     AddFromFolder,
@@ -104,6 +113,7 @@ enum Control {
     Number(String),
     Switch(bool),
     Chosen(bool),
+    Theme(&'static Theme, bool),
     Button(&'static str),
 }
 
@@ -113,8 +123,9 @@ pub struct Preferences {
     rows: Vec<Row>,
     selected: usize,
     extensions: Vec<Listed>,
-    /// Those that suit code. Found when they are shown for the first time.
-    fonts: Option<Vec<SharedString>>,
+    /// Empty until all fonts were looked at.
+    installed: Installed,
+    _search: Task<()>,
     /// An extension that is gone for good if its button is pressed once more.
     removing: Option<String>,
     scroll: UniformListScrollHandle,
@@ -131,13 +142,20 @@ impl Focusable for Preferences {
 
 impl Preferences {
     pub fn new(settings: Settings, extensions: Vec<Listed>, cx: &mut Context<Self>) -> Self {
+        let system = cx.text_system().clone();
+        let search = cx.background_spawn(async move { fonts::find(&system) });
+        let search = cx.spawn(async move |this, cx| {
+            let installed = search.await;
+            let _ = this.update(cx, |this: &mut Self, cx| this.show_installed(installed, cx));
+        });
         let mut view = Preferences {
             settings,
             section: Section::Fonts,
             rows: vec![],
             selected: 0,
             extensions,
-            fonts: None,
+            installed: Installed::default(),
+            _search: search,
             removing: None,
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -162,12 +180,28 @@ impl Preferences {
         }
     }
 
+    /// Fills the lists of fonts. The same row stays selected.
+    fn show_installed(&mut self, installed: Installed, cx: &mut Context<Self>) {
+        self.installed = installed;
+        if !matches!(self.section, Section::Fonts | Section::WindowFont) {
+            return;
+        }
+        let label = |this: &Self, row: &Row| this.describe(row).0;
+        let selected = self.rows.get(self.selected).map(|row| label(self, row));
+        self.update_rows(cx);
+        let again = self.rows.iter().position(|row| Some(label(self, row)) == selected);
+        self.selected = again.unwrap_or(0);
+        self.scroll.scroll_to_item(self.selected, ScrollStrategy::Nearest);
+    }
+
     fn show(&mut self, section: Section, cx: &mut Context<Self>) {
         self.section = section;
         self.removing = None;
         self.update_rows(cx);
         self.selected = match section {
-            Section::Themes => self.rows.iter().position(|row| self.is_chosen(row)).unwrap_or(0),
+            Section::Themes | Section::WindowFont => {
+                self.rows.iter().position(|row| self.is_chosen(row)).unwrap_or(0)
+            }
             _ => 0,
         };
         self.scroll.scroll_to_item(self.selected, ScrollStrategy::Nearest);
@@ -177,7 +211,7 @@ impl Preferences {
         self.rows = match self.section {
             Section::Fonts => {
                 let current = SharedString::from(self.settings.fonts.family.clone());
-                let mut fonts = self.fonts.get_or_insert_with(|| fonts_for_code(cx)).clone();
+                let mut fonts = self.installed.for_code.clone();
                 // The chosen one is on top, also if it is not installed.
                 fonts.retain(|name| *name != current);
                 fonts.insert(0, current);
@@ -185,9 +219,19 @@ impl Preferences {
                 let rows = sizes.into_iter().chain([Row::StandardFonts]);
                 rows.chain(fonts.into_iter().map(Row::Font)).collect()
             }
+            Section::WindowFont => {
+                let current = SharedString::from(self.settings.fonts.window_family.clone());
+                let mut fonts = self.installed.with_letters.clone();
+                if !current.is_empty() && !fonts.contains(&current) {
+                    fonts.insert(0, current);
+                }
+                [SharedString::default()].into_iter().chain(fonts).map(Row::WindowFont).collect()
+            }
             Section::Themes => theme::all().map(Row::Theme).collect(),
+            Section::Window => WINDOW.iter().map(Row::Switch).collect(),
             Section::Editor => {
-                let rest = [Row::Number(Number::Ruler), Row::Choice(Choice::Cursor)];
+                let rest =
+                    [Row::Number(Number::Margin), Row::Number(Number::Ruler), Row::Choice(Choice::Cursor)];
                 LOOKS.iter().map(Row::Switch).chain(rest).collect()
             }
             Section::Typing => {
@@ -221,6 +265,7 @@ impl Preferences {
     fn is_chosen(&self, row: &Row) -> bool {
         match row {
             Row::Font(name) => *name == self.settings.fonts.family,
+            Row::WindowFont(name) => *name == self.settings.fonts.window_family,
             Row::Theme(theme) => theme.id == theme::current().id,
             _ => false,
         }
@@ -242,8 +287,12 @@ impl Preferences {
             }
             Row::StandardFonts => ("Standard font and sizes".into(), "".into(), Control::Button("Use")),
             Row::Font(name) => (name.clone(), "".into(), Control::Chosen(self.is_chosen(row))),
+            Row::WindowFont(name) if name.is_empty() => {
+                ("That of the system".into(), "".into(), Control::Chosen(self.is_chosen(row)))
+            }
+            Row::WindowFont(name) => (name.clone(), "".into(), Control::Chosen(self.is_chosen(row))),
             Row::Theme(theme) => {
-                (theme.label.into(), kind(theme).into(), Control::Chosen(self.is_chosen(row)))
+                (theme.label.into(), kind(theme).into(), Control::Theme(theme, self.is_chosen(row)))
             }
             Row::Extension(listed) => {
                 let button = match listed {
@@ -273,6 +322,7 @@ impl Preferences {
             Row::Switch(switch) => *(switch.of)(&mut self.settings) ^= true,
             Row::StandardFonts => rows::use_standard_fonts(&mut self.settings),
             Row::Font(name) => self.settings.fonts.family = name.to_string(),
+            Row::WindowFont(name) => self.settings.fonts.window_family = name.to_string(),
             Row::Theme(theme) => return cx.emit(PreferencesEvent::ThemeChosen(theme)),
             Row::Extension(listed) => return self.press_extension(listed, cx),
             Row::AddFromFolder => return cx.emit(PreferencesEvent::AddFromFolder),
@@ -349,11 +399,15 @@ impl Preferences {
                     false => track.bg(theme::muted()).child(knob),
                 }
             }
-            Control::Chosen(chosen) => div().text_color(theme::accent()).when(chosen, |c| c.child("✓")),
+            Control::Chosen(chosen) => check(chosen),
+            Control::Theme(theme, chosen) => {
+                div().flex().items_center().gap_2().child(check(chosen)).child(sample(theme))
+            }
             Control::Button(label) => div().child(button("press", label.into())),
         };
         let family = match row {
             Row::Font(name) => Some(name.clone()),
+            Row::WindowFont(name) if !name.is_empty() => Some(name.clone()),
             _ => None,
         };
         div()
@@ -396,27 +450,27 @@ impl Preferences {
     }
 }
 
-/// The fonts in which all letters have the same width.
-fn fonts_for_code(cx: &App) -> Vec<SharedString> {
-    let system = cx.text_system();
-    let mut names = system.all_font_names();
-    names.sort_by_key(|name| name.to_lowercase());
-    names.dedup();
-    let replacement = system.resolve_font(&font("no such font"));
-    let suits = |name: &String| {
-        // Names that start with a dot are the system's own.
-        if name.starts_with('.') {
-            return false;
-        }
-        let id = system.resolve_font(&font(name.clone()));
-        // One that cannot be loaded is replaced by another.
-        if id == replacement && name != theme::FONT {
-            return false;
-        }
-        let width = |letter| system.advance(id, px(100.), letter).map(|size| f32::from(size.width));
-        matches!((width('i'), width('W')), (Ok(i), Ok(w)) if i > 0. && (i - w).abs() < 0.5)
+fn check(chosen: bool) -> gpui::Div {
+    div().text_color(theme::accent()).when(chosen, |check| check.child("✓"))
+}
+
+/// A theme in small: words in its colors, on its ground.
+fn sample(theme: &'static Theme) -> gpui::Div {
+    let words = [Kind::Keyword, Kind::Function, Kind::String, Kind::Number, Kind::Comment];
+    let word = |(kind, width): (Kind, f32)| {
+        div().w(px(width)).h(px(4.)).rounded_full().bg(rgba(theme.syntax[kind as usize].color))
     };
-    names.into_iter().filter(suits).map(SharedString::from).collect()
+    div()
+        .h(px(20.))
+        .px_2()
+        .flex()
+        .items_center()
+        .gap_1()
+        .rounded_md()
+        .border_1()
+        .border_color(theme::border())
+        .bg(rgba(theme.background))
+        .children(words.into_iter().zip([14., 20., 16., 8., 22.]).map(word))
 }
 
 impl Render for Preferences {
@@ -480,7 +534,7 @@ impl Render for Preferences {
                     .child(
                         div()
                             .flex_none()
-                            .w(theme::scaled(195.))
+                            .w(theme::scaled(215.))
                             .p_2()
                             .flex()
                             .flex_col()

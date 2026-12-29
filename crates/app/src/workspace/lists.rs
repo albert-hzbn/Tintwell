@@ -8,6 +8,7 @@ use super::{OpenPicker, Picking, Workspace};
 use crate::{
     commands::*,
     file::LANGUAGES,
+    icons,
     picker::{Picker, PickerEvent, PickerItem},
     ssh::join,
     theme::{self},
@@ -76,6 +77,7 @@ impl Workspace {
             (Picking::Command(mut actions), Some(index)) => self.run(actions.swap_remove(index), window, cx),
             (Picking::File(paths), Some(index)) => self.open_path(&paths[index], window, cx),
             (Picking::Language, Some(index)) => self.set_language(LANGUAGES[index], cx),
+            (Picking::Indentation(ways), Some(index)) => self.set_indentation(ways[index], cx),
             (Picking::Theme(_), Some(index)) => self.choose_theme(theme::all().nth(index), cx),
             (Picking::NewFile(folder, ids), Some(index)) => {
                 self.picked_new_file(folder, &ids[index], window, cx)
@@ -167,7 +169,8 @@ impl Workspace {
         let label = |path: &PathBuf| {
             let short = path.strip_prefix(&self.folder).ok().filter(|p| !p.as_os_str().is_empty());
             let short = short.unwrap_or(path);
-            PickerItem::new(short.to_string_lossy().into_owned(), "")
+            let (drawing, color) = icons::of_recent(path);
+            PickerItem::new(short.to_string_lossy().into_owned(), "").with_icon(drawing, color)
         };
         paths.iter().map(label).collect()
     }

@@ -1,6 +1,6 @@
 //! Colors, themes, zoom and the settings dialog.
 
-use testing::{TOP, Test};
+use testing::{TEXT, Test};
 
 #[test]
 fn programs_have_colors() {
@@ -32,10 +32,10 @@ fn zoom_and_view_settings() {
     t.keys("ctrl-= ctrl-= ctrl-= ctrl-= ctrl-= ctrl-k n ctrl-k b");
     t.screenshot();
     // Five steps make a line 32 pixels high, and without numbers text starts at the left.
-    t.click_at(6., TOP + 40.);
+    t.click_at(6., TEXT + 40.);
     assert_eq!(t.position(), (1, 0));
     t.keys("ctrl-0");
-    t.click_at(6., TOP + 50.);
+    t.click_at(6., TEXT + 50.);
     assert_eq!(t.position(), (2, 0));
 }
 
@@ -54,7 +54,7 @@ fn choosing_a_theme() {
     };
     let own = background(&mut t);
     t.keys("ctrl-k ctrl-t");
-    assert_eq!(t.offered().len(), 20);
+    assert_eq!(t.offered().len(), 22);
     t.type_text("solarized light");
     assert_eq!(background(&mut t), 0xfdf6e3, "the selected one shows at once");
     t.keys("escape");
@@ -150,20 +150,36 @@ fn settings_in_a_dialog() {
     assert_eq!((app::theme::font_size(), app::theme::window_font_size()), (15., 14.));
     assert_eq!(saved(&t, "editor.lineHeight"), 0, "that of the editor");
 
+    // The font around the text, and back to that of the system.
+    t.keys("tab");
+    assert_eq!(labels(&mut t)[0], "That of the system");
+    t.keys("down enter");
+    assert_eq!(saved(&t, "window.fontFamily"), labels(&mut t)[1].as_str());
+    t.keys("up enter");
+    assert_eq!(saved(&t, "window.fontFamily"), "");
+
     // Themes.
     t.keys("tab");
-    assert_eq!(labels(&mut t).len(), 20);
+    assert_eq!(labels(&mut t).len(), 22);
     t.keys("down enter");
     assert_eq!(saved(&t, "workbench.colorTheme"), app::theme::current().id);
 
-    // Line numbers, the status bar and more.
-    t.keys("tab space down left down down space");
-    assert_eq!(saved(&t, "editor.lineNumbers"), "off");
+    // The window: the status bar, the path above the text, and the side of the tree.
+    t.keys("tab left down space down down space");
     assert_eq!(saved(&t, "workbench.statusBar.visible"), false);
+    assert_eq!(saved(&t, "breadcrumbs.enabled"), false);
+    assert_eq!(saved(&t, "workbench.sideBar.location"), "right");
+    // Line numbers and more.
+    t.keys("tab space down space");
+    assert_eq!(saved(&t, "editor.lineNumbers"), "off");
     assert_eq!(saved(&t, "editor.wordWrap"), "on");
     t.screenshot();
-    // The last two: the cursor and the ruler.
-    t.keys("down down down down down down down down down down right up right right");
+    // The last three: the cursor, the ruler, and the lines around the cursor.
+    for _ in 0..20 {
+        t.keys("down");
+    }
+    t.keys("right up right right up right");
+    assert_eq!(saved(&t, "editor.cursorSurroundingLines"), 1);
     assert_eq!(saved(&t, "editor.cursorStyle"), "block");
     assert_eq!(saved(&t, "editor.rulers"), serde_json::json!([85]));
     // Typing and saving.
@@ -200,12 +216,29 @@ fn settings_in_a_dialog() {
     let size = app::theme::font_size();
     t.click_at(799., 88.);
     assert_eq!((size, app::theme::font_size()), (19., 20.), "less, then more");
-    t.click_at(120., 122.);
-    assert_eq!(labels(&mut t).len(), 20);
+    t.click_at(120., 156.);
+    assert_eq!(labels(&mut t).len(), 22);
     t.click_at(20., 480.);
     assert!(t.work(|w, _| w.preferences().is_none()));
     t.keys("ctrl-, escape");
     assert!(t.work(|w, _| w.preferences().is_none()));
     t.keys("ctrl-a x");
     assert_eq!(t.text(), "x", "the text has the focus again");
+}
+
+/// GPUI fails with letters of fonts that have signs in colors. They are not offered, and one in the settings is
+/// replaced.
+#[test]
+fn fonts_with_signs_in_colors_are_left_out() {
+    let mut t = Test::new("color-fonts", "a.txt", "one\n");
+    let names = t.cx.update(|cx| cx.text_system().all_font_names());
+    let shaping = t.cx.update(|cx| gpui::WindowTextSystem::new(cx.text_system().clone()));
+    let Some(name) = names.iter().find(|name| app::theme::has_colored_letters(name, &shaping)) else {
+        return println!("no such font is installed here");
+    };
+    let place = t.folder.join("settings.json");
+    let settings = serde_json::json!({ "editor.fontFamily": name, "window.fontFamily": name });
+    std::fs::write(&place, settings.to_string()).unwrap();
+    t.change(|w, _, cx| w.use_settings(place, cx));
+    t.screenshot();
 }

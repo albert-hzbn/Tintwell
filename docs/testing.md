@@ -43,7 +43,8 @@ fn saving_writes_the_file() {
   `screenshot`, `count` (of pixels), and `work` for everything else in `Workspace`.
 - **Wait** with `wait("what", |t| …)` for programs, hosts and models. Do not sleep: `wait` ends as soon as it is true, and
   says what was missing after a minute.
-- The window is 900 pixels wide. The text starts `TOP` pixels below its top.
+- The window is 900 pixels wide. The text starts `TEXT` pixels below its top, and a file without a path
+  or an extension's page `TOP` pixels below it.
 - If a test needs to see more, add a small function to `Workspace`, or to `crates/testing/src/looking.rs`.
 
 An extension's test also has `EXTENSION`, as in `extensions/pdf-reader/tests/window.rs`. `EXTENSION.with(name, file, content)`

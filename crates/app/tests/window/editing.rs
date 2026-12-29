@@ -1,7 +1,7 @@
 //! Typing, selecting, the mouse and files on disk.
 
 use gpui::{Modifiers, PlatformInput, ScrollDelta, ScrollEvent, point, px};
-use testing::{TOP, Test};
+use testing::{TEXT, Test};
 
 #[test]
 fn typing_undo_and_saving() {
@@ -45,12 +45,12 @@ fn lines_and_nothing_are_copied_well() {
 fn the_mouse_finds_the_right_text() {
     let mut t = Test::new("mouse", "a.txt", "alpha beta\n\tgamma delta\n");
     // Line 2 is 20 to 40 pixels below the tabs. Far to the right means the end of the line.
-    t.click_at(850., TOP + 30.);
+    t.click_at(850., TEXT + 30.);
     t.keys("!");
     assert_eq!(t.text(), "alpha beta\n\tgamma delta!\n");
-    t.click(850., TOP + 10., 2, Modifiers::default());
+    t.click(850., TEXT + 10., 2, Modifiers::default());
     assert_eq!(t.selected(), "beta");
-    t.click(850., TOP + 10., 3, Modifiers::default());
+    t.click(850., TEXT + 10., 3, Modifiers::default());
     assert_eq!(t.selected(), "alpha beta\n");
 }
 
@@ -174,13 +174,13 @@ fn long_lines_are_wrapped() {
     assert_eq!(t.position().0, 0);
     assert!(t.position().1 > second, "the last row of the long line");
     // The mouse finds the second row, and what is right of its end.
-    t.click_at(890., TOP + 33.);
+    t.click_at(890., TEXT + 33.);
     let clicked = t.position();
     assert!(clicked.0 == 0 && clicked.1 > second, "{clicked:?}");
     t.keys("x");
     assert_eq!(t.text().find('x'), Some(clicked.1 as usize));
     t.keys("ctrl-z alt-z");
-    t.click_at(300., TOP + 33.);
+    t.click_at(300., TEXT + 33.);
     assert_eq!(t.position().0, 1, "one row for each line again");
 }
 
@@ -201,8 +201,8 @@ fn one_very_long_line_can_be_read_to_its_end() {
     assert!(!t.selected().is_empty());
     t.keys("ctrl-home");
     t.draw();
-    t.wheel((300., TOP + 100.), -100_000., false);
+    t.wheel((300., TEXT + 100.), -100_000., false);
     t.draw();
-    t.click_at(870., TOP + 11.);
+    t.click_at(870., TEXT + 11.);
     assert!(end.1 - t.position().1 < 200, "scrolled to the last row: {:?} of {end:?}", t.position());
 }

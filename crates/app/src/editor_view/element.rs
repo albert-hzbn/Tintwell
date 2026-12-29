@@ -12,6 +12,7 @@ use syntax::Kind;
 
 use super::{
     EditorEvent, EditorView,
+    blocks::{self, Header},
     guides::Area,
     mouse::BAR_WIDTH,
     wrapping::{Row, closest},
@@ -27,6 +28,10 @@ pub(super) struct Drawn {
     pub(super) lines: Vec<DrawnLine>,
     /// How many rows the whole text has, about if lines are wrapped.
     pub(super) all_rows: f32,
+    /// The lines that are drawn over the first rows.
+    pub(super) headers: Vec<usize>,
+    /// The width of the small picture of the text.
+    pub(super) minimap: Pixels,
 }
 
 /// One row, which is a whole line unless that is wrapped.
@@ -83,6 +88,8 @@ pub(super) struct Frame {
     /// The width of a letter.
     letter: Pixels,
     all_rows: f32,
+    headers: Vec<Header>,
+    minimap: Pixels,
 }
 
 impl Element for EditorElement {
@@ -146,7 +153,9 @@ impl Element for EditorElement {
                 let top = bounds.top() + view.line_height() * line;
                 cx.emit(EditorEvent::Reveal(top..top + view.line_height()));
             }
+            let map = view.minimap_lines(bounds.size.height);
             view.colors.show(frame.shown.clone());
+            view.colors.show_small(if frame.minimap > px(0.) { map } else { 0..0 });
             view.color(cx);
             frame
         })
@@ -165,7 +174,14 @@ impl Element for EditorElement {
         let focus = self.0.read(cx).focus.clone();
         window.handle_input(&focus, ElementInputHandler::new(bounds, self.0.clone()), cx);
         let focused = focus.is_focused(window);
+        let is_seen = focused && window.is_window_active();
+        self.0.update(cx, |view, cx| view.blink(is_seen, cx));
         let view = self.0.read(cx);
+        let has_cursors = focused && !view.blinking.is_hidden;
+        let map = Bounds::from_corners(
+            point(bounds.right() - px(BAR_WIDTH) - frame.minimap, bounds.top()),
+            point(bounds.right() - px(BAR_WIDTH), bounds.bottom()),
+        );
         let line_height = view.line_height();
         let (single_line, is_cell) = (view.single_line, view.is_cell);
         let selections = view.editor.selections().to_vec();
@@ -186,18 +202,26 @@ impl Element for EditorElement {
         let marked = view.marked_ranges(&frame.lines);
         let guides = view.guides(&frame.lines, &area);
         let whitespace = view.whitespace(&frame.lines, &area);
+        let color_marks = view.color_marks(&frame.lines, &area);
+        let map_quads = match frame.minimap > px(0.) {
+            true => view.minimap_quads(map, (bounds.size.height / line_height) as f64),
+            false => vec![],
+        };
         let shows_line = view.looks.current_line;
         let y = |index: usize| area.y(index);
         let across = |y| Bounds::new(point(bounds.left(), y), size(bounds.size.width, line_height));
-        let text_area =
-            Bounds::from_corners(point(frame.text_left - px(4.), bounds.top()), bounds.bottom_right());
+        let text_right = if frame.minimap > px(0.) { map.left() } else { bounds.right() };
+        let text_area = Bounds::from_corners(
+            point(frame.text_left - px(4.), bounds.top()),
+            point(text_right, bounds.bottom()),
+        );
         let origin = area.origin;
         let shows = |line: &DrawnLine, at: usize, next: Option<usize>| {
             at >= line.start && next.is_none_or(|n| at < n)
         };
 
         let mut cursors = vec![];
-        for (i, line) in frame.lines.iter().enumerate().filter(|_| focused) {
+        for (i, line) in frame.lines.iter().enumerate().filter(|_| has_cursors) {
             let next = frame.lines.get(i + 1).map(|l| l.start);
             let here = selections.iter().filter(|s| shows(line, s.head, next));
             cursors.extend(here.map(|s| view.cursor_quad(s.head, line, i, &area)));
@@ -236,7 +260,7 @@ impl Element for EditorElement {
                         point(origin + left, y(i)),
                         point(origin + right, y(i) + line_height),
                     );
-                    window.paint_quad(fill(area, color));
+                    window.paint_quad(fill(area, color).corner_radii(px(2.)));
                 }
                 // Missing glyphs are drawn as boxes, so errors here only concern the GPU atlas.
                 let _ = line.shaped.paint(
@@ -248,17 +272,22 @@ impl Element for EditorElement {
                     cx,
                 );
             }
-            whitespace.into_iter().chain(cursors).for_each(|quad| window.paint_quad(quad));
+            whitespace.into_iter().chain(color_marks).chain(cursors).for_each(|quad| window.paint_quad(quad));
         });
         for (i, number) in &frame.numbers {
             let at = point(frame.text_left - px(16.) - number.width(), y(*i));
             let _ = number.paint(at, line_height, TextAlign::Left, None, window, cx);
         }
 
+        let head = Bounds::from_corners(bounds.origin, point(text_right, bounds.bottom()));
+        blocks::paint(&frame.headers, head, line_height, (origin, frame.text_left), window, cx);
+        map_quads.into_iter().for_each(|quad| window.paint_quad(quad));
+
         let (above, text_left, all_rows) = (frame.above, frame.text_left, frame.all_rows);
+        let (headers, minimap) = (frame.headers.iter().map(|h| h.line).collect(), frame.minimap);
         let lines = std::mem::take(&mut frame.lines);
         let bar = self.0.update(cx, |view, _| {
-            view.drawn = Some(Drawn { bounds, text_left, above, lines, all_rows });
+            view.drawn = Some(Drawn { bounds, text_left, above, lines, all_rows, headers, minimap });
             view.scroll_bar().map(|bar| (bar, view.grabbed.is_some()))
         });
         if let Some((bar, is_grabbed)) = bar {
@@ -299,7 +328,8 @@ impl EditorView {
         let widest = shape(window, "0".repeat(digits), &[run(digits, style.color)]);
         let gutter = if self.line_numbers { widest.width() + px(32.) } else { px(6.) };
         let text_left = bounds.left() + gutter;
-        let width = bounds.right() - text_left;
+        let minimap = self.minimap_width(bounds.size.width, rows);
+        let width = bounds.right() - text_left - minimap;
         // The scroll bar and the cursor at the end of a row need some space.
         let wraps = self.word_wrap && !self.single_line;
         self.wrap_width = match (self.is_cell, self.wrap_width) {
@@ -435,7 +465,25 @@ impl EditorView {
             Some(wrapping) => wrapping.estimate().max(rows as f32 + 1.),
             None => count as f32,
         };
-        Frame { shown: first..last, above, lines, numbers, text_left, left: self.left, letter, all_rows }
+        let headers = self.lines_of_headers().into_iter().map(|line| {
+            let content = rope.line(line).to_string();
+            let content = content.trim_end_matches(['\n', '\r']);
+            let display = DisplayLine::new(content, self.editor.tab_size);
+            // What is far above has no colors any more, but such lines mean the same without what is before.
+            let known = match self.colors.line(line) {
+                [] => self.colors.alone(content),
+                known => known.to_vec(),
+            };
+            let colors: Vec<_> = known.iter().map(|(end, kind)| (display.to_display(*end), *kind)).collect();
+            let runs = split_runs(run(display.text.len(), style.color), &colors, &[]);
+            let number = (line + 1).to_string();
+            let number_runs = [run(number.len(), theme::line_number().into())];
+            let number = self.line_numbers.then(|| shape(window, number, &number_runs));
+            Header { line, text: shape(window, display.text.clone(), &runs), number }
+        });
+        let headers = headers.collect();
+        let (shown, left) = (first..last, self.left);
+        Frame { shown, above, lines, numbers, text_left, left, letter, all_rows, headers, minimap }
     }
 
     /// Keeps the view within the text, and moves it to the cursor if that is wanted.
@@ -455,7 +503,9 @@ impl EditorView {
             }
             if self.reveal {
                 let place = wrapping.place(cursor);
-                self.top = self.top.min(place).max(wrapping.moved(place, 1. - rows.max(1.)));
+                let margin = (self.looks.margin as f64).min(((rows - 1.) / 2.).max(0.).floor());
+                let highest = wrapping.moved(place, -margin);
+                self.top = self.top.min(highest).max(wrapping.moved(place, 1. + margin - rows.max(1.)));
             }
             // Until only the last row is left.
             let end = last as f64 + 1. - 1. / wrapping.height(last) as f64;
@@ -465,10 +515,12 @@ impl EditorView {
         } else {
             if self.reveal {
                 let line = text.rope().byte_to_line(cursor) as f64;
-                self.top = self.top.min(line).max(line + 1. - rows.max(1.));
+                let (above, below) = self.margins(rows);
+                self.top = self.top.min(line - above).max(line + 1. + below - rows.max(1.));
             }
-            // Allow scrolling until only the last line is left, as VS Code does.
-            self.top = self.top.clamp(0., last as f64);
+            // Until only the last line is left, as VS Code does, or until it is at the bottom.
+            let end = if self.looks.past_end { last as f64 } else { (last as f64 + 1. - rows).max(0.) };
+            self.top = self.top.clamp(0., end);
         }
     }
 }

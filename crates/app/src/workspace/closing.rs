@@ -90,12 +90,16 @@ impl Workspace {
     /// the changes, and closes the window afterwards unless something should stay open.
     pub(super) fn may_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.tabs.iter().all(|t| !t.dirty.1) {
+            self.end_session(cx);
             return true;
         }
         let allowed = self.confirm_losing(self.tabs.iter().map(|t| t.id).collect(), true, window, cx);
         cx.spawn_in(window, async move |this, cx| {
             if allowed.await {
-                let _ = this.update_in(cx, |_, window, _| window.remove_window());
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.end_session(cx);
+                    window.remove_window()
+                });
             }
         })
         .detach();

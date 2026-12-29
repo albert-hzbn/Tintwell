@@ -77,7 +77,7 @@ impl Workspace {
     }
 
     fn apply_settings(&mut self, new: Settings, cx: &mut Context<Self>) {
-        theme::set_fonts(new.fonts.clone());
+        theme::set_fonts(new.fonts.clone(), cx);
         for tab in &self.tabs {
             tab.editor.update(cx, |e, _| new.apply_to(e));
             if let Some(notebook) = tab.viewer.as_ref().and_then(|v| v.read(cx).notebook().cloned()) {
@@ -167,6 +167,40 @@ impl Workspace {
         {
             self.revert(&Revert, window, cx);
         }
+    }
+
+    /// Offers ways to indent the text of the active tab.
+    pub(super) fn change_indentation(
+        &mut self,
+        _: &ChangeIndentation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_viewer().is_some() {
+            return;
+        }
+        let editor = self.editor().read(cx).editor();
+        let current = (editor.tab_size, editor.uses_tabs);
+        let ways: Vec<_> = [false, true].iter().flat_map(|tabs| [2, 3, 4, 8].map(|n| (n, *tabs))).collect();
+        let item = |way: &(usize, bool)| {
+            let name = if way.1 { "Tabs" } else { "Spaces" };
+            let detail = if *way == current { "current" } else { "" };
+            PickerItem::new(format!("{name}: {}", way.0), detail)
+        };
+        let items = ways.iter().map(item).collect();
+        let index = ways.iter().position(|way| *way == current).unwrap_or(0);
+        let hint = "How the Tab key indents this file";
+        let view = cx.new(|cx| Picker::new(hint, "No such way", items, cx));
+        view.update(cx, |view, _| view.select(index));
+        self.pick(view, Picking::Indentation(ways), window, cx);
+    }
+
+    pub(super) fn set_indentation(&mut self, (size, tabs): (usize, bool), cx: &mut Context<Self>) {
+        self.editor().update(cx, |view, cx| {
+            view.set_indentation(size, tabs);
+            cx.notify();
+        });
+        cx.notify();
     }
 
     pub(super) fn show_theme(&self, theme: Option<&'static Theme>, cx: &mut Context<Self>) {

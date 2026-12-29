@@ -300,8 +300,10 @@ impl Workspace {
         };
         let here = if matches!(address.purpose, Purpose::Open) { "Open" } else { "Download" };
         let of_folder = |item: PickerItem| item.with_icon(icons::FOLDER, theme::accent());
-        let of_file =
-            |item: PickerItem, name: &str| item.with_icon(icons::FILE, icons::file_color(name.as_ref()));
+        let of_file = |item: PickerItem, name: &str| {
+            let (drawing, color) = icons::of_file(name.as_ref());
+            item.with_icon(drawing, color)
+        };
         let item = |row: &Row| match row {
             Row::Here => PickerItem::new(format!("{here} this folder"), real.clone())
                 .with_icon(icons::OPEN_FOLDER, theme::accent()),

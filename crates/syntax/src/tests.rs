@@ -128,11 +128,18 @@ fn edits_lead_to_the_same_colors_as_starting_over() {
         let line = if random(3) == 0 { random(count) } else { buffer.snapshot().rope().byte_to_line(at) };
         let visible = line.saturating_sub(10)..(line + 20).min(count);
         h.show(visible.clone());
+        let small = line.saturating_sub(random(90))..(line + 20 + random(200)).min(count);
+        h.show_small(small.clone());
+        // What is on screen comes first.
+        while !h.missing(visible.clone()).is_empty() {
+            let job = h.next_job().unwrap();
+            h.accept(job.run());
+        }
         finish(&mut h);
         let mut fresh = Highlighter::new("rust", buffer.snapshot());
-        fresh.show(visible.clone());
+        fresh.show(small.start.min(visible.start)..small.end.max(visible.end));
         finish(&mut fresh);
-        for line in visible {
+        for line in visible.chain(small) {
             assert_eq!(h.line(line), fresh.line(line), "round {round}, line {line}");
         }
     }
@@ -187,4 +194,22 @@ fn large_texts_and_unknown_languages_stay_plain() {
     let h = highlight("rust", &long);
     assert!(h.line(0).is_empty());
     assert_eq!(kind_of(&h, "let y"), Kind::Storage);
+}
+
+#[test]
+fn the_screen_gets_its_colors_before_the_minimap() {
+    let mut buffer = Buffer::new(&"let a = 1; // note\n".repeat(5_000));
+    let mut h = Highlighter::new("rust", buffer.snapshot());
+    h.show(1_000..1_040);
+    h.show_small(900..1_200);
+    finish(&mut h);
+    let changes = buffer.edit(Author::User, vec![Edit::insert(1_020 * 19, "x")]).unwrap();
+    h.edited(&changes, buffer.snapshot());
+    let first = h.next_job().unwrap();
+    assert!(first.from <= 1_020 && first.lines.end <= 1_100, "{:?}", first.lines);
+    h.accept(first.run());
+    let second = h.next_job().unwrap();
+    assert!(second.lines.start >= 1_040 && second.lines.end >= 1_200, "{:?}", second.lines);
+    h.accept(second.run());
+    assert!(h.next_job().is_none());
 }

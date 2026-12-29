@@ -48,6 +48,8 @@ actions!(
 );
 
 const CONTEXT: &str = "FileTree";
+/// The width of the arrow before a folder.
+const ARROW: f32 = 12.;
 
 pub fn bind_keys(cx: &mut App) {
     crate::bind(cx, "down", Box::new(Next), CONTEXT);
@@ -432,17 +434,23 @@ impl FileTree {
         let clicked = path.clone();
         let selected = self.selected.as_ref() == Some(&entry.path);
         let (icon, color) = match (entry.is_folder, self.expanded.contains(&entry.path)) {
-            (false, _) => (icons::FILE, icons::file_color(&entry.path)),
+            (false, _) => icons::of_file(&entry.path),
             (true, false) => (icons::FOLDER, theme::accent()),
             (true, true) => (icons::OPEN_FOLDER, theme::accent()),
         };
+        let arrow = match (entry.is_folder, self.expanded.contains(&entry.path)) {
+            (false, _) => None,
+            (true, false) => Some(icons::RIGHT),
+            (true, true) => Some(icons::DOWN),
+        };
+        let arrow = arrow.map(|drawing| icons::icon(drawing, px(ARROW), theme::muted()));
         // Lines that lead from an open folder to what is in it.
         let guides = (0..*depth).map(|level| {
             div()
                 .absolute()
                 .top_0()
                 .bottom_0()
-                .left(px(18. + 14. * level as f32))
+                .left(px(6. + ARROW / 2. + 4. + 14. * level as f32))
                 .w(px(1.))
                 .bg(theme::border())
         });
@@ -451,14 +459,15 @@ impl FileTree {
             .size_full()
             .flex()
             .items_center()
-            .gap(px(7.))
-            .pl(px(6. + 14. * *depth as f32))
+            .gap(px(6.))
+            .pl(px(4. + 14. * *depth as f32))
             .pr_1()
             .rounded_md()
             .hover(|row| row.bg(theme::hover()))
             // Without the focus, while the menu is open, it still shows what that is about.
             .when(selected || self.current.as_ref() == Some(&entry.path), |row| row.bg(theme::hover()))
             .when(selected && focused, |row| row.bg(theme::selection()))
+            .child(div().flex_none().w(px(ARROW)).children(arrow))
             .child(icons::icon(icon, theme::scaled(16.), color))
             .child(div().flex_1().min_w_0().truncate().child(entry.name.clone()));
         div()

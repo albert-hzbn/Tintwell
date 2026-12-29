@@ -380,6 +380,7 @@ impl Workspace {
                 )
                 .on_drag(dragged, drawn)
         });
+        let path_bar = if is_split { None } else { self.render_path_bar(cx) };
         let highlight = self.drop_at.filter(|(pane, _)| *pane == id && cx.has_active_drag());
         let highlight = highlight.map(|(_, side)| {
             let (half, whole) = (relative(0.5), relative(1.));
@@ -422,6 +423,7 @@ impl Workspace {
                 }
             }))
             .children(head)
+            .children(path_bar)
             .child(div().relative().flex_1().min_h_0().child(shown))
             .children(highlight)
             .into_any_element()

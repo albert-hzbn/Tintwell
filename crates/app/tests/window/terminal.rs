@@ -144,7 +144,7 @@ fn the_middle_button_pastes_what_is_selected() {
     t.keys("ctrl-`");
     t.wait("the prompt", |t| t.screen().starts_with('$'));
     t.set_clipboard("something else");
-    t.drag((60., testing::TOP + 10.), (850., testing::TOP + 10.), 1);
+    t.drag((60., testing::TEXT + 10.), (850., testing::TEXT + 10.), 1);
     t.press(gpui::MouseButton::Middle, 300., 400.);
     t.keys("enter");
     t.wait("the selected text", |t| t.screen().contains("\nmid-42"));

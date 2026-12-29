@@ -294,6 +294,7 @@ impl Workspace {
         window.focus(&self.editor().focus_handle(cx), cx);
         self.refresh_matches(cx);
         self.mark_in_tree(cx);
+        self.note_session(cx);
         // The text of a preview may have been saved meanwhile.
         self.refresh_viewers(window, cx);
     }
@@ -316,18 +317,28 @@ impl Workspace {
     pub(super) fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let tabs = self.tabs.iter().enumerate().map(|(i, tab)| {
             let id = tab.id;
+            let (drawing, color) = icons::of_file(Path::new(tab.title.trim_end_matches(PREVIEW)));
+            // A dot stands for unsaved changes, until the mouse comes to close the tab.
+            let is_dirty = tab.dirty.1;
+            let dot = div().absolute().inset_0().flex().items_center().justify_center();
+            let dot = dot.child(div().size(px(8.)).rounded_full().bg(theme::accent()));
+            let is_quiet = is_dirty || i != self.active;
+            let cross = div().when(is_quiet, |cross| cross.invisible());
             let close = div()
                 .id(("close", id.0))
+                .relative()
                 .p(px(2.))
                 .rounded_sm()
                 .hover(|b| b.bg(theme::hover_strong()))
-                .child(icons::close_icon())
+                .when(is_dirty, |close| close.child(dot.group_hover("tab", |dot| dot.invisible())))
+                .child(cross.group_hover("tab", |cross| cross.visible()).child(icons::close_icon()))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.close_tabs(vec![id], window, cx);
                 }));
             div()
                 .id(("tab", id.0))
+                .group("tab")
                 .flex_none()
                 .flex()
                 .items_center()
@@ -347,13 +358,8 @@ impl Workspace {
                 .when(i != self.active, |t| {
                     t.border_b_1().text_color(theme::muted()).hover(|t| t.bg(theme::hover()))
                 })
-                .child(icons::icon(
-                    icons::FILE,
-                    theme::scaled(15.),
-                    icons::file_color(Path::new(tab.title.trim_end_matches(PREVIEW))),
-                ))
+                .child(icons::icon(drawing, theme::scaled(15.), color))
                 .child(tab.title.clone())
-                .child(div().size(px(7.)).rounded_full().when(tab.dirty.1, |dot| dot.bg(theme::accent())))
                 .child(close)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if let Some(index) = this.index(id) {

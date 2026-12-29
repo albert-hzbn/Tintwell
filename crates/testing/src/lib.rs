@@ -30,6 +30,8 @@ pub use model::model_server;
 
 /// The height of the menu bar and the tabs.
 pub const TOP: f32 = 68.;
+/// The height above a text, which has the path of its file over it.
+pub const TEXT: f32 = TOP + 26.;
 pub const WIDTH: f32 = 900.;
 
 /// Longer than anything takes on a busy computer. Tests end as soon as what they wait for is there.

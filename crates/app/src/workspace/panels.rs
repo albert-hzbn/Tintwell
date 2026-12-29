@@ -290,12 +290,16 @@ impl Workspace {
         }
         if self.sidebar.resizing {
             let width = window.viewport_size().width;
-            self.sidebar.width = event.position.x.min(width - px(200.)).max(px(120.));
+            let x = event.position.x;
+            let new = if self.settings.tree_right { width - x } else { x };
+            self.sidebar.width = new.min(width - px(200.)).max(px(120.));
             cx.notify();
         }
         if self.assistant.resizing {
             let width = window.viewport_size().width;
-            self.assistant.width = (width - event.position.x).min(width - px(200.)).max(px(240.));
+            let has_tree = self.sidebar.visible || self.searching.visible;
+            let beside = if self.settings.tree_right && has_tree { self.sidebar.width } else { px(0.) };
+            self.assistant.width = (width - event.position.x - beside).min(width - px(200.)).max(px(240.));
             cx.notify();
         }
     }

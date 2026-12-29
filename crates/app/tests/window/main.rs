@@ -8,6 +8,7 @@ mod folders;
 mod helping;
 mod hosts;
 mod looks;
+mod orientation;
 mod searching;
 mod speed;
 mod tabs;

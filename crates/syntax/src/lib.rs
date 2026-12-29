@@ -27,6 +27,10 @@ const MAX_LINES: usize = 300_000;
 const MAX_LINE: usize = 5_000;
 /// With more unparsed lines than this before the screen, a guess comes first.
 const NEAR: usize = 512;
+/// Lines above and below those that are needed which get colors too.
+const MOST_AROUND: usize = 120;
+/// Lines further away than this lose their colors.
+const KEPT: usize = 2_000;
 /// How long a job may work before what is on screen.
 const PATIENCE: Duration = Duration::from_millis(15);
 
@@ -115,10 +119,12 @@ pub struct Highlighter {
     /// Colors of the lines from `first` on.
     first: usize,
     lines: Vec<Line>,
-    /// Whether these colors are certain, and not a guess or from before an edit.
-    exact: bool,
+    /// The lines whose colors are certain, and not a guess or from before an edit.
+    exact: Range<usize>,
     /// The lines that are on screen.
     visible: Range<usize>,
+    /// The lines in the minimap, which get their colors after those on screen.
+    small: Range<usize>,
 }
 
 /// Work for another thread.
@@ -145,7 +151,16 @@ pub struct Done {
 
 impl Highlighter {
     pub fn new(language: &'static str, text: Snapshot) -> Highlighter {
-        Highlighter { language, text, states: vec![], first: 0, lines: vec![], exact: false, visible: 0..0 }
+        Highlighter {
+            language,
+            text,
+            states: vec![],
+            first: 0,
+            lines: vec![],
+            exact: 0..0,
+            visible: 0..0,
+            small: 0..0,
+        }
     }
 
     /// The colors of a line, as far as they are known.
@@ -153,9 +168,37 @@ impl Highlighter {
         line.checked_sub(self.first).and_then(|i| self.lines.get(i)).map_or(&[], |l| l)
     }
 
+    /// The colors of a line as if it was the only one. For a few lines, since this does not use another thread.
+    pub fn alone(&self, line: &str) -> Line {
+        // Before the first colors are there, the grammars may not even be loaded.
+        let grammar =
+            if self.lines.is_empty() || line.len() > MAX_LINE { None } else { grammar(self.language) };
+        let mut colors = vec![];
+        if let Some(grammar) = grammar {
+            State::new(grammar).parse(&format!("{line}\n"), Some(&mut colors));
+        }
+        colors
+    }
+
     /// Tells which lines are on screen.
     pub fn show(&mut self, visible: Range<usize>) {
         self.visible = visible;
+    }
+
+    /// Tells which lines are in the minimap.
+    pub fn show_small(&mut self, lines: Range<usize>) {
+        self.small = lines;
+    }
+
+    /// The part of some lines without certain colors.
+    fn missing(&self, wanted: Range<usize>) -> Range<usize> {
+        let exact = &self.exact;
+        if exact.is_empty() || wanted.end < exact.start || exact.end < wanted.start {
+            return wanted;
+        }
+        let start = if wanted.start < exact.start { wanted.start } else { exact.end };
+        let end = if wanted.end > exact.end { wanted.end } else { exact.start };
+        start..end.max(start)
     }
 
     fn covers(&self, lines: &Range<usize>) -> bool {
@@ -169,12 +212,21 @@ impl Highlighter {
             return None;
         }
         let rows = self.visible.len();
-        let around = |by: usize| self.visible.start.saturating_sub(by)..(self.visible.end + by).min(count);
-        let covered = self.covers(&around(0));
-        if rows == 0 || self.exact && self.covers(&around(rows / 2)) {
+        if rows == 0 {
             return None;
         }
-        let mut lines = around(rows);
+        let around =
+            |lines: &Range<usize>, by: usize| lines.start.saturating_sub(by)..(lines.end + by).min(count);
+        let covered = self.covers(&around(&self.visible, 0));
+        let margin = rows.min(MOST_AROUND);
+        // More lines than are needed get colors, so that not every step of scrolling is work.
+        let mut lines = if !self.missing(around(&self.visible, margin / 2)).is_empty() {
+            self.missing(around(&self.visible, margin))
+        } else if !self.missing(around(&self.small, 0)).is_empty() {
+            self.missing(around(&self.small, MOST_AROUND))
+        } else {
+            return None;
+        };
         let chunk = lines.start / CHUNK;
         lines.start = chunk * CHUNK;
         let known = self.states.len().saturating_sub(1).min(chunk);
@@ -194,17 +246,52 @@ impl Highlighter {
             self.states.extend(done.states.into_iter().skip(known));
         }
         let Some((first, lines)) = done.colored else { return false };
-        (self.first, self.lines, self.exact) = (first, lines, !done.guess);
+        self.merge(first, lines, done.guess);
         true
+    }
+
+    /// Puts new colors among those that are there. Without lines in between, only the new ones stay.
+    fn merge(&mut self, first: usize, new: Vec<Line>, guess: bool) {
+        let (range, old) = (first..first + new.len(), self.first..self.first + self.lines.len());
+        if range.start > old.end || range.end < old.start {
+            (self.first, self.lines) = (first, new);
+        } else {
+            let from = range.start.saturating_sub(old.start);
+            let to = range.end.clamp(old.start, old.end) - old.start;
+            self.lines.splice(from..to, new);
+            self.first = old.start.min(range.start);
+        }
+        let touches = range.start <= self.exact.end && self.exact.start <= range.end;
+        self.exact = match guess {
+            true => 0..0,
+            false if touches && !self.exact.is_empty() => {
+                self.exact.start.min(range.start)..self.exact.end.max(range.end)
+            }
+            false => range,
+        };
+        // Whoever reads through a long file does not need all of its colors at the end.
+        let start = self.visible.start.saturating_sub(KEPT).max(self.first);
+        let end = (self.visible.end + KEPT).min(self.first + self.lines.len());
+        if start < end {
+            self.lines.truncate(end - self.first);
+            self.lines.drain(..start - self.first);
+            self.first = start;
+            let exact = self.exact.start.max(start)..self.exact.end.min(end);
+            self.exact = if exact.is_empty() { 0..0 } else { exact };
+        }
     }
 
     /// Moves colors along with edits, whose ranges are in the text before them, in order.
     pub fn edited(&mut self, changes: &[Change], after: Snapshot) {
         let before = std::mem::replace(&mut self.text, after);
-        self.exact = false;
         for change in changes.iter().rev() {
             self.shift(change, &before);
         }
+        // What is above the first change stays as it is.
+        let first = changes.iter().map(|change| before.rope().byte_to_line(change.range.start)).min();
+        let end = first.map_or(self.exact.end, |line| line.min(self.exact.end));
+        self.exact =
+            if self.lines.is_empty() || end <= self.exact.start { 0..0 } else { self.exact.start..end };
     }
 
     fn shift(&mut self, change: &Change, before: &Snapshot) {

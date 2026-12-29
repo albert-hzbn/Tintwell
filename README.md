@@ -34,6 +34,24 @@ middle it takes the place of what is there. The lines between the files can be d
 order. View > Split Right (`Ctrl+\`), Split Down (`Ctrl+K Ctrl+\`), Next Split (`F6`) and Close Split (`Ctrl+K X`) do it by
 keyboard. A file can be on screen only once.
 
+## Finding your way in a text
+
+- **The path above the text** shows the folders of the file and the blocks that the cursor is in, such as a function in a class.
+  Click a folder to see it in the tree, or a block to go to its first line. Files on hosts and new texts show less of it.
+- **Block headers:** while you scroll, the first lines of the blocks around the text stay at the top. Click one to go there.
+- **The minimap** at the right edge is a small picture of a text that is longer than the window. Click or drag in it to move.
+- **Color marks:** a color such as `#86a5ff` in a text has a bar of that color below it.
+- **The status bar** can be clicked: the position goes to a line, the indentation, line breaks and language can be changed.
+- **Zen Mode** (`Ctrl+K Z`) leaves only the text, in the middle of the window. The same keys bring the rest back.
+
+The View menu and the settings turn each of these on and off.
+
+## What was open last time
+
+Started without a file or folder, the editor opens the files and the folder that were open last, with the cursor where it was.
+Left out are files on SSH hosts and texts that were never saved, so save what you want to keep. While one window is open, others start
+empty. "Open the last files" in the settings turns this off. The start page also lists recent files if there is room.
+
 ## Folders
 
 File > Open Folder (`Ctrl+K Ctrl+O`) shows a folder's files beside the text; open tabs stay. While connected
@@ -114,9 +132,12 @@ pictures, videos, things in space, forms, notebooks or whole programs, nothing e
 File > Settings (`Ctrl+,`) changes these, and opens the files for SSH hosts and AI models. Changes count at once. They are kept in
 `settings.json` in the editor's data folder, which can be edited too, under VS Code's names where it has the same setting.
 
-- **Fonts and Themes:** the font, its size, the size of menus and lists, the height of lines, and the color theme.
-- **Editor:** line numbers, also counted from the cursor, the status bar, hidden files, word wrap, the ground of the current line,
-  indent guides, whitespace, matching brackets, other places with the selected text, ligatures, a ruler, and the shape of the cursor.
+- **Fonts and sizes, Interface font, Themes:** the font for code, its size, the height of lines, the font and size of everything around the
+  text, and the color theme. Fonts with signs in colors, such as emoji fonts, are not offered, since they cannot be drawn as text.
+- **Window:** the status bar, the path above the text, hidden files, the side of the file tree, and opening the last files.
+- **Editor:** line numbers, also counted from the cursor, word wrap, the ground of the current line, indent guides, whitespace,
+  matching brackets, other places with the selected text, the minimap, block headers, color marks, a blinking cursor, scrolling past the
+  end, ligatures, how many lines stay in view around the cursor, a ruler, and the shape of the cursor.
 - **Typing and saving:** see below.
 - **Extensions:** adding and removing them.
 
@@ -127,6 +148,7 @@ they go around it; press Delete first to replace it. A new line after an opening
 
 A file that is indented with tabs, or with 2, 3, 4 or 8 spaces, keeps that way; "Detect indentation" turns this off. Others get
 the tab size and "Indent with tabs" of the settings. The status bar shows what is used, and how lines end.
+View > Change Indentation (`Ctrl+K Shift+T`), or a click on it in the status bar, chooses another one for a file.
 
 File > Auto Save (`Ctrl+K F`) saves files on this computer one second after the last change. "Save by itself" in the settings can also
 do it when you leave the window. It never overwrites what another program changed, and leaves out new texts, `settings.json` and
@@ -151,8 +173,8 @@ The arrow keys, Home and End then go by rows; pressed again, Home and End go to 
 
 ## Themes
 
-View > Color Theme (`Ctrl+K Ctrl+T`) offers all color themes that come with VS Code, and shows each one while
-you move through the list. The choice is kept in `settings.json` in the editor's data folder
+View > Color Theme (`Ctrl+K Ctrl+T`) offers three themes of its own (Tintwell Dark, Light and Dusk) and all color themes
+that come with VS Code, and shows each one while you move through the list. The choice is kept in `settings.json` in the editor's data folder
 (`~/.local/share/tintwell` on Linux), under VS Code's name for it, `workbench.colorTheme`.
 [THEME_LICENSES.md](THEME_LICENSES.md) has their licenses.
 
