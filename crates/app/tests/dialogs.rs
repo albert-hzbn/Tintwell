@@ -110,6 +110,66 @@ fn choosing_a_folder(cx: &mut TestAppContext) {
     assert_eq!(workspace.read_with(cx, |w, _| w.folder().to_owned()), inner);
 }
 
+#[cfg(unix)]
+#[gpui::test]
+fn downloading_from_a_host(cx: &mut TestAppContext) {
+    let folder = Folder::new("download");
+    for inner in ["host/run", "here"] {
+        std::fs::create_dir_all(folder.0.join(inner)).unwrap();
+    }
+    folder.file("host/run/OUTCAR", "energy");
+    folder.file("here/OUTCAR", "mine");
+    let (workspace, cx) = open(cx, &folder, None);
+    let ssh = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ssh");
+    workspace.update(cx, |w, _| w.use_ssh(ssh, "/dev/null".into()));
+    // Timers in tests do not follow the real clock.
+    let settle = |cx: &mut VisualTestContext| {
+        for _ in 0..5 {
+            cx.executor().advance_clock(std::time::Duration::from_millis(500));
+            cx.run_until_parked();
+        }
+    };
+    let notices = |cx: &mut VisualTestContext| {
+        workspace.read_with(cx, |w, _| w.notices().map(str::to_owned).collect::<Vec<_>>())
+    };
+    press(cx, "ctrl-alt-g");
+    assert!(workspace.read_with(cx, |w, _| w.picker().is_none()), "there is no host yet");
+    press(cx, "ctrl-alt-o");
+    cx.simulate_input("box");
+    press(cx, "enter");
+    settle(cx);
+    press(cx, "escape");
+
+    // A file by its address.
+    let here = folder.0.join("here");
+    let choose = |cx: &mut VisualTestContext| {
+        assert!(cx.did_prompt_for_paths());
+        cx.simulate_path_prompt_response(|options| {
+            assert!(options.directories && !options.files);
+            Some(vec![here.clone()])
+        });
+        settle(cx);
+    };
+    press(cx, "ctrl-alt-g");
+    cx.simulate_input(&format!("{}/host/run/OUT", folder.0.display()));
+    settle(cx);
+    press(cx, "enter");
+    choose(cx);
+    assert_eq!(folder.read("here/OUTCAR").unwrap(), "mine", "nothing is replaced");
+    assert_eq!(folder.read("here/OUTCAR copy").unwrap(), "energy");
+    assert!(notices(cx).last().unwrap().starts_with("OUTCAR copy was downloaded to"), "{:?}", notices(cx));
+
+    // A folder in the tree.
+    press(cx, "ctrl-alt-b");
+    cx.simulate_input(&format!("{}/host/", folder.0.display()));
+    settle(cx);
+    press(cx, "enter");
+    settle(cx);
+    press(cx, "down alt-shift-d");
+    choose(cx);
+    assert_eq!(folder.read("here/run/OUTCAR").unwrap(), "energy", "{:?}", notices(cx));
+}
+
 #[gpui::test]
 fn saving_in_a_new_place(cx: &mut TestAppContext) {
     let folder = Folder::new("save-as");

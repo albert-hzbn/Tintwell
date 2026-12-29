@@ -1,11 +1,14 @@
 //! Messages at the lower right, with a button for what can be done.
 
+use std::{path::PathBuf, sync::Arc};
+
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 use text::StepId;
 
 use super::{TabId, Workspace};
 use crate::{
     problem::Severity,
+    ssh::Download,
     theme::{self},
     workspace::extensions::Then,
 };
@@ -30,6 +33,10 @@ pub(crate) enum NoticeAction {
     SaveHost(String),
     /// Offers to undo an edit by a model although the user worked on the same text.
     UndoAnyway(TabId, StepId),
+    /// Offers to stop a download.
+    StopDownload(Arc<Download>),
+    /// Offers to show something where it is.
+    ShowFile(PathBuf),
     None,
 }
 
@@ -50,12 +57,33 @@ impl Workspace {
         action: NoticeAction,
         cx: &mut Context<Self>,
     ) {
-        self.notices.push(Notice { id: self.next_notice, severity, text: text.into(), action });
-        self.next_notice += 1;
-        cx.notify();
+        self.notify_for_now(severity, text, action, cx);
     }
 
-    fn take_notice(&mut self, id: usize) -> Option<Notice> {
+    /// The same for a message that changes or goes away by itself. Returns its number.
+    pub(super) fn notify_for_now(
+        &mut self,
+        severity: Severity,
+        text: impl Into<SharedString>,
+        action: NoticeAction,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        let id = self.next_notice;
+        self.notices.push(Notice { id, severity, text: text.into(), action });
+        self.next_notice += 1;
+        cx.notify();
+        id
+    }
+
+    /// Says something else in a message, unless the user has closed it.
+    pub(super) fn change_notice(&mut self, id: usize, text: String, cx: &mut Context<Self>) {
+        if let Some(notice) = self.notices.iter_mut().find(|n| n.id == id) {
+            notice.text = text.into();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn take_notice(&mut self, id: usize) -> Option<Notice> {
         let index = self.notices.iter().position(|n| n.id == id)?;
         Some(self.notices.remove(index))
     }
@@ -68,6 +96,8 @@ impl Workspace {
             NoticeAction::Reconnect(_) => vec!["Connect Again".into()],
             NoticeAction::SaveHost(_) => vec!["Save It".into()],
             NoticeAction::UndoAnyway(..) => vec!["Undo Anyway".into()],
+            NoticeAction::StopDownload(_) => vec!["Stop".into()],
+            NoticeAction::ShowFile(_) => vec!["Show in File Manager".into()],
             NoticeAction::Login | NoticeAction::None => vec![],
         };
         let button = |id: usize, label: SharedString| {
@@ -101,6 +131,10 @@ impl Workspace {
                             Some(NoticeAction::UndoAnyway(tab, step)) => {
                                 this.undo_ai_step(tab, step, true, cx)
                             }
+                            Some(NoticeAction::StopDownload(download)) => {
+                                cx.background_spawn(async move { download.stop() }).detach()
+                            }
+                            Some(NoticeAction::ShowFile(path)) => cx.reveal_path(&path),
                             Some(NoticeAction::Login | NoticeAction::None) | None => {}
                         }
                         cx.notify();

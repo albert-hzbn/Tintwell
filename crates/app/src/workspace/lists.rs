@@ -9,6 +9,7 @@ use crate::{
     commands::*,
     file::LANGUAGES,
     picker::{Picker, PickerEvent, PickerItem},
+    ssh::join,
     theme::{self},
 };
 
@@ -38,7 +39,10 @@ impl Workspace {
             None => window.focused(cx),
         };
         window.focus(&view.focus_handle(cx), cx);
-        let events = cx.subscribe_in(&view, window, |this, _, event, window, cx| {
+        let events = cx.subscribe_in(&view, window, |this, view, event, window, cx| {
+            if this.address_event(view, event, window, cx) {
+                return;
+            }
             if let PickerEvent::Selected(index) = event {
                 if let Some(OpenPicker { picking: Picking::Theme(_), .. }) = this.picker {
                     this.show_theme(theme::all().nth(*index), cx);
@@ -87,15 +91,13 @@ impl Workspace {
                 None => self.edit_hosts(None, window, cx),
             },
             (Picking::Host(_), None) => self.connect(text, window, cx),
-            (Picking::RemoteFolder(folder, mut names), index) => {
-                let name = index.map(|i| names.swap_remove(i));
-                self.picked_in_folder(folder, name, text, window, cx);
-            }
-            (Picking::RemotePlace(sender), _) => {
-                if !text.trim().is_empty() {
-                    let _ = sender.send(text.to_owned());
+            (Picking::RemoteFile(folder, names), index) => {
+                let name = index.map_or(text.trim(), |i| &names[i]);
+                if !name.is_empty() {
+                    self.open_remote(join(&folder, name), window, cx);
                 }
             }
+            (Picking::Address(address), index) => self.picked_address(*address, index, window, cx),
             (Picking::TreeName(naming), _) => self.tree_named(naming, text, window, cx),
             (Picking::TreeDelete(root, entry, ways), Some(index)) => {
                 self.remove_in_tree(root, entry, ways[index], window, cx)

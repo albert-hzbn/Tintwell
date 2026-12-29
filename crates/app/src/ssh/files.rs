@@ -27,7 +27,17 @@ impl Connection {
 
     /// The real path of a folder and what is in it, folders ending in a slash.
     pub fn list(&self, folder: &str) -> Result<(String, Vec<String>)> {
-        let script = format!("{EXPAND} cd -- \"$p\" && pwd -P && ls -1Ap");
+        self.list_with(folder, "ls -1Ap")
+    }
+
+    /// The same for going through folders, where links to folders count as folders.
+    pub(crate) fn look_into(&self, folder: &str) -> Result<(String, Vec<String>)> {
+        // A link that leads nowhere is still listed, but is a failure for `ls`.
+        self.list_with(folder, "ls >/dev/null && { ls -1ApL 2>/dev/null; :; }")
+    }
+
+    fn list_with(&self, folder: &str, command: &str) -> Result<(String, Vec<String>)> {
+        let script = format!("{EXPAND} cd -- \"$p\" && pwd -P && {command}");
         let mut names = lines(self.ask(&script, &[folder])?);
         if names.is_empty() {
             return Err(SshError::Failed("the host gave no answer".into()));
@@ -115,7 +125,7 @@ pub enum Opened {
 }
 
 /// `$1` with `~` replaced, in `$p`.
-const EXPAND: &str = "p=$1; case $p in '~') p=$HOME;; '~/'*) p=$HOME/${p#??};; esac;";
+pub(super) const EXPAND: &str = "p=$1; case $p in '~') p=$HOME;; '~/'*) p=$HOME/${p#??};; esac;";
 
 /// Stands for the checksum of a file that is not there.
 pub(crate) const ABSENT: &str = "absent";

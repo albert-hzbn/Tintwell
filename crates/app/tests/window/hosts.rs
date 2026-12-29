@@ -85,6 +85,97 @@ fn working_on_another_computer() {
     t.wait("the failure", |t| t.notices().iter().any(|n| n.contains("Could not resolve")));
 }
 
+/// Connects to a stand-in for a host with a few folders, and returns the one around them.
+#[cfg(unix)]
+fn with_folders(name: &str, host: &str) -> (Test, String) {
+    let mut t = Test::new(name, "local.txt", "local\n");
+    let folder = t.folder.canonicalize().unwrap().join("host");
+    for inner in ["projects/alloy", "projects/steel", "pictures", ".cache"] {
+        std::fs::create_dir_all(folder.join(inner)).unwrap();
+    }
+    std::fs::write(folder.join("projects/alloy/POSCAR"), "Al\n").unwrap();
+    std::fs::write(folder.join("projects/plan.txt"), "plan\n").unwrap();
+    let program = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ssh");
+    t.change(|w, _, _| w.use_ssh(program, "/dev/null".into()));
+    t.keys("ctrl-alt-o");
+    t.type_text(host);
+    t.keys("enter");
+    t.wait("the home folder", |t| t.browsing());
+    (t, folder.to_str().unwrap().to_owned())
+}
+
+#[cfg(unix)]
+#[test]
+fn folders_are_offered_while_an_address_is_typed() {
+    let (mut t, host) = with_folders("address", "box");
+    t.keys("escape ctrl-k h ctrl-alt-b");
+    let address = |t: &mut Test| t.work(|w, cx| w.picker().unwrap().read(cx).text(cx));
+    // One behind the folder that is there already starts again.
+    t.type_text(&format!("{host}/"));
+    assert_eq!(address(&mut t), format!("{host}/"));
+    t.wait("its folders", |t| t.offered() == ["Open this folder", "../", "pictures/", "projects/"]);
+    t.type_text("p");
+    assert_eq!(t.offered(), ["pictures/", "projects/"], "what is known is there at once");
+    t.type_text("ro");
+    assert_eq!(t.offered(), ["projects/"]);
+    t.screenshot();
+    t.keys("tab");
+    assert_eq!(address(&mut t), format!("{host}/projects/"));
+    t.wait("the next folder", |t| t.offered().len() == 5);
+    assert_eq!(t.offered()[2..], ["alloy/", "steel/", "plan.txt"]);
+    t.screenshot();
+    // Without the slash it is a name in the folder around it again.
+    t.keys("backspace");
+    assert_eq!(t.offered(), ["projects/"]);
+    t.type_text("/");
+    t.keys("down enter");
+    assert_eq!(address(&mut t), format!("{host}/"));
+    t.type_text(".");
+    assert_eq!(t.offered(), [".cache/"], "hidden folders for those who ask");
+    t.keys("backspace");
+    t.type_text("nowhere/x");
+    t.wait("the reason", |t| {
+        t.work(|w, cx| w.picker().unwrap().read(cx).empty().contains("Cannot look into"))
+    });
+    assert_eq!(t.notices(), [""; 0], "nothing went wrong yet");
+    t.keys("ctrl-a");
+    t.type_text(&format!("{host}/projects/al"));
+    t.wait("the folder", |t| t.offered() == ["alloy/"]);
+    t.keys("enter");
+    t.wait("what is in it", |t| t.offered() == ["Open this folder", "../", "POSCAR"]);
+    t.keys("enter");
+    t.wait("the tree", |t| t.tree() == ["POSCAR"]);
+
+    // Saving offers the folders too, and takes a new name as it is.
+    t.keys("ctrl-n n e w ctrl-s");
+    t.wait("the folder to save in", |t| t.offered() == ["../", "POSCAR"]);
+    t.type_text("POS");
+    assert_eq!(t.offered(), ["Save as POS", "POSCAR"]);
+    t.screenshot();
+    t.keys("enter");
+    t.wait("the file", |t| t.titles().contains(&"POS".to_owned()));
+    assert_eq!(t.on_disk("host/projects/alloy/POS"), "new");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_download_shows_how_far_it_is_and_can_be_stopped() {
+    let (mut t, host) = with_folders("download", "slow");
+    t.keys("escape");
+    std::fs::write(format!("{host}/large.bin"), vec![7; 2_000_000]).unwrap();
+    let here = t.folder.join("here");
+    std::fs::create_dir(&here).unwrap();
+    let into = here.clone();
+    t.change(move |w, _, cx| w.download(&format!("{host}/large.bin"), &into, cx));
+    let says = |t: &mut Test, text: &str| t.notices().iter().any(|n| n.contains(text));
+    t.wait("how far it is", |t| says(t, "Downloading large.bin… 2.0 MB of 2.0 MB"));
+    t.screenshot();
+    t.click_button();
+    t.wait("the end", |t| says(t, "The download of large.bin was stopped"));
+    assert!(!says(&mut t, "Downloading"));
+    t.wait("cleaning up", |_| std::fs::read_dir(&here).unwrap().count() == 0);
+}
+
 #[cfg(unix)]
 #[test]
 fn one_login_is_enough_for_a_host() {

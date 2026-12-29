@@ -56,6 +56,11 @@ impl Workspace {
             Wish::Delete => self.ask_about_deleting(root, entry, window, cx),
             Wish::OpenBeside => self.drop_file(entry.path, self.tab_id(), Side::Right, window, cx),
             Wish::OpenInTerminal => self.terminal_in(&folder, window, cx),
+            Wish::Download => {
+                if let Root::Remote(connection, _) = root {
+                    self.ask_where_to_download(connection, path, window, cx);
+                }
+            }
             Wish::Reveal => cx.reveal_path(&entry.path),
             Wish::CopyPath => clipboard::copy(path, cx),
             Wish::CopyRelativePath => {
@@ -81,7 +86,7 @@ impl Workspace {
         if let Some(Entry { name, is_folder, .. }) = old {
             // The ending mostly stays.
             let stem = name.rfind('.').filter(|at| *at > 0 && !is_folder).unwrap_or(name.len());
-            view.update(cx, |view, cx| view.fill(&name, stem, cx));
+            view.update(cx, |view, cx| view.fill(&name, 0..stem, cx));
         }
         self.pick(view, Picking::TreeName(naming), window, cx);
     }

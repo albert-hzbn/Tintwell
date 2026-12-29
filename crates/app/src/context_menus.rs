@@ -107,6 +107,7 @@ pub(crate) fn entries(clicked: Clicked) -> Vec<Entry> {
                 "Open to the Side", "secondary-enter" => OpenBeside;
                 "Open in Terminal", "alt-shift-t" => OpenInTerminal;
                 "Show in File Manager", "alt-shift-r" => RevealEntry;
+                "Download…", "alt-shift-d" => DownloadEntry;
             }
             TREE {
                 "Cut", "secondary-x" => Cut;

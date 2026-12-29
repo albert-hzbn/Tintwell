@@ -74,6 +74,7 @@ actions!(
         RunInTerminal,
         ConnectToHost,
         BrowseHost,
+        DownloadFile,
         AddHost,
         EditHosts,
         Disconnect,
@@ -386,6 +387,7 @@ pub fn menus() -> Vec<Menu> {
                 ANYWHERE {
                     "Connect to SSH Host…", "secondary-alt-o" => ConnectToHost;
                     "Browse Host…", "secondary-alt-b" => BrowseHost;
+                    "Download from Host…", "secondary-alt-g" => DownloadFile;
                     "Disconnect", "secondary-alt-d" => Disconnect;
                 }
                 ANYWHERE {

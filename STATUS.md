@@ -1,6 +1,6 @@
 # Status
 
-Last checked 2026-12-25, on one Linux laptop (8 cores, 7.5 GB memory, Intel graphics, GNOME on Wayland).
+Last checked 2026-12-29, on one Linux laptop (8 cores, 7.5 GB memory, Intel graphics, GNOME on Wayland).
 
 ## What works
 
@@ -37,6 +37,10 @@ Last checked 2026-12-25, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
 - **SSH:** files, folders, file lists and terminals on another computer, with the system's `ssh`. Whatever a
   login asks for (password, one-time code, captcha text, new host) appears in the terminal. Tried with a
   real OpenSSH server using keys, a new host, a slow jump host and an interrupted network; the other questions only with an imitation of `ssh`.
+- **Addresses on a host** are completed while they are typed, with the folders and files that are there, to open, save or
+  download. Only tried with the stand-in for `ssh`, not yet with a real or slow host.
+- **Downloads from a host:** files and whole folders, with progress and a button to stop. Tests compare 12 MB byte by byte, and cover
+  taken names, links, stopping and archives with harmful names. Only tried with the stand-in for `ssh` on this computer.
 - **One login for a host:** a real OpenSSH server counted one login for four terminals and choosing the host again, with a
   key that asks for a passphrase. A server that allows only two sessions for each login still asks for a new terminal.
 - **Speed of SSH:** one shell stays on the host and answers for files and folders, so opening a small file takes one round
@@ -135,7 +139,7 @@ What to keep in mind:
 
 - Nine crates, a test kit and nine extensions. No file has more than 700 lines, apart from the generated themes, and each says
   what it is for. A test checks that, and that the documents name only files that exist.
-- 318 tests ran on Linux with `tools/check.sh`, 99 of them in the real window without a display. Another 26 need a
+- 330 tests ran on Linux with `tools/check.sh`, 102 of them in the real window without a display. Another 26 need a
   server, a model, files or AtomForge, and are run by hand.
 - On 23 December 2026 the large files were split by topic, and the two test kits became one. What the editor does was not
   meant to change, and all tests from before still pass.
@@ -167,6 +171,8 @@ What to keep in mind:
   with letters, so large ones are hard to read. Find works after "Show as Text". Stopping has not been tried on Windows.
 - VTK: no volume drawing, streamlines, AMR or HDF files. Curved cells are drawn straight between their corners.
 - PDF: links, forms, notes and outlines do nothing. Scanned pages have no text to find.
+- SSH: downloads cannot go on after an interruption. Closing the window during one ends it without a question, and can leave a hidden
+  file or folder called `.tintwell-….part` behind. Downloaded files have the time of the download, not of the original.
 - SSH: a server that allows only one session for each login (`MaxSessions 1`) cannot be used for files if it asks questions.
 - SSH: captchas made of pictures need a link to a browser. Hosts whose
   shell offers only a menu can be used in the terminal, but not for files.

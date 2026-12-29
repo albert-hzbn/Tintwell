@@ -69,6 +69,9 @@ Everything goes through the system's `ssh`, so its configuration, keys and agent
   Saving always uses a new command, so that it is clear whether it worked.
 - Files that an extension shows are copied here first, with those beside them that it asks for. Notebooks run on the
   host itself (`crates/app/src/kernel.rs`).
+- Downloads (`crates/app/src/ssh/download.rs`) go to the disk piece by piece and get their name when they are whole. Folders
+  arrive as an archive from the host's `tar`, whose names are checked before anything is written.
+- Addresses on hosts are typed in `crates/app/src/workspace/address.rs`, for opening, saving and downloading alike.
 - Hosts are in `ssh.json`, which `crates/app/src/hosts.rs` reads. Users edit the file; there is no dialog for it.
 
 ## Files of its own

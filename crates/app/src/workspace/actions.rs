@@ -75,7 +75,7 @@ impl Workspace {
             matches!(tab.file, Place::Local(_) | Place::Remote(_))
         } else if action.is::<RevealFile>() {
             tab.path().is_some()
-        } else if action.is::<BrowseHost>() {
+        } else if action.is::<BrowseHost>() || action.is::<DownloadFile>() {
             self.connection().is_some()
         } else if action.is::<Disconnect>() {
             self.connection().is_some() || self.is_connecting()

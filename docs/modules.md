@@ -45,6 +45,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/settings.rs`: Choices that are remembered, in a JSON file that may also be edited by hand.
 - `src/ssh/changes.rs`: Creating, renaming, copying and deleting files and folders on a host.
 - `src/ssh/config.rs`: What `~/.ssh/config` says about hosts.
+- `src/ssh/download.rs`: Downloading files and whole folders from a host, piece by piece, so that their size does not matter.
 - `src/ssh/files.rs`: Files and folders on a host: listing, reading and saving.
 - `src/ssh/paths.rs`: Paths on hosts, which always have slashes.
 - `src/ssh/session.rs`: A shell on the host that stays and answers one question after the other.
@@ -70,6 +71,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/viewer/text.rs`: The text on pages: finding, selecting and copying it.
 - `src/viewer.rs`: Shows a file that is not text, page by page, with an extension that can draw it.
 - `src/workspace/actions.rs`: What each command does, and when it can be used.
+- `src/workspace/address.rs`: Choosing a file or folder on a host by its address, with what is there offered while it is typed.
 - `src/workspace/assistant/chat.rs`: Asking questions, and what goes along with them.
 - `src/workspace/assistant/edit.rs`: Edits by a model, which wait for Keep or Undo.
 - `src/workspace/assistant/models.rs`: Which models there are, and which one is chosen.
@@ -79,6 +81,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/workspace/closing.rs`: Closing tabs and the window, without losing what was not saved.
 - `src/workspace/copies.rs`: Copies of files on hosts, and sending back what a program such as AtomForge saves beside them.
 - `src/workspace/data.rs`: Where the editor keeps its own files.
+- `src/workspace/downloads.rs`: Downloads from hosts: asking where to, showing how far they are, and stopping them.
 - `src/workspace/extensions.rs`: The list of extensions, adding and removing them, and the tabs that they show files in.
 - `src/workspace/find.rs`: Find and replace in the active tab.
 - `src/workspace/folder.rs`: Opening a folder, on this computer or on the host, and the file tree that shows it.

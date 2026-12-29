@@ -1,17 +1,19 @@
 //! A field with a list below it, for choosing a command, file, language or line.
 
+use std::ops::Range;
+
 use editor::{Motion, Selection};
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, SharedString,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, Rgba, SharedString,
     Subscription, Window, actions, div, prelude::*, px,
 };
 
 use crate::{
     editor_view::{EditorEvent, EditorView},
-    theme,
+    icons, theme,
 };
 
-actions!(picker, [Next, Previous, NextPage, PreviousPage, Confirm, Edit, Dismiss]);
+actions!(picker, [Next, Previous, NextPage, PreviousPage, Confirm, Complete, Edit, Dismiss]);
 
 const ROWS: usize = 12;
 
@@ -21,6 +23,7 @@ pub fn bind_keys(cx: &mut App) {
     crate::bind(cx, "pagedown", Box::new(NextPage), "Picker");
     crate::bind(cx, "pageup", Box::new(PreviousPage), "Picker");
     crate::bind(cx, "enter", Box::new(Confirm), "Picker");
+    crate::bind(cx, "tab", Box::new(Complete), "Picker");
     crate::bind(cx, "secondary-e", Box::new(Edit), "Picker");
     crate::bind(cx, "escape", Box::new(Dismiss), "Picker");
 }
@@ -30,11 +33,16 @@ pub struct PickerItem {
     pub detail: SharedString,
     /// Shows a button for changing it.
     pub is_editable: bool,
+    icon: Option<(&'static [u8], Rgba)>,
 }
 
 impl PickerItem {
     pub fn new(label: impl Into<SharedString>, detail: impl Into<SharedString>) -> Self {
-        PickerItem { label: label.into(), detail: detail.into(), is_editable: false }
+        PickerItem { label: label.into(), detail: detail.into(), is_editable: false, icon: None }
+    }
+
+    pub fn with_icon(self, drawing: &'static [u8], color: Rgba) -> Self {
+        PickerItem { icon: Some((drawing, color)), ..self }
     }
 
     pub fn editable(self) -> Self {
@@ -48,6 +56,10 @@ pub enum PickerEvent {
     /// The item should be changed instead of being chosen.
     Edited(usize),
     Dismissed,
+    /// An address was typed, and other items may fit it.
+    Typed(String),
+    /// The address should go on with this item.
+    Completed(usize),
     /// Another item is selected, but not chosen yet.
     Selected(usize),
 }
@@ -59,6 +71,8 @@ pub struct Picker {
     shown: Vec<usize>,
     selected: usize,
     empty: SharedString,
+    /// What an address is for, and which keys help. Whoever asked for one chooses the items while it is typed.
+    address: Option<(SharedString, SharedString)>,
     _changes: Subscription,
 }
 
@@ -80,15 +94,38 @@ impl Picker {
             }
         });
         let shown = (0..items.len()).collect();
-        Picker { input, items, shown, selected: 0, empty: empty.to_owned().into(), _changes: changes }
+        Picker {
+            input,
+            items,
+            shown,
+            selected: 0,
+            empty: empty.to_owned().into(),
+            address: None,
+            _changes: changes,
+        }
     }
 
-    /// Fills in a text to change, with its first `selected` bytes selected.
-    pub fn fill(&mut self, text: &str, selected: usize, cx: &mut Context<Self>) {
+    /// A field for an address, which reports what is typed instead of choosing among its items.
+    pub fn for_address(title: &str, hint: &str, cx: &mut Context<Self>) -> Self {
+        let address = Some((title.to_owned().into(), hint.to_owned().into()));
+        Picker { address, ..Picker::new("Type an address", "", vec![], cx) }
+    }
+
+    /// Shows the items that fit the address.
+    pub fn show(&mut self, items: Vec<PickerItem>, empty: &str, cx: &mut Context<Self>) {
+        self.shown = (0..items.len()).collect();
+        self.items = items;
+        self.empty = empty.to_owned().into();
+        self.selected = 0;
+        cx.notify();
+    }
+
+    /// Fills in a text to change, with a part of it selected.
+    pub fn fill(&mut self, text: &str, selected: Range<usize>, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| {
             input.set_text(text, cx);
             input.update(cx, |e| {
-                e.select(vec![Selection::new(0, selected)]);
+                e.select(vec![Selection::new(selected.start, selected.end)]);
                 vec![]
             });
         });
@@ -99,6 +136,16 @@ impl Picker {
         self.items = items;
         self.empty = empty.to_owned().into();
         self.filter(cx);
+    }
+
+    /// What was typed.
+    pub fn text(&self, cx: &App) -> String {
+        self.input.read(cx).text()
+    }
+
+    /// What is shown when there is nothing on offer.
+    pub fn empty(&self) -> &str {
+        &self.empty
     }
 
     /// The labels on offer, best first.
@@ -119,6 +166,9 @@ impl Picker {
 
     fn filter(&mut self, cx: &mut Context<Self>) {
         let wanted = self.input.read(cx).text();
+        if self.address.is_some() {
+            return cx.emit(PickerEvent::Typed(wanted));
+        }
         let scored =
             self.items.iter().enumerate().filter_map(|(i, item)| Some((score(&item.label, &wanted)?, i)));
         let mut scored: Vec<_> = scored.collect();
@@ -143,6 +193,12 @@ impl Picker {
         let index = self.shown.get(self.selected).filter(|index| self.items[**index].is_editable);
         if let Some(index) = index {
             cx.emit(PickerEvent::Edited(*index));
+        }
+    }
+
+    fn complete(&mut self, cx: &mut Context<Self>) {
+        if let Some(index) = self.shown.get(self.selected).filter(|_| self.address.is_some()) {
+            cx.emit(PickerEvent::Completed(*index));
         }
     }
 
@@ -207,7 +263,17 @@ impl Render for Picker {
                 .cursor_pointer()
                 .when(at == self.selected, |row| row.bg(theme::selection()))
                 .hover(|row| row.bg(theme::hover()))
-                .child(div().min_w_0().overflow_hidden().whitespace_nowrap().child(item.label.clone()))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .children(item.icon.map(|(i, color)| icons::icon(i, theme::scaled(16.), color)))
+                        .child(
+                            div().min_w_0().overflow_hidden().whitespace_nowrap().child(item.label.clone()),
+                        ),
+                )
                 .child(
                     div()
                         .flex_none()
@@ -222,6 +288,7 @@ impl Render for Picker {
                 }))
         });
         let rows: Vec<_> = rows.collect();
+        let (title, hint) = self.address.clone().unzip();
         div()
             .key_context("Picker")
             .occlude()
@@ -230,6 +297,7 @@ impl Render for Picker {
             .on_action(cx.listener(|this, _: &NextPage, _, cx| this.step(ROWS as isize, false, cx)))
             .on_action(cx.listener(|this, _: &PreviousPage, _, cx| this.step(-(ROWS as isize), false, cx)))
             .on_action(cx.listener(|this, _: &Confirm, _, cx| this.confirm(cx)))
+            .on_action(cx.listener(|this, _: &Complete, _, cx| this.complete(cx)))
             .on_action(cx.listener(|this, _: &Edit, _, cx| this.edit(cx)))
             .on_action(cx.listener(|_, _: &Dismiss, _, cx| cx.emit(PickerEvent::Dismissed)))
             .w(px(640.))
@@ -242,11 +310,13 @@ impl Render for Picker {
             .border_color(theme::border())
             .rounded_lg()
             .shadow_lg()
+            .children(title.map(|text| div().px_2().child(text)))
             .child(field(&self.input))
             .when(rows.is_empty() && !self.empty.is_empty(), |list| {
                 list.child(div().px_2().text_color(theme::muted()).child(self.empty.clone()))
             })
             .children(rows)
+            .children(hint.map(|text| div().px_2().pt_1().text_color(theme::muted()).child(text)))
     }
 }
 

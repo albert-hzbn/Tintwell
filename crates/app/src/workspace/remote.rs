@@ -7,10 +7,7 @@ use std::{
 };
 
 use extension::Known;
-use futures::{
-    channel::oneshot,
-    future::{self, Either},
-};
+use futures::future::{self, Either};
 use gpui::{AppContext, AsyncWindowContext, Context, Task, WeakEntity, Window};
 
 use crate::{
@@ -18,8 +15,8 @@ use crate::{
     hosts::{self, Host, PasswordSource},
     picker::{Picker, PickerItem},
     problem::Severity,
-    ssh::{self, Connection, Opened, RemoteFile, SshError, folder_of, join},
-    tree::{Root, is_hidden},
+    ssh::{self, Connection, Opened, RemoteFile, SshError, folder_of},
+    tree::Root,
     viewer::{Far, Fetch},
     workspace::{NoticeAction, Picking, Place, TabId, Workspace, name},
     workspace::{
@@ -334,51 +331,10 @@ impl Workspace {
         self.browse(self.remote.folder.clone(), window, cx);
     }
 
-    /// Shows a folder of the host. Does nothing while working on this computer.
-    pub(crate) fn browse(&mut self, folder: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(connection) = self.remote.connection.clone() else { return };
-        let hint = format!("Open a file or folder on {}, now in {folder}", connection.host);
-        let view = cx.new(|cx| Picker::new(&hint, "Looking…", vec![], cx));
-        self.pick(view.clone(), Picking::RemoteFolder(folder.clone(), vec![]), window, cx);
-        let list = cx.background_spawn(async move { connection.list(&folder) });
-        cx.spawn(async move |this, cx| {
-            let list = list.await;
-            let _ = this.update(cx, |this, cx| match list {
-                Ok((folder, mut names)) => {
-                    names.retain(|n| this.shows_hidden_files() || !is_hidden(n));
-                    names.splice(0..0, [".".to_owned(), "../".to_owned()]);
-                    let item = |n: &String| match n.as_str() {
-                        "." => PickerItem::new("Open this folder", folder.clone()),
-                        _ => PickerItem::new(n.clone(), ""),
-                    };
-                    let items = names.iter().map(item).collect();
-                    if this.set_picking(&view, Picking::RemoteFolder(folder, names)) {
-                        view.update(cx, |v, cx| v.set_items(items, "Press Enter to open this path", cx));
-                    }
-                }
-                Err(error) => this.remote_error("Cannot show the folder", &error, cx),
-            });
-        })
-        .detach();
-    }
-
-    pub(crate) fn picked_in_folder(
-        &mut self,
-        folder: String,
-        name: Option<String>,
-        typed: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match name.as_deref() {
-            Some(".") => {
-                self.remote.folder = folder;
-                self.show_tree(window, cx);
-            }
-            Some(name) => self.open_remote(join(&folder, name), window, cx),
-            None if !typed.trim().is_empty() => self.open_remote(join(&folder, typed.trim()), window, cx),
-            None => {}
-        }
+    /// Works in a folder of the host from now on and shows its files.
+    pub(crate) fn work_in_remote(&mut self, folder: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.remote.folder = folder;
+        self.show_tree(window, cx);
     }
 
     pub(crate) fn go_to_remote_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -386,7 +342,7 @@ impl Workspace {
         let folder = self.remote.folder.clone();
         let hint = format!("Open a file in {folder} on {}", connection.host);
         let view = cx.new(|cx| Picker::new(&hint, "Looking for files…", vec![], cx));
-        self.pick(view.clone(), Picking::RemoteFolder(folder.clone(), vec![]), window, cx);
+        self.pick(view.clone(), Picking::RemoteFile(folder.clone(), vec![]), window, cx);
         let looking = folder.clone();
         let found = cx.background_spawn(async move { connection.files(&looking) });
         cx.spawn(async move |this, cx| {
@@ -394,7 +350,7 @@ impl Workspace {
             let _ = this.update(cx, |this, cx| match found {
                 Ok(files) => {
                     let items = files.iter().map(|f| PickerItem::new(f.clone(), "")).collect();
-                    if this.set_picking(&view, Picking::RemoteFolder(folder, files)) {
+                    if this.set_picking(&view, Picking::RemoteFile(folder, files)) {
                         view.update(cx, |v, cx| v.set_items(items, "Press Enter to open this path", cx));
                     }
                 }
@@ -503,15 +459,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<bool> {
-        let folder = if self.remote.folder.is_empty() { "~".into() } else { self.remote.folder.clone() };
-        let hint = format!("Save on {} as, in {folder} or with a full path", connection.host);
-        let (sender, receiver) = oneshot::channel();
-        let view = cx.new(|cx| Picker::new(&hint, "", vec![], cx));
-        self.pick(view, Picking::RemotePlace(sender), window, cx);
+        let chosen = self.ask_where_on_host(connection.clone(), window, cx);
         cx.spawn(async move |this, cx| {
             // Closing the list drops the sender.
-            let Ok(name) = receiver.await else { return false };
-            let path = join(&folder, name.trim());
+            let Ok(path) = chosen.await else { return false };
             let opened = cx.background_spawn(async move { connection.open(&path) }).await;
             let saving = this.update(cx, |this, cx| {
                 let file: RemoteFile = match opened {
@@ -554,6 +505,7 @@ impl Workspace {
             .on_action(cx.listener(Self::add_host))
             .on_action(cx.listener(|this, _: &EditHosts, window, cx| this.edit_hosts(None, window, cx)))
             .on_action(cx.listener(Self::browse_host))
+            .on_action(cx.listener(|this, _: &DownloadFile, window, cx| this.choose_download(window, cx)))
             .on_action(cx.listener(Self::disconnect))
     }
 }

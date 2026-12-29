@@ -37,7 +37,7 @@ keyboard. A file can be on screen only once.
 ## Folders
 
 File > Open Folder (`Ctrl+K Ctrl+O`) shows a folder's files beside the text; open tabs stay. While connected
-to an SSH host, it opens a folder there. `Ctrl+Shift+E` goes to the tree and back, and the arrow keys and
+to an SSH host, it opens a folder there, see [SSH](#ssh). `Ctrl+Shift+E` goes to the tree and back, and the arrow keys and
 Enter work in it. Go to File and new terminals use the opened folder too.
 
 The eye above the tree, or View > Hidden Files (`Ctrl+K H`), shows or hides files and folders whose names start with a
@@ -189,6 +189,16 @@ Remote > Connect to SSH Host offers the hosts in `~/.ssh/config` and takes other
 uses the system's `ssh` with its keys, agent and jump hosts. If logging in needs an answer, `ssh` asks in
 the terminal and the editor never sees it. From then on files, new texts and terminals belong to the host,
 until Remote > Disconnect.
+
+**Choosing a folder:** File > Open Folder and Remote > Browse Host (`Ctrl+Alt+B`) show an address, and below it the folders and
+files that are there. Go on typing and the list follows. Enter or a click goes into a folder, `Tab` completes the name,
+`../` goes up, and "Open this folder" shows it in the file tree. To go somewhere else, type or paste a whole address behind the
+old one: `//` starts again at the root and `~/` in your home folder. Saving a new text on a host works the same way.
+
+**Downloading:** right-click a file or folder in the tree and choose "Download…" (`Alt+Shift+D`), or choose one with Remote >
+Download from Host (`Ctrl+Alt+G`), and then a folder on this computer. A message shows how much has arrived and has a button to stop.
+Nothing is replaced: if the name is taken, the download gets another one. Links inside of a folder are left out, and the message says how
+many. Folders need `tar` on the host.
 
 All connections are in one file, `ssh.json` in the editor's data folder. Remote > Edit SSH Hosts (`Ctrl+Alt+H`) opens it, and
 "Edit" or `Ctrl+E` in the list for connecting opens it at that host. Remote > Add SSH Host (`Ctrl+Alt+A`) adds an example to

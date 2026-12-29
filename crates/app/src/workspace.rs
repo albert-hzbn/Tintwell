@@ -1,6 +1,7 @@
 //! The window: open files in tabs, and their status.
 
 mod actions;
+mod address;
 pub(crate) mod assistant;
 mod auto_save;
 pub(crate) mod extensions;
@@ -16,6 +17,7 @@ pub(crate) mod start;
 mod closing;
 mod copies;
 mod data;
+mod downloads;
 mod lists;
 mod notices;
 mod opening;
@@ -33,7 +35,6 @@ pub(crate) use notices::NoticeAction;
 
 use std::path::{Path, PathBuf};
 
-use futures::channel::oneshot;
 use gpui::{
     Action, App, Context, Entity, FocusHandle, Focusable, IntoElement, MouseButton, Render, Subscription,
     Window, div, prelude::*, px,
@@ -52,6 +53,7 @@ use crate::{
     tree::{Entry, Root},
     unsaved::Unsaved,
     viewer::Viewer,
+    workspace::address::Address,
     workspace::assistant::{Assistant, Chosen},
     workspace::extensions::{Extensions, Step, Viewed},
     workspace::find::FindBar,
@@ -159,10 +161,10 @@ pub(crate) enum Picking {
     Instruction,
     /// Saved hosts. The items after them add one, and open the file that they are in.
     Host(Vec<String>),
-    /// A folder on the host and names or paths in it.
-    RemoteFolder(String, Vec<String>),
-    /// Where to save a text on the host.
-    RemotePlace(oneshot::Sender<String>),
+    /// A folder on the host and the paths of files in it.
+    RemoteFile(String, Vec<String>),
+    /// Something on the host by its address.
+    Address(Box<Address>),
     /// The name of something in the tree.
     TreeName(Naming),
     /// Whether something in the tree should really go, and in which ways it can.

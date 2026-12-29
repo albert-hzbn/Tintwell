@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-use crate::ssh::{self, Connection, SshError};
+use crate::ssh::{self, Connection, Download, Downloaded, SshError};
 
 type Result<T> = std::result::Result<T, SshError>;
 
@@ -140,6 +140,18 @@ impl Root {
             }
         }
         Ok(to)
+    }
+
+    /// Downloads a file or folder of this host into a folder of this computer, where nothing is replaced.
+    pub(crate) fn download(&self, from: &Path, folder: &Path, download: &Download) -> Result<Downloaded> {
+        let Root::Remote(connection, _) = self else {
+            return Err(SshError::Failed("this is on this computer already".into()));
+        };
+        let free = || {
+            let taken = fs::read_dir(folder)?.flatten().map(|e| e.file_name().to_string_lossy().into_owned());
+            Ok(folder.join(free_name(&crate::workspace::name(from), &taken.collect::<Vec<_>>())))
+        };
+        connection.download(&text(from), folder, free, download)
     }
 
     fn receive(&self, source: &Root, from: &Path, is_folder: bool, to: &Path) -> Result<()> {

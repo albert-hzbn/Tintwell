@@ -77,6 +77,93 @@ fn new_files_folders_and_failures() {
     fs::remove_dir_all(folder).unwrap();
 }
 
+/// Downloads into a new folder beside the host's.
+fn download(connection: &Arc<Connection>, from: &Path, into: &Path) -> Result<Downloaded> {
+    let root = crate::tree::Root::Remote(connection.clone(), "/".into());
+    root.download(from, into, &Download::default())
+}
+
+#[test]
+fn downloads_of_files_are_exact_and_replace_nothing() {
+    let (folder, connection) = host("download");
+    let (from, into) = (folder.join("it's a \"$HOME\" *.bin"), folder.join("here"));
+    fs::create_dir(&into).unwrap();
+    // More than the pipes hold, and nothing like a text.
+    let content: Vec<u8> = (0..3_000_000u32).flat_map(|n| n.to_le_bytes()).collect();
+    fs::write(&from, &content).unwrap();
+    fs::set_permissions(&from, fs::Permissions::from_mode(0o755)).unwrap();
+    let first = download(&connection, &from, &into).unwrap();
+    assert_eq!(first.path, into.join(from.file_name().unwrap()));
+    assert!(fs::read(&first.path).unwrap() == content);
+    assert_eq!(fs::metadata(&first.path).unwrap().permissions().mode() & 0o100, 0o100);
+    fs::write(&first.path, "mine").unwrap();
+    let second = download(&connection, &from, &into).unwrap();
+    assert!(second.path != first.path && fs::read(second.path).unwrap() == content);
+    assert_eq!(fs::read(first.path).unwrap(), b"mine");
+    fs::write(folder.join("empty"), "").unwrap();
+    assert_eq!(fs::read(download(&connection, &folder.join("empty"), &into).unwrap().path).unwrap(), b"");
+
+    assert!(matches!(download(&connection, &folder.join("missing"), &into), Err(SshError::Failed(_))));
+    let away = Arc::new(Connection::new(&connection.program, Host::typed("unknown"), None).unwrap());
+    let error = download(&away, &from, &into).unwrap_err();
+    assert!(error.to_string().contains("Could not resolve"), "{error}");
+    assert_eq!(fs::read_dir(&into).unwrap().count(), 3, "no parts stay");
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn downloads_of_folders_have_everything_but_links() {
+    let (folder, connection) = host("download-folder");
+    let (from, into) = (folder.join("run 1"), folder.join("here"));
+    let deep = "a long name for a folder/".repeat(8);
+    fs::create_dir_all(from.join(&deep)).unwrap();
+    fs::create_dir_all(from.join("empty")).unwrap();
+    fs::create_dir(&into).unwrap();
+    fs::write(from.join(&deep).join("OUTCAR"), "deep").unwrap();
+    fs::write(from.join(".hidden"), "dot").unwrap();
+    fs::hard_link(from.join(".hidden"), from.join("same")).unwrap();
+    // Around in a circle.
+    std::os::unix::fs::symlink(&from, from.join("empty/loop")).unwrap();
+    let done = download(&connection, &from, &into).unwrap();
+    assert_eq!((done.path.clone(), done.links, done.problem), (into.join("run 1"), 1, None));
+    assert_eq!(fs::read_to_string(done.path.join(&deep).join("OUTCAR")).unwrap(), "deep");
+    assert_eq!(fs::read_to_string(done.path.join(".hidden")).unwrap(), "dot");
+    assert_eq!(fs::read_to_string(done.path.join("same")).unwrap(), "dot");
+    assert_eq!(fs::read_dir(done.path.join("empty")).unwrap().count(), 0);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_stopped_download_leaves_nothing() {
+    let (folder, connection) = host("download-stop");
+    let into = folder.join("here");
+    fs::create_dir(&into).unwrap();
+    // The host never says anything.
+    let silent = Arc::new(Connection::new(&connection.program, Host::typed("touch"), None).unwrap());
+    let running = Arc::new(Download::default());
+    let root = crate::tree::Root::Remote(silent, "/".into());
+    let (to, seen) = (into.clone(), running.clone());
+    let work = thread::spawn(move || root.download(Path::new("/etc/hosts"), &to, &seen));
+    thread::sleep(Duration::from_millis(100));
+    running.stop();
+    assert!(work.join().unwrap().is_err());
+    assert_eq!(fs::read_dir(&into).unwrap().count(), 0);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn links_to_folders_can_be_looked_into() {
+    let (folder, connection) = host("links");
+    fs::create_dir(folder.join("real")).unwrap();
+    fs::write(folder.join("file"), "").unwrap();
+    std::os::unix::fs::symlink(folder.join("real"), folder.join("link")).unwrap();
+    std::os::unix::fs::symlink("/no/such/thing", folder.join("lost")).unwrap();
+    let (_, names) = connection.look_into(folder.to_str().unwrap()).unwrap();
+    assert_eq!(names, ["link/", "real/", "file", "lost"]);
+    assert!(connection.look_into("/no/such/folder").is_err());
+    fs::remove_dir_all(folder).unwrap();
+}
+
 #[test]
 fn an_interrupted_save_changes_nothing() {
     let (folder, connection) = host("broken");

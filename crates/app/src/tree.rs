@@ -37,6 +37,7 @@ actions!(
         OpenBeside,
         OpenInTerminal,
         RevealEntry,
+        DownloadEntry,
         CopyEntryPath,
         CopyEntryRelativePath,
         Rename,
@@ -78,6 +79,8 @@ pub enum Wish {
     OpenBeside,
     OpenInTerminal,
     Reveal,
+    /// Copy it from the host to a folder of this computer.
+    Download,
     Cut,
     Copy,
     Paste,
@@ -212,6 +215,8 @@ impl FileTree {
             selected.is_some_and(|entry| !entry.is_folder)
         } else if action.is::<RevealEntry>() {
             self.is_local()
+        } else if action.is::<DownloadEntry>() {
+            matches!(self.root, Some(Root::Remote(..)))
         } else if action.is::<Cut>()
             || action.is::<Copy>()
             || action.is::<Rename>()
@@ -525,7 +530,7 @@ impl Render for FileTree {
             NewFileHere => NewFile, NewFolderHere => NewFolder, OpenBeside => OpenBeside,
             OpenInTerminal => OpenInTerminal, RevealEntry => Reveal, Cut => Cut, Copy => Copy, Paste => Paste,
             CopyEntryPath => CopyPath, CopyEntryRelativePath => CopyRelativePath, Rename => Rename,
-            DeleteEntry => Delete,
+            DeleteEntry => Delete, DownloadEntry => Download,
         }
         root.track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &CollapseAll, _, cx| this.collapse_all(cx)))

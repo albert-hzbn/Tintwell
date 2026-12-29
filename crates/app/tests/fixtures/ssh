@@ -6,6 +6,7 @@
 control=
 batch=
 socket=
+# A host "slow" never ends a download.
 while [ $# -gt 0 ]; do
     case $1 in
         -o)
@@ -55,11 +56,14 @@ if [ -n "$locked" ]; then
     [ "$code" = 123456 ] || exit 255
     : >"${host#locked:}"
 fi
-[ "$host" = touch ] && sleep 60
+[ "$host" = touch ] && exec sleep 60
 [ "$host" = unknown ] && { echo "ssh: Could not resolve hostname unknown" >&2; exit 255; }
 echo "Welcome to $host"
 if [ "$host" = cut ]; then
     head -c 5 | sh -c "$command"
+elif [ "$host" = slow ] && case $command in *"wc -c <"*) ;; *) false ;; esac; then
+    sh -c "$command"
+    exec sleep 60
 elif [ -n "$command" ]; then
     exec sh -c "$command"
 else

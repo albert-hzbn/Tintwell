@@ -4,11 +4,13 @@
 
 pub(crate) mod changes;
 mod config;
+mod download;
 mod files;
 mod paths;
 mod session;
 
 pub use config::{known_host, known_hosts};
+pub(crate) use download::{Download, Downloaded};
 use files::text_of;
 pub(crate) use files::{ABSENT, cksum};
 pub use files::{Opened, RemoteFile};
@@ -18,7 +20,7 @@ use std::{
     fmt, fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     sync::{
         Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -332,23 +334,7 @@ impl Connection {
             let _ = writer.join();
         }
         if !output.status.success() {
-            let errors = String::from_utf8_lossy(&output.stderr).into_owned();
-            // ssh itself fails with 255. Other codes come from the script. Unless the host cannot be
-            // reached, the user may be able to help: there are many ways to log in.
-            let unreachable = [
-                "Could not resolve",
-                "Connection refused",
-                "No route to host",
-                "Network is unreachable",
-                "Connection timed out",
-                "Bad configuration",
-                "Bad owner",
-            ];
-            if output.status.code() == Some(255) && !unreachable.iter().any(|u| errors.contains(u)) {
-                return Err(SshError::NeedsLogin);
-            }
-            let last = errors.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("the command failed");
-            return Err(SshError::Failed(last.trim().to_owned()));
+            return Err(failure(output.status, &String::from_utf8_lossy(&output.stderr)));
         }
         self.keep();
         let marker = format!("{MARKER}\n");
@@ -356,6 +342,26 @@ impl Connection {
         let start = start.ok_or_else(|| SshError::Failed("the host gave no answer".into()))?;
         Ok(output.stdout[start + marker.len()..].to_vec())
     }
+}
+
+/// Why a command failed, from its code and what it wrote about that.
+fn failure(status: ExitStatus, errors: &str) -> SshError {
+    // ssh itself fails with 255. Other codes come from the script. Unless the host cannot be
+    // reached, the user may be able to help: there are many ways to log in.
+    let unreachable = [
+        "Could not resolve",
+        "Connection refused",
+        "No route to host",
+        "Network is unreachable",
+        "Connection timed out",
+        "Bad configuration",
+        "Bad owner",
+    ];
+    if status.code() == Some(255) && !unreachable.iter().any(|u| errors.contains(u)) {
+        return SshError::NeedsLogin;
+    }
+    let last = errors.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("the command failed");
+    SshError::Failed(last.trim().to_owned())
 }
 
 /// Runs a script in `sh`, whatever the user's own shell is.
