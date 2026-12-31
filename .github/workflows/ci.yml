@@ -2,6 +2,10 @@ name: CI
 on: [push, pull_request]
 permissions:
   contents: read
+# Nothing is built twice there, so what makes the next build faster would only take time and space.
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
 jobs:
   test:
     strategy:
@@ -11,6 +15,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
+      # Keeps the built libraries for the next run.
+      - uses: Swatinem/rust-cache@v2
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libwayland-dev libxcb1-dev libfontconfig-dev libfreetype-dev mesa-vulkan-drivers fonts-dejavu-core
       - run: cargo fmt --all --check
@@ -28,6 +34,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      # Keeps the built libraries for the next run.
+      - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libwayland-dev libxcb1-dev libfontconfig-dev libfreetype-dev mesa-vulkan-drivers fonts-dejavu-core libsymspg-dev
       - run: tools/extensions/atomforge.sh target/debug
       # One test opens the manual in the PDF Reader.
@@ -50,4 +58,6 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
+      # Keeps the built libraries for the next run.
+      - uses: Swatinem/rust-cache@v2
       - run: cargo test -p text -p editor -p syntax -p extension

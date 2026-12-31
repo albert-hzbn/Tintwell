@@ -9,10 +9,15 @@ folder=$profile
 [ "$profile" = dev ] && folder=debug
 target=${CARGO_TARGET_DIR:-target}/$folder
 
-cargo build --profile "$profile" -p app
+# All in one go: they are built side by side, and libraries that they share only once, as each package alone
+# asks for other features of them.
+set -- -p app
+for source in extensions/*/; do
+	set -- "$@" -p "$(basename "$source")"
+done
+cargo build --profile "$profile" "$@" --bins
 for source in extensions/*/; do
 	id=$(basename "$source")
-	cargo build --profile "$profile" -p "$id"
 	to=$target/extensions/$id
 	rm -rf "$to"
 	mkdir -p "$to"

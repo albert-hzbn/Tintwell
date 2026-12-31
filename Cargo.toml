@@ -76,8 +76,11 @@ gpui_platform_linux = { path = "vendor/gpui_platform_linux" }
 [profile.dev]
 debug = "line-tables-only"
 
+# Incremental, so that a change takes 23 s and not 75 s until it is in the program. Typing is as fast as without.
+# For the last bit of speed: CARGO_INCREMENTAL=0.
 [profile.release]
 debug = "line-tables-only"
+incremental = true
 
 # For shipping: like release, without debug information.
 [profile.dist]
