@@ -7,11 +7,26 @@ pub fn options(all: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 pub fn range(from: f64, to: f64, step: f64, unit: &str, good: (f64, f64)) -> Control {
-    Control::Number(Range { from, to, step, is_power: false, unit: unit.into(), good: Some(good) })
+    Control::Number(Range { from, to, step, unit: unit.into(), good: Some(good), ..Default::default() })
 }
 
 pub fn powers(from: f64, to: f64, step: f64, unit: &str, good: (f64, f64)) -> Control {
-    Control::Number(Range { from, to, step, is_power: true, unit: unit.into(), good: Some(good) })
+    let unit = unit.into();
+    Control::Number(Range { from, to, step, is_power: true, unit, good: Some(good), ..Default::default() })
+}
+
+/// Says what the ends of a slider mean.
+pub fn between(left: &str, control: Control, right: &str) -> Control {
+    match control {
+        Control::Number(range) => Control::Number(Range { ends: Some((left.into(), right.into())), ..range }),
+        other => other,
+    }
+}
+
+/// How dense the k-points are, as their distance in 1/Å. `usual` is the suggested one.
+pub fn spacing(usual: f64) -> Control {
+    let control = range(0.8, 0.08, 0.02, "1/Å", (usual * 0.7, usual * 1.1));
+    between("faster", control, "more exact")
 }
 
 /// Adds the value that is set if it is none of the usual ones, so that the form does not hide it.
@@ -47,6 +62,10 @@ pub fn shown(field: &Field) -> String {
                 // What is in brackets explains the name, and would be too long here.
                 name.split(" (").next().unwrap_or(name).to_owned()
             })
+        }
+        Control::Cards(cards) => {
+            let card = cards.iter().find(|card| card.value == field.value);
+            card.map_or(&field.value, |card| &card.name).clone()
         }
         Control::Number(range) if !range.unit.is_empty() => format!("{} {}", field.value, range.unit),
         Control::Number(_) | Control::Words => field.value.clone(),

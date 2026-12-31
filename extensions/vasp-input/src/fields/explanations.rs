@@ -6,11 +6,7 @@ use calculation::{
 };
 use extension::form::Details;
 
-use super::{
-    algorithm,
-    effort::{meters, sizes},
-    is_near, precision,
-};
+use super::{algorithm, effort::sizes, is_near, precision};
 use crate::settings::{Setup, moments};
 
 pub fn details(setup: &Setup, id: &str) -> Details {
@@ -45,7 +41,7 @@ pub fn details(setup: &Setup, id: &str) -> Details {
             draw::cutoff(setup.cutoff()),
         ),
         "spacing" => (
-            "K-point spacing",
+            "K-point grid",
             &[
                 "Electrons in a crystal are waves that go on from cell to cell. Each k-point is one direction and \
                  length of such a wave. All of them together fill the Brillouin zone, and VASP takes the average \
@@ -353,6 +349,5 @@ pub fn details(setup: &Setup, id: &str) -> Details {
         pictures: shown.pictures,
         stays: shown.stays,
         caption: shown.caption,
-        meters: meters(setup),
     }
 }

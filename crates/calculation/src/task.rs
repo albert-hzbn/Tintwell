@@ -1,5 +1,9 @@
 //! What a calculation is for, and how good it should be.
 
+use extension::form::{Card, Control};
+
+use crate::draw;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Task {
     Relax,
@@ -18,6 +22,25 @@ pub const TASKS: [(Task, &str, &str); 6] = [
     (Task::Bands, "bands", "Band structure"),
     (Task::Heat, "md", "Molecular dynamics"),
 ];
+
+/// The tasks to choose from, each with a small picture and what one gets from it.
+pub fn cards() -> Control {
+    let card = |(task, id, name): (Task, &str, &str)| Card {
+        value: id.into(),
+        name: name.into(),
+        hint: match task {
+            Task::Relax => "Where the atoms rest",
+            Task::Cell => "And the size of the cell",
+            Task::Energy => "Nothing moves",
+            Task::Dos => "Levels at each energy",
+            Task::Bands => "The gap, and its kind",
+            Task::Heat => "Atoms at a temperature",
+        }
+        .into(),
+        picture: draw::icon(task),
+    };
+    Control::Cards(TASKS.map(card).into())
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Quality {

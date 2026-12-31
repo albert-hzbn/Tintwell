@@ -126,7 +126,7 @@ fn a_structure_replaces_the_example() {
         (field(&form, "task").value.as_str(), field(&form, "filling").value.as_str()),
         ("energy", "cold")
     );
-    assert!(!desk.text().contains("example") && form.about.contains("Cu"), "{}", desk.text());
+    assert!(!desk.text().contains("example") && form.title == "Cu", "{}", desk.text());
 
     // Settings of the user do not follow.
     let mut desk = Desk::new("choose-own", &[("NiO.cif", NICKEL), ("POSCAR", COPPER)]);
@@ -143,7 +143,7 @@ fn own_inputs_only_change_where_they_should() {
     desk.texts.push(("pw.in".into(), own.into()));
     let form = desk.ask("", None);
     assert!(form.files.is_empty(), "it was not asked to change anything");
-    assert!(form.about.contains("Si2") || form.about.contains("Si"), "{}", form.about);
+    assert!(form.title.contains("Si"), "{}", form.title);
     assert!(!field(&form, "conv_thr").is_set && field(&form, "ecutwfc").is_set);
     assert_eq!(field(&form, "own-points").value, "own");
     desk.set("ecutwfc", "45");
@@ -276,6 +276,7 @@ fn every_field_has_its_picture() {
                 let values = match &field.control {
                     Control::Switch => vec!["on".into(), "off".into()],
                     Control::Choice(all) => all.iter().map(|(value, _)| value.clone()).collect(),
+                    Control::Cards(all) => all.iter().map(|card| card.value.clone()).collect(),
                     Control::Number(range) => vec![written(range.from), written(range.to)],
                     Control::Words => vec![field.value.clone()],
                 };

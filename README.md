@@ -123,8 +123,10 @@ file that one of them can show offers to add it. So far there are ten:
   as POSCAR open as text, and "Open Preview" shows them. Files with several steps play like a video.
 - **VASP Input** writes INCAR and KPOINTS. Open one of them and click "Edit with Pictures" at the lower right, or start
   with File > New from Extension (`Ctrl+K Ctrl+N`) in a folder with a POSCAR, or with a CIF or XYZ file to make one from.
-  Choose what to calculate and how exact it should be; everything else follows and stays folded until you open it or click
-  "Show all settings". What does not fit the structure is listed at the top, with a button that sets a better value. Each
+  Pick a task from the cards and how exact it should be; everything else follows. The settings that matter most are open, and
+  the others are under "More settings". The bars at the top show how accuracy, time and memory change with each choice. What does
+  not fit the structure is listed below them, with a button that sets a better value; a click on "to check" hides that list.
+  To find a setting, type its name or tag, such as `ENCUT`, after `/` or `Ctrl+F`. Each
   setting has a picture of what it does and a green range of usual values. The files are open beside it, can be changed
   by hand, and are saved with `Ctrl+S`. The suggestions are a start and not a check of results.
 - **Quantum ESPRESSO Input** does the same for `pw.x`, in one file such as `pw.in`. It takes the structure from a CIF, POSCAR

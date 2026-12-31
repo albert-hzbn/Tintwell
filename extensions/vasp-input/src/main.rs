@@ -410,6 +410,7 @@ mod tests {
                     let values = match &field.control {
                         Control::Switch => vec!["on".into(), "off".into()],
                         Control::Choice(all) => all.iter().map(|(value, _)| value.clone()).collect(),
+                        Control::Cards(all) => all.iter().map(|card| card.value.clone()).collect(),
                         Control::Number(range) => {
                             vec![written(range.from), written(range.to)]
                         }

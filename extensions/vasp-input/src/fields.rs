@@ -13,7 +13,7 @@ pub use groups::groups;
 use problems::{fix, notes};
 
 use calculation::{
-    controls::{self as shared, counted, written},
+    controls::{self as shared, written},
     points::Points,
     task::Quality,
 };
@@ -83,12 +83,14 @@ pub fn form(setup: &Setup, chosen: &str, wrong: Option<Wrong>) -> Form {
     let is_there = groups.iter().flat_map(|group| &group.fields).any(|field| field.id == chosen);
     let chosen = if is_there { chosen } else { "task" };
     let crystal = &setup.crystal;
-    let about = match crystal.is_example {
-        true => "INCAR and KPOINTS, without a structure yet".to_owned(),
-        false => format!("INCAR and KPOINTS for {}, {}", crystal.formula(), counted(crystal.atoms())),
+    let (title, about) = match crystal.is_example {
+        true => ("No structure yet".into(), "INCAR and KPOINTS, with silicon as an example".into()),
+        false => (crystal.formula(), format!("{} · INCAR and KPOINTS", crystal.about())),
     };
     Form {
+        title,
         about,
+        meters: effort::meters(setup),
         groups,
         chosen: chosen.into(),
         details: details(setup, chosen),

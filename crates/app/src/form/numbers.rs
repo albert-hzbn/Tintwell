@@ -38,6 +38,18 @@ pub(super) fn value_at(range: &Range, part: f32) -> f64 {
     }
 }
 
+/// The part that is usually right in words, from one step of the slider to another. Nothing if that is all of it.
+pub(super) fn usual(range: &Range) -> Option<String> {
+    let (low, high) = range.good.map(|(a, b)| (a.min(b), a.max(b)))?;
+    if low <= range.from.min(range.to) && high >= range.from.max(range.to) {
+        return None;
+    }
+    let step = range.step;
+    let inside = (((low / step - 1e-6).ceil()) * step, ((high / step + 1e-6).floor()) * step);
+    let (low, high) = if range.is_power || inside.0 > inside.1 { (low, high) } else { inside };
+    Some(if low == high { written(low) } else { format!("{} to {}", written(low), written(high)) })
+}
+
 pub(super) fn next_value(range: &Range, value: f64, by: f64) -> f64 {
     let by = by * (range.to - range.from).signum();
     let (low, high) = (range.from.min(range.to), range.from.max(range.to));
@@ -52,6 +64,17 @@ pub fn number(text: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_usual_part_is_told_in_steps() {
+        let range = |from, to, step, good| Range { from, to, step, good: Some(good), ..Default::default() };
+        assert_eq!(usual(&range(20., 150., 5., (47., 75.2))).as_deref(), Some("50 to 75"));
+        assert_eq!(usual(&range(-100., 500., 10., (0., 0.))).as_deref(), Some("0"));
+        assert_eq!(usual(&range(-0.1, -0.005, 0.005, (-0.03, -0.01))).as_deref(), Some("-0.03 to -0.01"));
+        assert_eq!(usual(&range(-1., 1., 0.1, (-1., 1.))), None);
+        let limit = Range { is_power: true, ..range(1e-2, 1e-9, 1., (1e-5, 1e-7)) };
+        assert_eq!(usual(&limit).as_deref(), Some("1E-07 to 1E-05"));
+    }
 
     #[test]
     fn sliders_have_steps() {

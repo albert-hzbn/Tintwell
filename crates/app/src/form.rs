@@ -1,7 +1,9 @@
-//! Shows the form of an extension: its fields on the left, and what the chosen one does on the right.
+//! Shows the form of an extension: its fields, and what the chosen one does beside or below them.
 
+mod controls;
 pub(crate) mod drawing;
 mod folding;
+mod head;
 mod numbers;
 
 use folding::Row;
@@ -10,15 +12,22 @@ use numbers::{next_value, value_at, written};
 
 use std::{collections::HashMap, time::Duration};
 
-use extension::form::{Control, Field, Fill, Form};
+use extension::form::{Control, Field, Fill, Form, Group};
 use gpui::{
     App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, MouseButton,
-    MouseMoveEvent, Pixels, Render, ScrollHandle, Task, Window, actions, div, prelude::*, relative,
+    MouseMoveEvent, Pixels, Render, ScrollHandle, Subscription, Task, Window, actions, canvas, div,
+    prelude::*, px, relative,
 };
 
-use crate::{editor_view::EditorView, theme};
+use crate::{
+    editor_view::{EditorEvent, EditorView},
+    theme,
+};
 
-actions!(form, [Next, Previous, More, Less, Type, Accept, Cancel]);
+actions!(form, [Next, Previous, More, Less, Type, Accept, Cancel, Find]);
+
+/// Below this width, the explanation is below the fields.
+const NARROW: f32 = 760.;
 
 pub fn bind_keys(cx: &mut App) {
     for (keys, action) in [
@@ -30,6 +39,8 @@ pub fn bind_keys(cx: &mut App) {
         ("left", Box::new(Less)),
         ("enter", Box::new(Type)),
         ("space", Box::new(Type)),
+        ("/", Box::new(Find)),
+        ("secondary-f", Box::new(Find)),
     ] {
         crate::bind(cx, keys, action, "Form");
     }
@@ -62,6 +73,14 @@ pub struct FormView {
     /// Where the slider of each field is.
     sliders: Vec<(String, Bounds<Pixels>)>,
     scroll: ScrollHandle,
+    /// What is typed to find a setting, and its words in small letters.
+    search: Entity<EditorView>,
+    sought: String,
+    _changes: Subscription,
+    /// Whether the list of problems is closed.
+    hides_checks: bool,
+    /// How wide the form was when it was drawn last.
+    width: Pixels,
     picture: usize,
     clock: Option<Task<()>>,
 }
@@ -75,7 +94,13 @@ impl Focusable for FormView {
 }
 
 impl FormView {
-    pub fn new(focus: FocusHandle, _: &mut Context<Self>) -> FormView {
+    pub fn new(focus: FocusHandle, cx: &mut Context<Self>) -> FormView {
+        let search = cx.new(|cx| EditorView::single_line("Find a setting", cx));
+        let changes = cx.subscribe(&search, |this, _, event, cx| {
+            if matches!(event, EditorEvent::Changed) {
+                this.seek(cx);
+            }
+        });
         FormView {
             form: Form::default(),
             focus,
@@ -87,6 +112,11 @@ impl FormView {
             held: None,
             sliders: vec![],
             scroll: ScrollHandle::new(),
+            search,
+            sought: String::new(),
+            _changes: changes,
+            hides_checks: false,
+            width: px(0.),
             picture: 0,
             clock: None,
         }
@@ -187,8 +217,11 @@ impl FormView {
     }
 
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
-        let ids: Vec<_> =
-            self.form.groups.iter().flat_map(|g| &g.fields).map(|field| field.id.clone()).collect();
+        let is_shown = |group: &Group, field: &Field| self.is_sought(field, &group.name);
+        let ids = self.form.groups.iter().flat_map(|group| {
+            group.fields.iter().filter(move |field| is_shown(group, field)).map(|field| field.id.clone())
+        });
+        let ids: Vec<_> = ids.collect();
         let at = ids.iter().position(|id| *id == self.chosen).unwrap_or(0);
         if let Some(id) = ids.get(at.saturating_add_signed(by)) {
             let id = id.clone();
@@ -203,14 +236,18 @@ impl FormView {
         row.into_iter().for_each(|row| self.scroll.scroll_to_item(row));
     }
 
-    /// The next or previous value of the chosen field.
-    fn adjust(&mut self, by: isize, cx: &mut Context<Self>) {
-        let Some(field) = self.field(&self.chosen).cloned() else { return };
+    /// The next or previous value of a field.
+    fn adjust(&mut self, id: &str, by: isize, cx: &mut Context<Self>) {
+        let Some(field) = self.field(id).cloned() else { return };
         let value = match &field.control {
             Control::Switch => if by > 0 { "on" } else { "off" }.to_owned(),
             Control::Choice(options) => {
                 let at = options.iter().position(|(value, _)| *value == field.value).unwrap_or(0);
                 options[at.saturating_add_signed(by).min(options.len() - 1)].0.clone()
+            }
+            Control::Cards(cards) => {
+                let at = cards.iter().position(|card| card.value == field.value).unwrap_or(0);
+                cards[at.saturating_add_signed(by).min(cards.len() - 1)].value.clone()
             }
             Control::Number(range) => {
                 written(next_value(range, number(&field.value).unwrap_or(range.from), by as f64))
@@ -228,7 +265,7 @@ impl FormView {
             Control::Switch => {
                 self.set(id, if field.value == "on" { "off" } else { "on" }, false, cx);
             }
-            Control::Choice(_) => {}
+            Control::Choice(_) | Control::Cards(_) => {}
             Control::Number(_) | Control::Words => {
                 let input = cx.new(|cx| EditorView::single_line("", cx));
                 input.update(cx, |input, cx| input.set_text(&field.value, cx));
@@ -245,11 +282,21 @@ impl FormView {
             let text = input.read(cx).text().trim().to_owned();
             window.focus(&self.focus, cx);
             self.set(&id, text, false, cx);
+        } else if !self.sought.is_empty() {
+            // The first that was found.
+            let found = self.rows().into_iter().find_map(|row| match row {
+                Row::Field(field) => Some(field.id.clone()),
+                _ => None,
+            });
+            window.focus(&self.focus, cx);
+            found.into_iter().for_each(|id| self.choose(&id, cx));
         }
     }
 
     fn cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
-        self.input = None;
+        if self.input.take().is_none() {
+            self.end_search(cx);
+        }
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -274,7 +321,7 @@ impl FormView {
 }
 
 impl Render for FormView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.clock.is_none() {
             self.wait_for_next_picture(cx);
         }
@@ -282,16 +329,14 @@ impl Render for FormView {
             Row::Checks => self.render_checks(cx),
             Row::Group(group) => self.render_group(group, cx),
             Row::Field(field) => self.render_field(field, cx),
+            Row::More => self.render_more(cx),
+            Row::Nothing => self.render_nothing(),
         });
         let rows: Vec<_> = rows.collect();
-        let about = div().flex_1().min_w_0().text_color(theme::muted()).child(self.form.about.clone());
-        let about = div().px_2().flex().gap_2().child(about).children(self.render_fold_all(cx));
         let list = div()
             .id("fields")
-            .w(relative(0.5))
-            .max_w(theme::scaled(520.))
-            .flex_none()
-            .h_full()
+            .min_w_0()
+            .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .p_2()
@@ -299,9 +344,33 @@ impl Render for FormView {
             .flex_col()
             .gap_1()
             .children(rows);
-        let row = div().flex_1().min_h_0().flex().child(list).child(self.render_details());
+        let is_narrow = self.width < theme::scaled(NARROW);
+        let body = div().relative().flex_1().min_h_0().flex();
+        let body = match is_narrow {
+            true => body.flex_col().child(list.flex_1()),
+            false => body.child(list.w(relative(0.55)).max_w(theme::scaled(640.)).flex_none().h_full()),
+        };
+        let view = cx.entity();
+        let measure = canvas(
+            move |bounds, _, cx| {
+                let width = bounds.size.width;
+                if view.read(cx).width != width {
+                    // Not while it is being drawn.
+                    cx.defer(move |cx| {
+                        view.update(cx, |view, cx| {
+                            view.width = width;
+                            cx.notify();
+                        });
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        );
+        let body = body.child(self.render_details(is_narrow)).child(measure.absolute().size_full());
+        // The keys for the fields are letters while something is typed.
+        let is_typing = self.input.is_some() || self.search.focus_handle(cx).is_focused(window);
         div()
-            .key_context("Form")
+            .key_context(if is_typing { "FormTyping" } else { "Form" })
             .track_focus(&self.focus)
             .size_full()
             .flex()
@@ -309,14 +378,15 @@ impl Render for FormView {
             .cursor_default()
             .on_action(cx.listener(|this, _: &Next, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &Previous, _, cx| this.step(-1, cx)))
-            .on_action(cx.listener(|this, _: &More, _, cx| this.adjust(1, cx)))
-            .on_action(cx.listener(|this, _: &Less, _, cx| this.adjust(-1, cx)))
+            .on_action(cx.listener(|this, _: &More, _, cx| this.adjust(&this.chosen.clone(), 1, cx)))
+            .on_action(cx.listener(|this, _: &Less, _, cx| this.adjust(&this.chosen.clone(), -1, cx)))
             .on_action(cx.listener(|this, _: &Type, window, cx| {
                 let chosen = this.chosen.clone();
                 this.start_typing(&chosen, window, cx);
             }))
             .on_action(cx.listener(Self::accept))
             .on_action(cx.listener(Self::cancel))
+            .on_action(cx.listener(Self::find))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                 let Some((id, _)) = this.held.clone() else { return };
                 match event.pressed_button {
@@ -326,7 +396,7 @@ impl Render for FormView {
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.let_go(cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.let_go(cx)))
-            .child(div().flex_none().py_1().border_b_1().border_color(theme::border()).child(about))
-            .child(row)
+            .children(self.render_head(cx))
+            .child(body)
     }
 }

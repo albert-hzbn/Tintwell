@@ -32,10 +32,12 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/editor_view/wrapping.rs`: Rows of long lines, which go on below when words are wrapped.
 - `src/editor_view.rs`: Draws an `Editor` and turns input into commands.
 - `src/file.rs`: Reading and saving files without losing anything.
-- `src/form/drawing.rs`: How fields, pictures and explanations look.
-- `src/form/folding.rs`: Which groups are open, and the list of what has to be checked above them.
+- `src/form/controls.rs`: How the fields of a form look: cards, choices, sliders, switches and words.
+- `src/form/drawing.rs`: How pictures and explanations look.
+- `src/form/folding.rs`: Which groups and fields are shown, and the list of what has to be checked above them.
+- `src/form/head.rs`: What is above the fields of a form: what it is for, how good it gets, what is wrong, and the search.
 - `src/form/numbers.rs`: Values and their places on sliders.
-- `src/form.rs`: Shows the form of an extension: its fields on the left, and what the chosen one does on the right.
+- `src/form.rs`: Shows the form of an extension: its fields, and what the chosen one does beside or below them.
 - `src/git/lines.rs`: Which lines differ between two texts, and both texts in one.
 - `src/git/tests.rs`: Repositories that are made for the test, read with the real `git`.
 - `src/git.rs`: What Git knows about a folder: its branch, which files have changed, and how they were in the last commit.
@@ -176,6 +178,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/controls.rs`: Building the controls of a form, and writing their numbers.
 - `src/crystal.rs`: What a structure says about the calculation, and its reciprocal lattice.
 - `src/draw/electrons.rs`: Pictures for how the electrons are worked out.
+- `src/draw/icons.rs`: Small pictures for the tasks, which are simple enough to be known at a glance.
 - `src/draw/levels.rs`: Pictures for how levels are filled, and for the physics.
 - `src/draw/motion.rs`: Pictures for how atoms move.
 - `src/draw/results.rs`: Pictures for the tasks, and for what is written.

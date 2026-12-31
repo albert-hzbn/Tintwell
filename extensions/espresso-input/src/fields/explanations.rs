@@ -6,11 +6,7 @@ use calculation::{
 };
 use extension::form::Details;
 
-use super::{
-    attraction,
-    effort::{meters, sizes},
-    index_of,
-};
+use super::{attraction, effort::sizes, index_of};
 use crate::settings::{FORCE, RY, Setup, TIME};
 
 /// Keeps a picture, but says something else below it.
@@ -83,7 +79,7 @@ pub fn details(setup: &Setup, id: &str) -> Details {
             draw::smooth(),
         ),
         "spacing" => (
-            "K-point spacing",
+            "K-point grid",
             &[
                 "Electrons in a crystal are waves that go on from cell to cell. Each k-point is one direction and \
                  length of such a wave. All of them together fill the Brillouin zone, and pw.x takes the average \
@@ -390,6 +386,5 @@ pub fn details(setup: &Setup, id: &str) -> Details {
         pictures: shown.pictures,
         stays: shown.stays,
         caption: shown.caption,
-        meters: meters(setup),
     }
 }

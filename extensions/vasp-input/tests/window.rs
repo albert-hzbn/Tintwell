@@ -127,6 +127,58 @@ fn changes_by_hand_show_in_the_form() {
     t.wait("the form", |t| value(t, "task").as_deref() == Some("energy"));
 }
 
+#[test]
+fn a_setting_is_found_by_typing() {
+    let mut t = start("find");
+    let view = form(&mut t);
+    let chosen = |t: &mut Test| t.cx.update(|cx| view.read(cx).form().chosen.clone());
+    // Spaces, arrows and digits belong to the text here, not to the fields.
+    let before = text(&mut t, "INCAR");
+    t.keys("/");
+    t.type_text("max ionic");
+    t.draw();
+    t.screenshot();
+    t.keys("left right enter");
+    wait(&mut t);
+    assert_eq!(chosen(&mut t), "NSW");
+    assert_eq!(text(&mut t, "INCAR"), before, "looking changes nothing");
+    t.keys("right");
+    wait(&mut t);
+    assert!(text(&mut t, "INCAR").contains("NSW      = 110"), "{}", text(&mut t, "INCAR"));
+    // Escape shows everything again, and the arrows go on to the next field.
+    t.keys("/ escape down");
+    wait(&mut t);
+    assert_eq!(chosen(&mut t), "ISIF");
+    t.keys("/");
+    t.type_text("nothing like it");
+    t.draw();
+    t.screenshot();
+}
+
+/// With enough room, the explanation is beside the settings.
+#[test]
+fn a_wide_form_and_a_light_one_can_be_drawn() {
+    let mut t = start("wide");
+    t.screenshot();
+    app::theme::set_current(app::theme::find("Tintwell Light").unwrap());
+    t.draw();
+    t.screenshot();
+    // Without the text beside it.
+    t.click_at(WIDTH - 17., TOP + 12.);
+    t.draw();
+    t.draw();
+    t.screenshot();
+    let view = form(&mut t);
+    for id in ["spacing", "ISMEAR", "functional"] {
+        t.cx.update(|cx| view.update(cx, |form, cx| form.choose(id, cx)));
+        wait(&mut t);
+        t.cx.update(|cx| view.read(cx).show_field(id));
+        t.draw();
+        t.draw();
+        t.screenshot();
+    }
+}
+
 /// On a host, everything comes from there and is saved there.
 #[test]
 fn a_calculation_on_a_host() {

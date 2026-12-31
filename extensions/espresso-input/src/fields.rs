@@ -11,7 +11,7 @@ pub use changes::apply;
 pub use groups::groups;
 
 use calculation::{
-    controls::{self as shared, counted, written},
+    controls::{self as shared, written},
     points::Points,
     task::Quality,
 };
@@ -74,13 +74,15 @@ pub fn form(setup: &Setup, file: &str, chosen: &str, wrong: Option<Wrong>) -> Fo
     let is_there = groups.iter().flat_map(|group| &group.fields).any(|field| field.id == chosen);
     let chosen = if is_there { chosen } else { "task" };
     let crystal = &setup.crystal;
-    let about = match (&setup.trouble, crystal.is_example) {
-        (Some(_), _) => format!("{file}, with a structure that cannot be read"),
-        (_, true) => format!("{file}, with silicon as an example"),
-        _ => format!("{file} for {}, {}", crystal.formula(), counted(crystal.atoms())),
+    let (title, about) = match (&setup.trouble, crystal.is_example) {
+        (Some(_), _) => ("Unknown structure".into(), format!("{file}, with a structure that cannot be read")),
+        (_, true) => ("No structure yet".into(), format!("{file}, with silicon as an example")),
+        _ => (crystal.formula(), format!("{} · {file}", crystal.about())),
     };
     Form {
+        title,
         about,
+        meters: effort::meters(setup),
         groups,
         chosen: chosen.into(),
         details: explanations::details(setup, chosen),

@@ -1,19 +1,18 @@
-//! How fields, pictures and explanations look.
+//! How pictures and explanations look.
 
-use extension::form::{Align, Control, Drawing, Field, Ink, Range, Shape};
+use extension::form::{Align, Drawing, Ink, Shape};
 use gpui::{
-    AnyElement, App, Bounds, Context, FontWeight, IntoElement, MouseButton, MouseDownEvent, PathBuilder,
-    Pixels, Rgba, SharedString, TextRun, Window, canvas, div, point, prelude::*, px, relative,
+    App, Bounds, FontWeight, IntoElement, PathBuilder, Pixels, Rgba, TextRun, Window, canvas, div, point,
+    prelude::*, px, relative,
 };
 
-use super::{
-    FormView,
-    numbers::{number, place},
-};
-use crate::{picker, theme};
+use super::FormView;
+use crate::theme;
 
 /// How wide a drawing is compared to its height, which are 100 and 56.
 const SIZE: (f32, f32) = (100., 56.);
+/// The size of the letters of what explains something else.
+pub(super) const SMALL: f32 = 12.;
 
 pub(crate) fn color(ink: Ink) -> Rgba {
     match ink {
@@ -28,210 +27,42 @@ pub(crate) fn color(ink: Ink) -> Rgba {
 }
 
 impl FormView {
-    fn render_slider(&self, field: &Field, range: &Range, cx: &mut Context<Self>) -> AnyElement {
-        let held = self.held.as_ref().filter(|(id, _)| *id == field.id);
-        let value = number(held.map_or(&field.value, |(_, value)| value));
-        let good = range.good.map(|(low, high)| {
-            let (low, high) = (place(range, low), place(range, high));
-            let (left, right) = (low.min(high), low.max(high));
-            let good = div().absolute().h_full().left(relative(left)).w(relative((right - left).max(0.02)));
-            good.rounded_sm().bg(color(Ink::Good))
-        });
-        let knob = value.map(|value| {
-            let knob = div().absolute().size(px(14.)).top(px(-4.)).left(px(-7.)).rounded_full();
-            let knob = knob.bg(theme::text()).border_2().border_color(theme::accent());
-            div().absolute().left(relative(place(range, value))).child(knob)
-        });
-        let (view, slider) = (cx.entity(), field.id.clone());
-        let measure = canvas(
-            move |bounds, _, cx| {
-                view.update(cx, |view, _| {
-                    view.sliders.retain(|(id, _)| *id != slider);
-                    view.sliders.push((slider.clone(), bounds));
-                });
-            },
-            |_, _, _, _| {},
-        );
-        let track = Rgba { a: 0.35, ..theme::muted() };
-        let line = div().relative().w_full().h(px(6.)).rounded_sm().bg(track);
-        let line = line.children(good).child(measure.absolute().size_full()).children(knob);
-        let id = field.id.clone();
-        div()
-            .id(SharedString::from(format!("slider-{id}")))
-            .w_full()
-            .h(theme::scaled(22.))
-            .px(px(8.))
-            .flex()
-            .items_center()
-            .cursor_pointer()
-            .child(line)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    window.focus(&this.focus, cx);
-                    this.slide(&id, event.position.x, cx);
-                }),
-            )
-            .into_any_element()
-    }
-
-    pub(super) fn render_field(&self, field: &Field, cx: &mut Context<Self>) -> AnyElement {
-        let id = field.id.clone();
-        let is_chosen = self.chosen == field.id;
-        let held = self.held.as_ref().filter(|(held, _)| *held == field.id);
-        let value = held.map_or(&field.value, |(_, value)| value).clone();
-        let input = self.input.as_ref().filter(|(typed, _)| *typed == field.id).map(|(_, input)| {
-            div().key_context("FormInput").child(picker::field(input).w(theme::scaled(150.)))
-        });
-        let typed = |unit: &str| match input {
-            Some(input) => input.into_any_element(),
-            None => {
-                let id = id.clone();
-                let shown = if value.is_empty() { "…".to_owned() } else { value.clone() };
-                let shown = if unit.is_empty() { shown } else { format!("{shown} {unit}") };
-                div()
-                    .id(SharedString::from(format!("value-{id}")))
-                    .px_2()
-                    .rounded_sm()
-                    .bg(theme::input())
-                    .border_1()
-                    .border_color(theme::border())
-                    .cursor_text()
-                    .when(!field.is_set, |d| d.text_color(theme::muted()))
-                    .child(shown)
-                    .on_click(cx.listener(move |this, _, window, cx| this.start_typing(&id, window, cx)))
-                    .into_any_element()
-            }
-        };
-        let (right, below) = match &field.control {
-            Control::Switch => {
-                let on = value == "on";
-                let knob = div().size(px(12.)).rounded_full().bg(theme::button_text());
-                let track = div().w(px(30.)).h(px(16.)).p(px(2.)).rounded_full().flex();
-                let track = match on {
-                    true => track.bg(theme::button()).justify_end().child(knob),
-                    false => track.bg(theme::muted()).child(knob),
-                };
-                let id = id.clone();
-                let switch = track.id(SharedString::from(format!("switch-{id}"))).cursor_pointer().on_click(
-                    cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.start_typing(&id, window, cx);
-                    }),
-                );
-                (Some(switch.into_any_element()), None)
-            }
-            Control::Number(range) => (Some(typed(&range.unit)), Some(self.render_slider(field, range, cx))),
-            Control::Words => (Some(typed("")), None),
-            Control::Choice(options) => {
-                let options = options.iter().map(|(option, label)| {
-                    let (id, option) = (id.clone(), option.clone());
-                    let is_on = option == value;
-                    div()
-                        .id(SharedString::from(format!("{id}-{option}")))
-                        .px_2()
-                        .py(px(2.))
-                        .rounded_md()
-                        .border_1()
-                        .border_color(if is_on {
-                            theme::button()
-                        } else {
-                            Rgba { a: 0.35, ..theme::muted() }
-                        })
-                        .cursor_pointer()
-                        .when(is_on, |d| d.bg(theme::button()).text_color(theme::button_text()))
-                        .when(!is_on, |d| d.hover(|d| d.bg(theme::hover_strong())))
-                        .child(label.clone())
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            window.focus(&this.focus, cx);
-                            this.set(&id, option.clone(), false, cx);
-                        }))
-                });
-                (None, Some(div().flex().flex_wrap().gap_1().children(options).into_any_element()))
-            }
-        };
-        let tag = (!field.tag.is_empty()).then(|| {
-            let tag = div().flex_none().font(theme::code_font()).text_color(theme::muted());
-            tag.child(field.tag.clone())
-        });
-        let name = div().flex_none().font_weight(FontWeight::MEDIUM).child(field.name.clone());
-        let row = div().flex().flex_wrap().items_center().gap_x_2().child(name).children(tag);
-        let row = row.child(div().flex_1()).children(right);
-        let hint = (!field.hint.is_empty())
-            .then(|| div().text_color(theme::muted()).child(field.hint.clone()).into_any_element());
-        let problem = (!field.problem.is_empty()).then(|| {
-            div().text_color(color(Ink::Careful)).child(format!("⚠ {}", field.problem)).into_any_element()
-        });
-        div()
-            .id(SharedString::from(format!("field-{id}")))
-            .p_2()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .rounded_md()
-            .border_1()
-            .border_color(if is_chosen { theme::accent() } else { gpui::transparent_black().into() })
-            .when(is_chosen, |d| d.bg(theme::hover()))
-            .when(!is_chosen, |d| d.hover(|d| d.bg(theme::hover())))
-            .child(row)
-            .children(hint)
-            .children(below)
-            .children(problem)
-            .children(self.render_better(field, "better", cx).map(|better| div().flex().child(better)))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if this.input.as_ref().is_none_or(|(typed, _)| *typed != id) {
-                    this.input = None;
-                    window.focus(&this.focus, cx);
-                }
-                this.choose(&id, cx);
-            }))
-            .into_any_element()
-    }
-
-    pub(super) fn render_details(&self) -> impl IntoElement + use<> {
+    /// What the chosen field does. In a narrow window it is below the fields, with the picture beside the words.
+    pub(super) fn render_details(&self, is_narrow: bool) -> impl IntoElement + use<> {
         let details = &self.form.details;
         let picture = details.pictures.get(self.picture).cloned().map(|drawing| {
             let (width, height) = SIZE;
-            let picture =
-                canvas(|_, _, _| {}, move |bounds, _, window, cx| paint(&drawing, bounds, window, cx));
-            let frame = div().w_full().rounded_md().border_1().border_color(theme::border());
-            let frame = frame.bg(theme::background()).aspect_ratio(width / height);
-            frame.child(picture.size_full())
+            let frame = div().rounded_md().border_1().border_color(theme::border());
+            let frame = frame.bg(theme::background()).aspect_ratio(width / height).child(picture(drawing));
+            if is_narrow { frame.w(relative(0.36)).flex_none() } else { frame.w_full() }
         });
-        let caption = (!details.caption.is_empty())
-            .then(|| div().text_color(theme::muted()).text_center().child(details.caption.clone()));
-        let meters = details.meters.iter().map(|meter| {
-            let full =
-                div().h_full().rounded_sm().bg(color(meter.color)).w(relative(meter.part.clamp(0., 1.)));
-            let line = div().w_full().h(px(8.)).rounded_sm().bg(theme::border()).child(full);
-            let label = div().text_color(theme::muted()).child(meter.label.clone());
-            let words = div().flex().flex_wrap().justify_between().gap_x_2();
-            div().flex().flex_col().child(words.child(meter.name.clone()).child(label)).child(line)
+        let caption = (!details.caption.is_empty()).then(|| {
+            let caption = div().text_size(theme::scaled(SMALL)).text_color(theme::muted());
+            caption.when(!is_narrow, |d| d.text_center()).child(details.caption.clone())
         });
         // The problems are above the fields.
         let notes = self.form.notes.iter().filter(|note| !note.is_problem);
         let notes = notes.map(|note| div().text_color(theme::muted()).child(note.text.clone()));
-        let title = div().text_size(theme::scaled(18.)).font_weight(FontWeight::BOLD);
-        div()
-            .id("details")
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .overflow_y_scroll()
-            .p_4()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .border_l_1()
-            .border_color(theme::border())
-            .child(title.child(details.title.clone()))
-            .children(picture)
-            .children(caption)
-            .child(div().flex().flex_col().gap_1().children(meters))
-            .children(details.paragraphs.iter().map(|text| div().child(text.clone())))
-            .children(notes)
+        let title = div().text_size(theme::scaled(if is_narrow { 15. } else { 18. }));
+        let title = title.font_weight(FontWeight::BOLD).child(details.title.clone());
+        let words = details.paragraphs.iter().map(|text| div().child(text.clone()));
+        let part = div().id("details").overflow_y_scroll();
+        if is_narrow {
+            let part = part.flex_1().min_w_0().h_full().flex().flex_col().gap_2();
+            let part = part.child(title).children(words).children(notes).children(caption);
+            let row = div().h(relative(0.34)).flex_none().p_3().flex().items_start().gap_3();
+            row.border_t_1().border_color(theme::border()).children(picture).child(part).into_any_element()
+        } else {
+            let part = part.flex_1().min_w_0().h_full().p_4().flex().flex_col().gap_3();
+            let part = part.border_l_1().border_color(theme::border()).child(title).children(picture);
+            part.children(caption).children(words).children(notes).into_any_element()
+        }
     }
+}
+
+/// A drawing that fills what it is in.
+pub(super) fn picture(drawing: Drawing) -> impl IntoElement {
+    canvas(|_, _, _| {}, move |bounds, _, window, cx| paint(&drawing, bounds, window, cx)).size_full()
 }
 
 fn paint(drawing: &Drawing, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {

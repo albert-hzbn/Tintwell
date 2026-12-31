@@ -1,15 +1,22 @@
-//! Which groups are open, and the list of what has to be checked above them.
+//! Which groups and fields are shown, and the list of what has to be checked above them.
 
-use extension::form::{Control, Field, Form, Group};
+use extension::form::{Control, Field, Form, Group, Ink};
 use gpui::{AnyElement, Context, FontWeight, IntoElement, SharedString, div, prelude::*};
 
-use super::FormView;
-use crate::{form::drawing::color, theme};
+use super::{
+    FormView,
+    controls::parts,
+    drawing::{SMALL, color},
+};
+use crate::theme;
 
 /// What is below each other on the left.
 pub(super) enum Row<'a> {
     Checks,
     Group(&'a Group),
+    /// Above the groups that few people need to change.
+    More,
+    Nothing,
     Field(&'a Field),
 }
 
@@ -21,13 +28,19 @@ pub(super) fn better(field: &Field) -> Option<String> {
         Control::Switch => return Some(if value == "on" { "Turn on" } else { "Turn off" }.into()),
         Control::Choice(options) => {
             let name = options.iter().find(|(option, _)| option == value).map_or(value, |(_, name)| name);
-            // What is in brackets explains it.
-            name.split(" (").next().unwrap_or(name).to_owned()
+            parts(name).0.to_owned()
+        }
+        Control::Cards(cards) => {
+            cards.iter().find(|card| card.value == *value).map_or(value, |card| &card.name).clone()
         }
         Control::Number(range) if !range.unit.is_empty() => format!("{value} {}", range.unit),
         Control::Number(_) | Control::Words => value.clone(),
     };
     Some(if label.chars().count() > MOST { "Use what fits".into() } else { format!("Use {label}") })
+}
+
+fn head(group: &Group) -> Option<Row<'_>> {
+    (!group.name.is_empty()).then_some(Row::Group(group))
 }
 
 fn problems(form: &Form) -> impl Iterator<Item = &Field> {
@@ -40,11 +53,36 @@ impl FormView {
     }
 
     pub(super) fn rows(&self) -> Vec<Row<'_>> {
-        let groups = self.form.groups.iter().flat_map(|group| {
-            let fields = group.fields.iter().filter(|_| self.is_open(group)).map(Row::Field);
-            std::iter::once(Row::Group(group)).chain(fields)
-        });
-        std::iter::once(Row::Checks).chain(groups).collect()
+        let mut rows = vec![];
+        let is_search = !self.sought.is_empty();
+        if self.count_problems() > 0 && !self.hides_checks && !is_search {
+            rows.push(Row::Checks);
+        }
+        let mut has_more = false;
+        for group in &self.form.groups {
+            if is_search {
+                let mut fields = group.fields.iter().filter(|f| self.is_sought(f, &group.name)).peekable();
+                if fields.peek().is_some() {
+                    rows.extend(head(group));
+                    rows.extend(fields.map(Row::Field));
+                }
+                continue;
+            }
+            if group.is_folded && !has_more {
+                has_more = true;
+                rows.push(Row::More);
+            }
+            rows.extend(head(group));
+            rows.extend(group.fields.iter().filter(|_| self.is_open(group)).map(Row::Field));
+        }
+        if is_search && rows.is_empty() {
+            rows.push(Row::Nothing);
+        }
+        rows
+    }
+
+    pub(super) fn count_problems(&self) -> usize {
+        self.form.notes.iter().filter(|note| note.is_problem).count() + problems(&self.form).count()
     }
 
     /// Opens the group of a field.
@@ -69,38 +107,55 @@ impl FormView {
         self.form.groups.iter().all(|group| self.is_open(group))
     }
 
-    /// The button for all groups, if there are any that fold.
-    pub(super) fn render_fold_all(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.form.groups.iter().any(|group| group.is_folded).then(|| {
-            let label = if self.are_all_open() { "Show fewer settings" } else { "Show all settings" };
-            let button = div().id("fold-all").flex_none().cursor_pointer().text_color(theme::accent());
-            button.child(label).on_click(cx.listener(|this, _, _, cx| this.fold_all(cx))).into_any_element()
-        })
+    /// Says that the groups below are for those who want more, and opens all of them.
+    pub(super) fn render_more(&self, cx: &mut Context<Self>) -> AnyElement {
+        let label = if self.are_all_open() { "Show fewer settings" } else { "Show all settings" };
+        let button = div().id("fold-all").flex_none().cursor_pointer().text_color(theme::accent());
+        let button = button.child(label).on_click(cx.listener(|this, _, _, cx| this.fold_all(cx)));
+        let hint = div().text_size(theme::scaled(SMALL)).text_color(theme::muted());
+        let words = div().flex_1().child(div().font_weight(FontWeight::BOLD).child("More settings"));
+        let words = words.child(hint.child("Few people need to change these"));
+        let row = div().flex_none().mt_3().px_2().pt_3().flex().items_center().gap_2();
+        row.border_t_1().border_color(theme::border()).child(words).child(button).into_any_element()
+    }
+
+    pub(super) fn render_nothing(&self) -> AnyElement {
+        div().p_2().text_color(theme::muted()).child("No setting has these words").into_any_element()
     }
 
     pub(super) fn render_group(&self, group: &Group, cx: &mut Context<Self>) -> AnyElement {
-        let is_open = self.is_open(group);
+        let is_search = !self.sought.is_empty();
+        let is_open = self.is_open(group) || is_search;
         let count = group.fields.iter().filter(|field| !field.problem.is_empty()).count();
-        let warning = (!is_open && count > 0).then(|| {
-            div().flex_none().text_color(color(extension::form::Ink::Careful)).child(format!("⚠ {count}"))
-        });
-        let summary = (!is_open && !group.summary.is_empty())
-            .then(|| div().text_color(theme::muted()).child(group.summary.clone()));
-        let name = div().flex_none().text_color(theme::accent()).font_weight(FontWeight::BOLD);
-        let name = name.child(format!("{} {}", if is_open { "▾" } else { "▸" }, group.name));
-        let row = div().flex().flex_wrap().items_center().gap_x_2().child(name).children(warning);
+        let warning = (!is_open && count > 0)
+            .then(|| div().flex_none().text_color(color(Ink::Careful)).child(format!("⚠ {count}")));
+        let summary = div().flex_1().min_w_0().truncate().text_right().text_color(theme::muted());
+        let summary = summary.children((!is_open).then(|| group.summary.clone()));
+        let name = div().flex_none().font_weight(FontWeight::BOLD).child(group.name.clone());
+        let sign = div().flex_none().text_color(theme::muted()).child(if is_open { "▾" } else { "▸" });
         let key = group.name.clone();
         div()
             .id(SharedString::from(format!("group-{key}")))
+            .flex_none()
             .px_2()
             .py_1()
+            .flex()
+            .items_center()
+            .gap_2()
             .rounded_md()
+            .border_1()
+            .border_color(if is_open { gpui::transparent_black().into() } else { theme::border() })
             .cursor_pointer()
             .hover(|d| d.bg(theme::hover()))
-            .child(row.children(summary))
+            .child(sign)
+            .child(name)
+            .children(warning)
+            .child(summary)
             .on_click(cx.listener(move |this, _, window, cx| {
                 window.focus(&this.focus, cx);
-                this.folds.insert(key.clone(), !is_open);
+                if this.sought.is_empty() {
+                    this.folds.insert(key.clone(), !is_open);
+                }
                 cx.notify();
             }))
             .into_any_element()
@@ -162,18 +217,8 @@ impl FormView {
                 }));
             rows.push(row.into_any_element());
         }
-        let (ink, text) = match rows.len() {
-            0 => (extension::form::Ink::Good, "✓ No problems found".to_owned()),
-            1 => (extension::form::Ink::Careful, "⚠ 1 thing to check".to_owned()),
-            count => (extension::form::Ink::Careful, format!("⚠ {count} things to check")),
-        };
-        let head = div().px_2().font_weight(FontWeight::BOLD).text_color(color(ink)).child(text);
-        let has_some = !rows.is_empty();
-        let list = div().id("checks").flex().flex_col().flex_none().gap_1().child(head).children(rows);
-        list.when(has_some, |d| {
-            d.py_1().rounded_md().border_1().border_color(color(extension::form::Ink::Careful))
-        })
-        .into_any_element()
+        let list = div().id("checks").flex().flex_col().flex_none().gap_1().children(rows);
+        list.py_2().rounded_md().border_1().border_color(color(Ink::Careful)).into_any_element()
     }
 }
 

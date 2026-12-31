@@ -1,63 +1,56 @@
 //! Which controls there are, in groups, and their usual ranges.
 
 use calculation::{
-    controls::{folded, options, powers, range, with_own, written},
+    controls::{between, folded, options, powers, range, spacing, with_own, written},
     crystal::tight_shell,
     points::Points,
-    task::{QUALITIES, Quality, TASKS, Task},
+    task::{QUALITIES, Quality, TASKS, Task, cards},
 };
-use extension::form::{Control, Field, Group, Range};
+use extension::form::{Control, Field, Group};
 
 use super::{algorithm, controls::Maker, is_near, precision};
 use crate::settings::Setup;
 
 pub fn groups(setup: &Setup) -> Vec<Group> {
     let make = Maker { setup };
-    let mut groups = vec![Group { name: "Basics".into(), fields: basics(&make), ..Default::default() }];
+    // Those that decide the most come first and are open.
+    let mut points = points(&make);
+    let by_direction = points.split_off(1);
+    let mut electrons = accuracy(&make);
+    let mut exact = vec![quality(&make), electrons.remove(0)];
+    exact.append(&mut points);
+    let open = |name: &str, fields| Group { name: name.into(), fields, ..Default::default() };
+    let mut groups =
+        vec![open("", basics(&make)), open("Accuracy", exact), open("Magnetism", magnetism(&make))];
     let mut add = |name: &str, fields: Vec<Field>, shows: &[&str]| groups.push(folded(name, fields, shows));
     if setup.moves() {
-        let shows: &[&str] =
-            if setup.task() == Task::Heat { &["TEBEG", "NSW", "POTIM"] } else { &["ISIF", "EDIFFG", "NSW"] };
+        let is_hot = setup.task() == Task::Heat;
+        let shows: &[&str] = if is_hot { &["TEBEG", "NSW", "POTIM"] } else { &["ISIF", "EDIFFG", "NSW"] };
         add("Atom movement", motion(&make), shows);
     }
-    add("K-points", points(&make), &["line", "own-points"]);
-    add("Accuracy", accuracy(&make), &["ENCUT", "EDIFF", "PREC"]);
-    add("Smearing", filling(&make), &["ISMEAR", "SIGMA"]);
-    if setup.has_spins() {
-        add("Magnetism", magnetism(&make), &["order"]);
+    if !by_direction.is_empty() {
+        add("K-points by direction", by_direction, &["center"]);
     }
+    add("Smearing", filling(&make), &["ISMEAR", "SIGMA"]);
     add("Functional and corrections", physics(&make), &["functional", "IVDW", "LDAUU"]);
+    add("Electronic steps", electrons, &["EDIFF", "PREC", "ALGO"]);
     add("Output files", output(&make), &["LWAVE", "LCHARG"]);
     add("Parallel run", speed(&make), &["KPAR", "NCORE"]);
-    if let Points::Grid { counts: [a, b, c], .. } = setup.points
-        && let Some(group) = groups.iter_mut().find(|group| group.name == "K-points")
+    if setup.task() == Task::Heat
+        && let Some(at) = groups.iter().position(|group| group.name == "Atom movement")
     {
-        group.summary = format!("{a} × {b} × {c}");
+        // Nobody wants to run this without a look at the temperature.
+        let mut motion = groups.remove(at);
+        motion.is_folded = false;
+        groups.insert(1, motion);
     }
     groups
-}
-
-/// What the quality has set, in a few words.
-fn limits(setup: &Setup) -> String {
-    let points = match setup.points {
-        Points::Grid { counts: [a, b, c], .. } => format!("{a} × {b} × {c} k-points, "),
-        _ => String::new(),
-    };
-    format!(
-        "Now {:.0} eV cutoff, {points}energy to {} eV",
-        setup.cutoff(),
-        written(setup.number("EDIFF", 1e-4))
-    )
 }
 
 fn basics(make: &Maker) -> Vec<Field> {
     let setup = make.setup;
     let task = setup.task();
-    let tasks = TASKS.map(|(_, id, name)| (id, name));
     let now = TASKS.iter().find(|(one, ..)| *one == task).map_or("relax", |(_, id, _)| id);
-    let qualities = QUALITIES.map(|(_, id, name)| (id, name));
-    let quality = setup.quality();
-    let quality = QUALITIES.iter().find(|(one, ..)| Some(*one) == quality).map_or("own", |(_, id, _)| id);
     let mut fields = vec![];
     if setup.crystal.is_example && !setup.found.is_empty() {
         let mut all = options(&[("none", "None yet")]);
@@ -65,25 +58,17 @@ fn basics(make: &Maker) -> Vec<Field> {
         let hint = "Makes a POSCAR from one of the files in this folder";
         fields.push(make.field("structure", "Structure", hint, Control::Choice(all), "none".into(), true));
     }
-    fields.push(make.field(
-        "task",
-        "What to calculate",
-        "Sets everything below to what this needs",
-        Control::Choice(options(&tasks)),
-        now.into(),
-        true,
-    ));
-    let control = with_own(options(&qualities), quality);
-    fields.push(make.field("quality", "Quality", &limits(setup), control, quality.into(), true));
-    fields.push(make.field(
-        "ISPIN",
-        "Magnetic",
-        "Lets spin up and spin down differ. Takes twice as long",
-        Control::Switch,
-        if setup.has_spins() { "on" } else { "off" }.into(),
-        setup.incar.get("ISPIN").is_some(),
-    ));
+    let hint = "Sets everything below to what this needs";
+    fields.push(make.field("task", "What to calculate", hint, cards(), now.into(), true));
     fields
+}
+
+fn quality(make: &Maker) -> Field {
+    let quality = make.setup.quality();
+    let quality = QUALITIES.iter().find(|(one, ..)| Some(*one) == quality).map_or("own", |(_, id, _)| id);
+    let control = with_own(options(&QUALITIES.map(|(_, id, name)| (id, name))), quality);
+    let hint = "Sets the cutoff, the k-points and when it is done";
+    make.field("quality", "Quality", hint, control, quality.into(), true)
 }
 
 fn points(make: &Maker) -> Vec<Field> {
@@ -92,22 +77,13 @@ fn points(make: &Maker) -> Vec<Field> {
     let mut points = vec![];
     match &setup.points {
         Points::Grid { counts, has_gamma, .. } => {
-            let spacing = setup.spacing().unwrap_or(0.3);
             let usual = setup.spacing_for(task, Quality::Normal);
-            let control = Control::Number(Range {
-                from: 0.8,
-                to: 0.08,
-                step: 0.02,
-                unit: "1/Å".into(),
-                good: Some((usual * 0.7, usual * 1.1)),
-                ..Default::default()
-            });
-            let value = format!("{spacing:.2}");
+            let value = format!("{:.2}", setup.spacing().unwrap_or(0.3));
             points.push(make.field(
                 "spacing",
-                "Spacing",
-                "To the right: a finer grid in all directions",
-                control,
+                "K-point grid",
+                &format!("{} × {} × {} points", counts[0], counts[1], counts[2]),
+                spacing(usual),
                 value,
                 setup.has_points,
             ));
@@ -136,7 +112,7 @@ fn points(make: &Maker) -> Vec<Field> {
             "line",
             "Points per line",
             "More make the curves of the bands smoother",
-            range(5., 100., 5., "", (20., 60.)),
+            between("faster", range(5., 100., 5., "", (20., 60.)), "smoother"),
             count.to_string(),
             setup.has_points,
         )),
@@ -160,9 +136,9 @@ fn accuracy(make: &Maker) -> Vec<Field> {
         make.number(
             "ENCUT",
             "Energy cutoff",
-            "The main setting for accuracy. Higher is better and slower",
+            "The main setting for accuracy",
             setup.cutoff(),
-            range(200., 900., 10., "eV", good),
+            between("faster", range(200., 900., 10., "eV", good), "more exact"),
         ),
         make.choice(
             "PREC",
@@ -176,7 +152,7 @@ fn accuracy(make: &Maker) -> Vec<Field> {
             "Electronic convergence",
             "Done when the energy changes less than this",
             1e-4,
-            powers(1e-2, 1e-9, 1., "eV", (1e-5, 1e-7)),
+            between("faster", powers(1e-2, 1e-9, 1., "eV", (1e-5, 1e-7)), "more exact"),
         ),
         make.number(
             "NELM",
@@ -248,7 +224,19 @@ fn magnetism(make: &Maker) -> Vec<Field> {
     let text = setup.incar.get("MAGMOM").unwrap_or_default().to_owned();
     let hint = "In the order of POSCAR. 4*0.6 stands for four atoms";
     let is_set = !text.is_empty();
+    let spins = make.field(
+        "ISPIN",
+        "Magnetic",
+        "Lets spin up and spin down differ. Takes twice as long",
+        Control::Switch,
+        if setup.has_spins() { "on" } else { "off" }.into(),
+        setup.incar.get("ISPIN").is_some(),
+    );
+    if !setup.has_spins() {
+        return vec![spins];
+    }
     vec![
+        spins,
         make.field(
             "order",
             "Starting order",
@@ -330,7 +318,7 @@ fn motion(make: &Maker) -> Vec<Field> {
             "Temperature",
             "How strongly the atoms move",
             0.,
-            range(0., 3000., 50., "K", (100., 1500.)),
+            between("cold", range(0., 3000., 50., "K", (100., 1500.)), "hot"),
         ));
     } else {
         let all =
@@ -342,7 +330,7 @@ fn motion(make: &Maker) -> Vec<Field> {
             "Force convergence",
             "Done when all are smaller. Negative: a force",
             setup.number("EDIFF", 1e-4) * 10.,
-            range(-0.1, -0.005, 0.005, "eV/Å", (-0.03, -0.01)),
+            between("faster", range(-0.1, -0.005, 0.005, "eV/Å", (-0.03, -0.01)), "more exact"),
         ));
     }
     let (name, control) = match is_hot {

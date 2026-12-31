@@ -44,10 +44,10 @@ pub fn steps_to_relax(force: f64, most: f64) -> f64 {
 fn compared(times: f64) -> (String, Ink) {
     let text = match times {
         t if t > 1e4 => "more than 10,000 ×".to_owned(),
-        t if t >= 10. => format!("{t:.0} × the suggested"),
-        t if t > 1.15 => format!("{t:.1} × the suggested"),
+        t if t >= 10. => format!("{t:.0} × suggested"),
+        t if t > 1.15 => format!("{t:.1} × suggested"),
         t if t > 0.87 => "as suggested".to_owned(),
-        t if t > 0.01 => format!("{:.0} % of the suggested", t * 100.),
+        t if t > 0.01 => format!("{:.0} % of suggested", t * 100.),
         _ => "nearly none".to_owned(),
     };
     let ink = match times {
@@ -69,10 +69,10 @@ pub fn meters(parts: &[f64], now: Work, usual: Work) -> Vec<Meter> {
     };
     let worst = parts.iter().copied().fold(f64::MAX, f64::min);
     let (label, color) = match worst {
-        w if w > 1.08 => ("better than most need", Ink::Good),
-        w if w > 0.93 => ("good for most work", Ink::Good),
+        w if w > 1.08 => ("very good", Ink::Good),
+        w if w > 0.93 => ("good", Ink::Good),
         w if w > 0.75 => ("for tests", Ink::Careful),
-        _ => ("not to be trusted", Ink::Bad),
+        _ => ("unreliable", Ink::Bad),
     };
     let accuracy = Meter {
         name: "Accuracy".into(),

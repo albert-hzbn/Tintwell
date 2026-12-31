@@ -19,8 +19,14 @@ pub struct Fill {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Form {
-    /// What it is about, in a few words.
+    /// What the files are for, such as a material.
+    #[serde(default)]
+    pub title: String,
+    /// More about it, in a few words.
     pub about: String,
+    /// How good and how expensive the result will be. These are always on screen.
+    #[serde(default)]
+    pub meters: Vec<Meter>,
     pub groups: Vec<Group>,
     /// The field that is explained.
     pub chosen: String,
@@ -42,6 +48,7 @@ pub struct Note {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Group {
+    /// Without a name, its fields are just there, which suits the first ones.
     pub name: String,
     pub fields: Vec<Field>,
     /// Whether only its name is there at first, for settings that few people need to change.
@@ -80,11 +87,25 @@ pub struct Field {
 pub enum Control {
     /// The values are `on` and `off`.
     Switch,
-    /// Values, and what people call them.
+    /// Values, and what people call them. What is in brackets at the end of a name explains it.
     Choice(Vec<(String, String)>),
+    /// Values with pictures, for the few choices that decide about everything else.
+    Cards(Vec<Card>),
     Number(Range),
     /// Any text.
     Words,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Card {
+    pub value: String,
+    pub name: String,
+    /// What one gets from it, in a few words.
+    #[serde(default)]
+    pub hint: String,
+    /// It is shown small, so it should be simple.
+    #[serde(default)]
+    pub picture: Drawing,
 }
 
 /// Numbers that make sense, from the left end of a slider to the right one. The left end may be larger.
@@ -102,6 +123,9 @@ pub struct Range {
     /// The part that is usually right.
     #[serde(default)]
     pub good: Option<(f64, f64)>,
+    /// What the left and the right end mean, such as `faster` and `more exact`.
+    #[serde(default)]
+    pub ends: Option<(String, String)>,
 }
 
 /// Explains a field.
@@ -117,8 +141,6 @@ pub struct Details {
     /// What is below the picture.
     #[serde(default)]
     pub caption: String,
-    #[serde(default)]
-    pub meters: Vec<Meter>,
 }
 
 /// How much of something there is, from 0 to 1.
@@ -258,6 +280,9 @@ impl Form {
             && self.groups.iter().flat_map(|group| &group.fields).all(|field| match &field.control {
                 Control::Number(range) => is_range(range),
                 Control::Choice(options) => !options.is_empty(),
+                Control::Cards(cards) => {
+                    !cards.is_empty() && cards.iter().all(|card| card.picture.is_valid())
+                }
                 Control::Switch | Control::Words => true,
             })
     }

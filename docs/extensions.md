@@ -66,7 +66,9 @@ copies from the host. `session.beside` has the names there.
 ## Forms
 
 The texts are the only state: each `Fill` has them, and the answer has the fields and the texts that changed. Put what everybody
-needs into the first group, and fold the others with `is_folded` and a `summary` of their values. A field with a `problem` is listed
+needs into the first groups, and fold the others with `is_folded` and a `summary` of their values. They then come under "More settings".
+Use `Control::Cards` only for the choice that decides about the rest. In a `Choice`, what is in brackets at the end of a name explains it.
+Say with `ends` what the ends of a slider mean. `title`, `about` and `meters` are always on screen. A field with a `problem` is listed
 above all groups, and `suggested` gives it a button that solves it. `crates/calculation/src/controls.rs` helps with this.
 
 ## Pages with lists and buttons

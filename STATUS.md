@@ -122,8 +122,9 @@ Last checked 2026-12-31, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
   checked picture was the same as FFmpeg's to the last bit. On an 8-core laptop, 1080p plays with 30 pictures a second,
   one to one and a half cores (AV1 two and a half) and 60 to 150 MB. A jump takes 0.5 to 1.6 s at worst.
 - **Structure Viewer:** atoms, bonds and cells, with colors by element, several steps, and files on SSH hosts.
-- **VASP Input:** INCAR and KPOINTS from a POSCAR, or from a CIF or XYZ file that a POSCAR is made from. The basics come first, the rest
-  is folded, and problems are listed at the top with a button that solves them. Values that it does not know stay as they
+- **VASP Input:** INCAR and KPOINTS from a POSCAR, or from a CIF or XYZ file that a POSCAR is made from. Tasks are cards with pictures, the settings
+  that matter most come next, the rest is folded, and all can be searched. Accuracy, time and memory are always in view, and
+  problems are listed at the top with a button that solves them. Seen in pictures, narrow and wide, dark and light. Values that it does not know stay as they
   are. The rules are common advice, such as the cutoff in POTCAR; no calculation was run to check them.
 - **Quantum ESPRESSO Input:** the same for `pw.x`, with pseudopotentials found and read. The real `pw.x` 7.1 read and set up 120 inputs, for
   four materials, all six tasks and five sets of options, without refusing one that the form had no warning for. Second steps

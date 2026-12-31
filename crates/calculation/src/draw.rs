@@ -1,12 +1,14 @@
 //! Pictures of what the settings do. They are worked out with the values that are set, for small examples.
 
 mod electrons;
+mod icons;
 mod levels;
 mod motion;
 mod results;
 mod zone;
 
 pub use electrons::{cutoff, grid, projection, rounds, smooth, ways_to_the_electrons};
+pub use icons::icon;
 pub use levels::{COLD, functional, hubbard, layers, levels, moments, spins};
 pub use motion::{downhill, forces, freedom, heat};
 pub use results::{cores, files, sampled_states, shells, task};

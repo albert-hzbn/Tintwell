@@ -5,6 +5,8 @@ use std::f64::consts::TAU;
 use atomforge::Structure;
 use glam::{DMat3, DVec3};
 
+use crate::controls::counted;
+
 /// Atoms of one element that follow each other in the file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Kind {
@@ -35,6 +37,21 @@ pub enum Lattice {
     Tetragonal,
     Orthorhombic,
     Other,
+}
+
+impl Lattice {
+    /// How people call it, or nothing if it has no name.
+    pub fn name(self) -> Option<&'static str> {
+        Some(match self {
+            Lattice::Cubic => "cubic",
+            Lattice::FaceCentered => "face-centered cubic",
+            Lattice::BodyCentered => "body-centered cubic",
+            Lattice::Hexagonal => "hexagonal",
+            Lattice::Tetragonal => "tetragonal",
+            Lattice::Orthorhombic => "orthorhombic",
+            Lattice::Other => return None,
+        })
+    }
 }
 
 /// A corner or another special place of the Brillouin zone, in parts of the reciprocal edges.
@@ -86,6 +103,12 @@ impl Crystal {
 
     pub fn volume(&self) -> f64 {
         self.edges[0].cross(self.edges[1]).dot(self.edges[2]).abs()
+    }
+
+    /// How large and of which kind it is, in a few words.
+    pub fn about(&self) -> String {
+        let atoms = counted(self.atoms());
+        self.lattice().name().map_or(atoms.clone(), |name| format!("{atoms}, {name}"))
     }
 
     pub fn formula(&self) -> String {
