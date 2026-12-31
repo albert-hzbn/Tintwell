@@ -4,8 +4,6 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use extension::notebook::{Block, Kind, Picture, Shown};
 use serde_json::{Map, Value, json};
 
-use crate::words;
-
 pub struct Cell {
     /// For the editor. Files need not have any.
     pub id: u64,
@@ -377,16 +375,16 @@ pub fn shown(output: &Value) -> Shown {
         return Shown::Blocks(vec![Block::Picture(svg(&text))]);
     }
     if let Some(text) = part("text/markdown") {
-        return Shown::Blocks(words::blocks(&text, |_| None));
+        return Shown::Blocks(markdown::blocks(&text, |_| None));
     }
     if let Some(text) = part("text/latex") {
         let text = text.trim().trim_matches('$');
-        return Shown::Blocks(words::blocks(&format!("$${text}$$"), |_| None));
+        return Shown::Blocks(markdown::blocks(&format!("$${text}$$"), |_| None));
     }
     if let Some(text) = part("text/plain").filter(|text| !text.trim().is_empty()) {
         return words(text, false);
     }
-    if let Some(text) = part("text/html").map(|html| words::plain(&html)).filter(|text| !text.is_empty()) {
+    if let Some(text) = part("text/html").map(|html| markdown::plain(&html)).filter(|text| !text.is_empty()) {
         return words(text, false);
     }
     words("This can only be seen in a browser.".into(), false)

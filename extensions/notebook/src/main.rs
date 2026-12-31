@@ -3,7 +3,6 @@
 
 mod book;
 mod desk;
-mod words;
 
 use desk::Desk;
 use extension::{Answer, Ask, Session, Text, serve};

@@ -1,15 +1,11 @@
 //! Taking over what the extension says about the cells.
 
-use std::sync::Arc;
-
-use base64::Engine;
-use extension::notebook::{Act, Block, Cell, Notebook, Output, Picture, Shown};
-use gpui::{
-    App, Context, Entity, Focusable, Image, ImageFormat, ListOffset, Subscription, Window, prelude::*, px,
-};
+use extension::notebook::{Act, Cell, Notebook, Output, Shown};
+use gpui::{App, Context, Entity, Focusable, ListOffset, Subscription, Window, prelude::*, px};
 
 use super::{NotebookEvent, NotebookView, drawing::language_of};
 use crate::{
+    blocks::{Drawn, drawn},
     editor_view::{EditorEvent, EditorView},
     file::LANGUAGES,
     workspace::form_files::difference,
@@ -31,35 +27,6 @@ pub(super) struct CellView {
 pub(super) enum OutputView {
     Text(Entity<EditorView>, bool),
     Blocks(Vec<Drawn>),
-}
-
-/// A block that is ready to be drawn.
-pub(super) enum Drawn {
-    Block(Block),
-    Picture(Arc<Image>, f32, f32),
-    /// It cannot be read.
-    Broken,
-}
-
-pub(super) fn drawn(blocks: Vec<Block>) -> Vec<Drawn> {
-    let ready = |block| match block {
-        Block::Picture(picture) => load(&picture)
-            .map_or(Drawn::Broken, |image| Drawn::Picture(Arc::new(image), picture.width, picture.height)),
-        block => Drawn::Block(block),
-    };
-    blocks.into_iter().map(ready).collect()
-}
-
-fn load(picture: &Picture) -> Option<Image> {
-    let format = match picture.format.as_str() {
-        "png" => ImageFormat::Png,
-        "jpeg" => ImageFormat::Jpeg,
-        "gif" => ImageFormat::Gif,
-        "svg" => ImageFormat::Svg,
-        _ => return None,
-    };
-    let data = base64::engine::general_purpose::STANDARD.decode(&picture.data).ok()?;
-    Some(Image::from_bytes(format, data))
 }
 
 impl NotebookView {

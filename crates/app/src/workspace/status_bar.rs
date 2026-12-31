@@ -161,9 +161,7 @@ impl Workspace {
 
     /// Buttons that make what an extension shows smaller and larger.
     fn render_zoom(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let viewer = self
-            .active_viewer()
-            .filter(|viewer| viewer.read(cx).is_shown() && !viewer.read(cx).is_program())?;
+        let viewer = self.active_viewer().filter(|viewer| viewer.read(cx).has_zoom())?;
         let percent = viewer.read(cx).percent();
         let button = |id: &'static str, label: String, change: fn(&mut Viewer, &mut Context<Viewer>)| {
             let viewer = viewer.clone();

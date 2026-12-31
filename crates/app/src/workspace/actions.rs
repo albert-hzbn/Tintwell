@@ -91,7 +91,7 @@ impl Workspace {
             editor.has_problems()
         } else if action.is::<ShowChanges>() {
             self.can_show_changes(cx)
-        } else if action.is::<ChangedFiles>() {
+        } else if action.is::<ChangedFiles>() || action.is::<ShowRepository>() {
             self.git.repository.is_some()
         } else if action.is::<NextChange>() || action.is::<PreviousChange>() {
             editor.has_changes()

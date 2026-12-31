@@ -28,6 +28,8 @@ struct Page {
     quotes: usize,
     mark: String,
     code: Option<String>,
+    /// Comes line by line, and what a tag means may only be clear at its end.
+    html: Option<String>,
     table: Option<Vec<Vec<Vec<Run>>>>,
     /// Inside a picture its name comes as text.
     in_picture: Option<(String, String)>,
@@ -94,7 +96,10 @@ impl Page {
                     _ => {}
                 }
             }
-            Event::Html(text) => self.push(&plain(&text)),
+            Event::Html(text) => match &mut self.html {
+                Some(html) => html.push_str(&text),
+                None => self.push(&plain(&text)),
+            },
             Event::FootnoteReference(name) => self.push(&format!("[{name}]")),
         }
     }
@@ -127,6 +132,10 @@ impl Page {
                 self.end_text();
                 self.code = Some(String::new());
             }
+            Tag::HtmlBlock => {
+                self.end_text();
+                self.html = Some(String::new());
+            }
             Tag::List(first) => {
                 self.end_text();
                 self.lists.push(first);
@@ -157,7 +166,12 @@ impl Page {
 
     fn end(&mut self, tag: TagEnd, picture: &impl Fn(&str) -> Option<Picture>) {
         match tag {
-            TagEnd::Paragraph | TagEnd::Item | TagEnd::HtmlBlock => self.end_text(),
+            TagEnd::Paragraph | TagEnd::Item => self.end_text(),
+            TagEnd::HtmlBlock => {
+                let html = self.html.take().unwrap_or_default();
+                self.push(&plain(&html));
+                self.end_text();
+            }
             TagEnd::Heading(_) => {
                 self.end_text();
                 self.style = Style::Plain;
@@ -412,6 +426,13 @@ mod tests {
         assert_eq!(texts[9..], ["[plot] so", "html & so", "α"]);
         let one = Picture { format: "png".into(), ..Default::default() };
         assert_eq!(super::blocks("![](a.png)", |_| Some(one.clone())), [Block::Picture(one)]);
+    }
+
+    #[test]
+    fn hidden_remarks_stay_hidden() {
+        let words = "One\n\n<!-- Please fill in\n\nthis form\n-->\n\nTwo <!-- not this --> three";
+        let texts: Vec<_> = blocks(words, |_| None).iter().map(text).collect();
+        assert_eq!(texts, ["One", "Two  three"]);
     }
 
     #[test]

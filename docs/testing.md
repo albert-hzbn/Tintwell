@@ -54,6 +54,7 @@ opens a file with the real program; then `view` looks at the `Viewer`, and `wait
 
 - `crates/app/tests/fixtures/ssh` stands in for `ssh` and runs the commands on this computer. Use it with
   `t.change(|w, _, _| w.use_ssh(program, config))`.
+- `extensions/github/tests/fixtures/gh` stands in for GitHub's `gh`, and writes down what it was asked.
 - `testing::model_server` stands in for a model, and answers what the test says.
 - Fixtures made by other programs are in the `tests/fixtures` folder of each package, with the script that made them if there is one.
 
@@ -66,6 +67,7 @@ SSH_PROGRAM=/usr/bin/ssh SSH_HOST=me@host cargo test -p app --test window a_real
 SSH_PROGRAM=/usr/bin/ssh SSH_HOST=me@host SSH_ANSWER=passphrase cargo test -p app --test window a_real_login -- --ignored
 REAL_MODEL=name cargo test -p app --test window a_real_local_model -- --ignored    # with LM Studio running
 PDF=/path/to/file.pdf cargo test -p pdf-reader --test window -- --ignored
+cargo test -p github --test window -- --ignored    # reads from github.com, with the login of gh
 tools/extensions/atomforge.sh target/debug && cargo test -p atomforge-app -- --ignored    # builds AtomForge first
 SSH_PROGRAM=/path/to/ssh SSH_HOST=me@localhost cargo test -p atomforge-app -- --ignored host    # with a server on this computer
 ```

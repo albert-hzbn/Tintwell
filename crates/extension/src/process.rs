@@ -145,6 +145,7 @@ fn checked(answer: Answer, bytes: Vec<u8>) -> Answer {
         Answer::Text(text) => text.is_valid(),
         Answer::Form(form) => form.is_valid(),
         Answer::Notebook(notebook) => notebook.is_valid(),
+        Answer::Board(board) => board.is_valid(),
         _ => true,
     };
     match answer {

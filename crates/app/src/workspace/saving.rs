@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// The place that a text was read from, and what differs there. Or why it could not be read.
-type Reverted = Result<(Place, Edit), String>;
+pub(super) type Reverted = Result<(Place, Edit), String>;
 
 /// Turns the old text into the new one. Replacing only what differs keeps the cursor and scroll position.
 pub(super) fn difference(old: &Snapshot, new: &str) -> Edit {
@@ -140,6 +140,7 @@ impl Workspace {
                 Place::Viewed(_) => {
                     let viewer = self.tabs[index].viewer.clone();
                     let Some(viewer) = viewer.filter(|viewer| viewer.read(cx).is_program()) else {
+                        self.cannot_save_page(id, cx);
                         return Task::ready(false);
                     };
                     // It may ask for a name, and hears nothing while it is not on screen.
@@ -452,7 +453,7 @@ impl Workspace {
     }
 
     /// Puts what was saved into a text, unless somebody typed on since `version`.
-    fn take_reverted(&mut self, id: TabId, version: u64, read: Reverted, cx: &mut Context<Self>) {
+    pub(super) fn take_reverted(&mut self, id: TabId, version: u64, read: Reverted, cx: &mut Context<Self>) {
         let Some(index) = self.index(id) else { return };
         let editor = self.tabs[index].editor.clone();
         let (file, edit) = match read {

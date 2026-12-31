@@ -22,6 +22,10 @@ Last checked 2026-12-31, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
 - **Shortcuts with Shift and a sign,** such as `Ctrl+Shift+[`, `Ctrl+Shift+\` and ``Ctrl+Shift+` ``: Linux reports the upper sign of the key, so the last two
   did nothing on American keyboards until 31 December 2026. Both signs are bound now. This was found in GPUI's source and tested without a real
   keyboard. Other layouts have other signs above, which are not known here.
+- **GitHub,** as an extension: pull requests with checks, conversation and changes, issues, Actions with logs, comments, approvals, checking out, new pull requests and
+  issues. Everything goes through `gh`, tried with version 2.45. Tests use a stand-in for it. Lists, a pull request, its changes, an issue and a run were also read from
+  the real github.com, for a large public repository. Nothing was written to the real one: comments, approvals, new pull requests and issues, and running jobs again were only tried with the
+  stand-in, and checking out and pushing with the real `git` in a folder here.
 - **Word wrap:** by words, also in the cells of notebooks and what they print, with rows that start under the text of their line. In large files the size of the scroll bar is an
   estimate, since not all rows are counted.
 - **Copy and paste:** in texts, fields and terminals, by keyboard, menu and, on Linux, the middle mouse button. Tests paste
@@ -186,7 +190,7 @@ What to keep in mind:
 
 - Nine crates, a test kit and nine extensions. No file has more than 700 lines, apart from the generated themes, and each says
   what it is for. A test checks that, and that the documents name only files that exist.
-- 410 tests ran on Linux with `tools/check.sh`, 148 of them in the real window without a display. Another 28 need a
+- 426 tests ran on Linux with `tools/check.sh`, 156 of them in the real window without a display. Another 29 need a
   server, a model, files or AtomForge, and are run by hand.
 - On 23 December 2026 the large files were split by topic, and the two test kits became one. What the editor does was not
   meant to change, and all tests from before still pass.
@@ -207,7 +211,10 @@ What to keep in mind:
 - Find in Files cannot replace, does not work on SSH hosts, and does not notice changes until it is started again.
 - Matching brackets are found by letters alone, also in comments and strings, and at most 50,000 letters away.
 - Grammars and themes are built in; extensions cannot bring more. Icons are by kind of file, and there are no icon themes.
-- Extensions can only show files as pages, pictures, videos, things in space, forms, notebooks or whole programs. They cannot add commands, languages or problems yet, and nothing checks
+- GitHub: no merging, remarks on single lines, labels, closing, or lists of more than 50, and only github.com. Texts there cannot be selected or found, and pictures are links. A comment that is
+  being written does not survive a crash. A branch that is pushed with an SSH key from an agent has to be pushed in the terminal first, since extensions do not
+  get at the agent.
+- Extensions can only show files as pages, pictures, videos, things in space, forms, notebooks or whole programs, and pages with lists and buttons for a repository. They cannot add commands, languages or problems yet, and nothing checks
   or confines them. Checking JSON for mistakes went away with VS Code's extension host, so Next Problem
   and Fix Problem have nothing to work on until the editor speaks to language servers itself.
 - Images: only the first page of a TIFF file and the first picture of moving AVIF and JPEG XL files. Color profiles

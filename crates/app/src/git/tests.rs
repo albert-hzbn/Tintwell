@@ -148,3 +148,19 @@ fn strange_answers_do_no_harm() {
         parse(answer, Path::new("/top"));
     }
 }
+
+#[test]
+fn hosts_are_found_in_all_kinds_of_addresses() {
+    let place = Place::new("hosts");
+    assert!(hosts(&place.0).is_empty());
+    for (name, address) in [
+        ("a", "https://me:key@GitHub.com/a/b.git"),
+        ("b", "git@github.com:a/b"),
+        ("c", "ssh://git@example.org:2222/a/b"),
+        ("d", "/home/me/b"),
+        ("e", "../b"),
+    ] {
+        place.git(&format!("remote add {name} {address}"));
+    }
+    assert_eq!(hosts(&place.0), ["example.org", "github.com"]);
+}

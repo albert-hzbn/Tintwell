@@ -121,6 +121,28 @@ impl Repository {
     }
 }
 
+/// The hosts on which a repository is published, such as `github.com`. Asks nobody but the repository.
+pub fn hosts(top: &Path) -> Vec<String> {
+    let names = ask(top, ["config", "-z", "--get-regexp", r"^remote\..*\.url$"]).unwrap_or_default();
+    let names = String::from_utf8_lossy(&names);
+    // Each has its name, a line break and the address.
+    let mut hosts: Vec<_> = names.split('\0').filter_map(|one| host_of(one.split_once('\n')?.1)).collect();
+    hosts.sort();
+    hosts.dedup();
+    hosts
+}
+
+/// The host in an address as Git knows them: `https://host/…`, `ssh://me@host:22/…` or `me@host:…`.
+fn host_of(address: &str) -> Option<String> {
+    let (start, is_url) = match address.split_once("://") {
+        Some((_, rest)) => (rest.split('/').next()?, true),
+        None => (address.split_once(':')?.0, false),
+    };
+    let host = start.rsplit('@').next()?;
+    let host = if is_url { host.split(':').next()? } else { host };
+    (!host.is_empty() && !host.contains(['/', '\\'])).then(|| host.to_lowercase())
+}
+
 /// A file as it was in the last commit. `from` is where it was then, if that is another place. None if it was
 /// not there, is not text, or if there is no repository.
 pub fn committed(path: &Path, from: Option<&Path>) -> Option<Snapshot> {

@@ -407,7 +407,15 @@ mod tests {
             assert_eq!((mode(&all), mode(&own), mode(&own.join("3.txt"))), (0o700, 0o700, 0o600));
         }
         drop(lock);
-        let mut taken = take_all(&all);
+        // A program that another test starts has the lock too, until it really runs.
+        let mut taken = vec![];
+        for _ in 0..200 {
+            taken = take_all(&all);
+            if !taken.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let (first, texts) = taken.pop().unwrap();
         let texts: Vec<_> = texts.iter().map(|found| found.text.as_str()).collect();
         assert_eq!(texts, ["one\n\"two\"\n", "what\nis this"]);

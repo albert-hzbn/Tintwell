@@ -1,0 +1,10 @@
+{
+  "id": "github",
+  "name": "GitHub",
+  "version": "1.0.0",
+  "description": "Pull requests, issues and Actions of the repository in your folder",
+  "program": "github",
+  "protocol": 1,
+  "opens": [],
+  "repositories": ["github.com"]
+}

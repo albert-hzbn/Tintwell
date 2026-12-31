@@ -5,6 +5,7 @@
 //!
 //! The editor uses `Store` and `Process`. Extensions written in Rust use `serve`.
 
+pub mod board;
 pub mod form;
 mod manifest;
 mod message;

@@ -15,7 +15,7 @@ use crate::{picker, theme};
 /// How wide a drawing is compared to its height, which are 100 and 56.
 const SIZE: (f32, f32) = (100., 56.);
 
-pub(super) fn color(ink: Ink) -> Rgba {
+pub(crate) fn color(ink: Ink) -> Rgba {
     match ink {
         Ink::Text => theme::text(),
         Ink::Faint => theme::muted(),

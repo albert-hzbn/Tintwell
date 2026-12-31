@@ -1,5 +1,7 @@
 //! The window: everything that can be seen, and what connects it to files, hosts and programs.
 
+mod blocks;
+pub mod board;
 pub mod clipboard;
 pub mod commands;
 pub(crate) mod context_menus;
@@ -67,6 +69,7 @@ pub fn bind_keys(cx: &mut gpui::App) {
     preferences::bind_keys(cx);
     viewer::bind_keys(cx);
     form::bind_keys(cx);
+    board::bind_keys(cx);
     notebook::bind_keys(cx);
     workspace::find::bind_keys(cx);
     search_panel::bind_keys(cx);

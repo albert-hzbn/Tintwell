@@ -26,6 +26,7 @@ mod options;
 mod path_bar;
 mod previews;
 mod recovery;
+mod repository;
 mod saving;
 mod searching;
 mod session;
@@ -134,7 +135,7 @@ impl Tab {
     fn path(&self) -> Option<&Path> {
         match &self.file {
             Place::Local(file) => Some(&file.path),
-            Place::Viewed(Viewed { path, remote: None, .. }) => Some(path),
+            Place::Viewed(Viewed { path, remote: None, is_folder: false, .. }) => Some(path),
             _ => None,
         }
     }

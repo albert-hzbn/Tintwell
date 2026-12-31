@@ -206,6 +206,7 @@ impl Workspace {
         match self.active_place() {
             Place::Local(file) => here(&file.path),
             Place::Changes(path) => here(path),
+            Place::Viewed(Viewed { is_folder: true, path, .. }) => NewIn::Here(path.clone()),
             Place::Viewed(Viewed { remote: None, path, .. }) => here(path),
             Place::Remote(file) => NewIn::Host(folder_of(&file.path).to_owned()),
             Place::Viewed(Viewed { remote: Some((_, path)), .. }) => NewIn::Host(folder_of(path).to_owned()),

@@ -3,7 +3,7 @@
 ```
  crates/text ── crates/editor ──┐                      extensions/* (programs of their own)
  crates/syntax ─────────────────┼── crates/app            │  use crates/extension to talk to the editor,
- crates/ai ─────────────────────┤      │                  │  and crates/space, atomforge or calculation
+ crates/ai ─────────────────────┤      │                  │  and crates/space, atomforge, markdown …
  crates/extension ──────────────┘      └── stdin/stdout ──┘
                                 crates/testing drives the window of crates/app in all tests
 ```
@@ -22,6 +22,7 @@ library that draws the window. [modules.md](modules.md) has every file.
 - **`crates/extension`** has both sides of the protocol for extensions. The editor uses `Store` (which there are) and
   `Process` (one that runs), and extensions use `serve`.
 - **`crates/space`** draws things in space without a graphics card, and **`crates/atomforge`** reads atomic structures.
+- **`crates/markdown`** takes Markdown apart for notebooks and for what people write on GitHub.
 - **`crates/calculation`** has what the forms for VASP and Quantum ESPRESSO share: what a crystal needs, k-points, and pictures.
 - **`crates/app`** is the window.
 - **`crates/testing`** is for tests only, see [testing.md](testing.md).
@@ -31,7 +32,7 @@ library that draws the window. [modules.md](modules.md) has every file.
 `Workspace` in `crates/app/src/workspace.rs` is the root. It owns the tabs and everything around them, and its
 files in `crates/app/src/workspace/` have one topic each: `tabs`, `split`, `opening`, `saving`, `closing`, `remote`,
 `extensions`, `assistant` and so on. A tab always has an `EditorView`. If an extension shows the file, the tab has a
-`Viewer` in front of it, which can hold a form, a notebook or a whole program.
+`Viewer` in front of it, which can hold a form, a notebook, a page with lists and buttons, or a whole program.
 
 - **GPUI's part for Linux** is a changed copy in `vendor/gpui_platform_linux`, so that the clipboard does not hold up the
   window. Its `CHANGES.md` says what is different and what to do with a new version of GPUI.

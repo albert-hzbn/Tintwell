@@ -2331,6 +2331,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2b83c778dfa203a4d6e56e6669997027f9ff599f84068cb77b1384f4f2a6628b"
 
 [[package]]
+name = "github"
+version = "1.0.0"
+dependencies = [
+ "app",
+ "extension",
+ "gpui",
+ "image",
+ "markdown",
+ "serde_json",
+ "testing",
+]
+
+[[package]]
 name = "gl_generator"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4127,6 +4140,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 
 [[package]]
+name = "markdown"
+version = "0.1.0"
+dependencies = [
+ "extension",
+ "pulldown-cmark",
+]
+
+[[package]]
 name = "maybe-rayon"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4391,7 +4412,7 @@ dependencies = [
  "extension",
  "gpui",
  "image",
- "pulldown-cmark",
+ "markdown",
  "serde",
  "serde_json",
  "testing",

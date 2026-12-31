@@ -104,6 +104,11 @@ impl Store {
         self.find(|m| m.edits(file))
     }
 
+    /// The one for a repository that is published on these hosts.
+    pub fn for_repository(&self, hosts: &[String]) -> Option<Known> {
+        self.find(|m| m.knows_host(hosts))
+    }
+
     fn find(&self, fits: impl Fn(&Manifest) -> bool) -> Option<Known> {
         let fits = |known: &Known| known.manifest().is_some_and(&fits);
         self.list().into_iter().filter(fits).max_by_key(Known::is_usable)

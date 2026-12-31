@@ -1,0 +1,9 @@
+[package]
+name = "markdown"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+extension.workspace = true
+pulldown-cmark.workspace = true

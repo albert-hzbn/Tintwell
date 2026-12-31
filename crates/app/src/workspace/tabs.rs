@@ -51,6 +51,9 @@ impl Workspace {
         let title = match &file {
             Place::Local(file) => name(&file.path),
             Place::Remote(file) => name(Path::new(&file.path)),
+            Place::Viewed(viewed) if viewed.is_folder => {
+                format!("{}: {}", viewed.extension_name, name(&viewed.path))
+            }
             Place::Viewed(viewed) => {
                 let path = viewed.remote.as_ref().map_or(&*viewed.path, |(_, path)| Path::new(path));
                 format!("{}{}", name(path), if viewed.is_preview { PREVIEW } else { "" })

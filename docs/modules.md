@@ -11,6 +11,9 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 
 ## crates/app
 
+- `src/blocks.rs`: Draws texts with headings, lists, tables and pictures, which extensions send as blocks.
+- `src/board/drawing.rs`: How a page of an extension looks.
+- `src/board.rs`: Shows a page of an extension with lists, texts, fields and buttons, and says what was pressed on it.
 - `src/clipboard.rs`: Copying and pasting, also with what is selected on Linux, which the middle mouse button pastes.
 - `src/commands.rs`: Every command that has a menu entry, with its shortcut.
 - `src/context_menus.rs`: What a right click offers, for each thing in the window that has such a menu.
@@ -75,7 +78,9 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/tree/root.rs`: The folder that the tree shows, here or on a host, and changing the files in it.
 - `src/tree.rs`: The files of the opened folder, beside the text.
 - `src/unsaved.rs`: The question about unsaved changes, asked once for all files that are about to be closed.
+- `src/viewer/boards.rs`: Pages with lists and buttons, which an extension describes and the editor draws.
 - `src/viewer/forms.rs`: Forms and notebooks, which an extension describes and the editor draws.
+- `src/viewer/message.rs`: What is in the place of a file that cannot be shown: the reason, and a button that may help.
 - `src/viewer/mouse.rs`: What the mouse does.
 - `src/viewer/pages.rs`: Pages under each other: scrolling, zooming, and which parts are drawn how sharply.
 - `src/viewer/playing.rs`: Moving pictures and videos.
@@ -110,6 +115,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/workspace/previews.rs`: Which extensions can show the active text in another way, and showing it with one of them.
 - `src/workspace/recovery.rs`: Keeps texts that are not saved, so that they come back after a crash or a power failure.
 - `src/workspace/remote.rs`: Working on another computer: its files in tabs, its folders in the lists, its shell in the terminal.
+- `src/workspace/repository.rs`: The page about the repository of the folder on the host where it is published, such as GitHub.
 - `src/workspace/saving.rs`: Saving texts here and on hosts, and going back to what was saved.
 - `src/workspace/searching.rs`: Finding text in all files of the folder, and going to what was found.
 - `src/workspace/session.rs`: Remembers which files and folder are open, and opens them again at the next start.
@@ -195,6 +201,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 
 ## crates/extension
 
+- `src/board.rs`: Pages with lists, texts, fields and buttons, for what is not in a file, such as the pull requests of a repository.
 - `src/form.rs`: Forms, with which an extension helps to write text files.
 - `src/lib.rs`: Extensions add features to the editor.
 - `src/manifest.rs`: `extension.json`: what an extension is called, and which files it is for.
@@ -204,6 +211,10 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/program.rs`: Programs with controls of their own.
 - `src/serve.rs`: The side of an extension: opens files when the editor asks, each on a thread of its own.
 - `src/store.rs`: The folders with extensions: those on offer, and those that were added.
+
+## crates/markdown
+
+- `src/lib.rs`: Takes Markdown apart into blocks that the editor can draw, and formulas into letters that look like them.
 
 ## crates/space
 
@@ -269,6 +280,19 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/tests.rs`: What the form does with inputs, from the first one to all its suggestions.
 - `tests/window.rs`: Drives the editor's real window with the real extension.
 
+## extensions/github
+
+- `src/desk.rs`: Knows which page is shown, and does what is pressed on it.
+- `src/lists.rs`: The lists of pull requests and issues.
+- `src/looks.rs`: Turns what GitHub says into words, colors and lines.
+- `src/main.rs`: Shows the pull requests, issues and Actions of a repository on GitHub.
+- `src/new.rs`: Writing a new pull request or issue.
+- `src/repository.rs`: Finds out which repository on GitHub a folder belongs to.
+- `src/run.rs`: Runs `gh` and `git`, and says in plain words what went wrong.
+- `src/runs.rs`: What GitHub's Actions have run, and why something failed.
+- `src/talk.rs`: One pull request or issue, with what people say about it.
+- `tests/window.rs`: Drives the editor's real window with the real extension, and a stand-in for GitHub's program `gh`.
+
 ## extensions/image-viewer
 
 - `src/decode.rs`: Reads images of all kinds.
@@ -299,7 +323,6 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/desk.rs`: A notebook that is open: does what the user wants, and talks to the program that runs its code.
 - `src/main.rs`: Shows Jupyter notebooks, lets the user change them, and runs their Python code.
 - `src/tests.rs`: Changing notebooks without a Python.
-- `src/words.rs`: Takes Markdown apart into blocks that the editor can draw, and formulas into letters that look like them.
 - `tests/window.rs`: Drives the editor's real window with the real extension and a real Python.
 
 ## extensions/pdf-reader

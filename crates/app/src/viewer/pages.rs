@@ -48,6 +48,11 @@ impl Viewer {
         }
     }
 
+    /// Whether what is shown can be made larger and smaller.
+    pub fn has_zoom(&self) -> bool {
+        self.is_shown() && !self.is_program() && self.board.is_none()
+    }
+
     pub fn zoom_by(&mut self, factor: f64, cx: &mut Context<Self>) {
         if let Some(notebook) = self.notebook.clone() {
             self.zoom = (self.zoom * factor).clamp(0.4, 5.);

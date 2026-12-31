@@ -38,6 +38,8 @@ pub(crate) struct Extensions {
 pub(crate) struct Viewed {
     /// Where to read it on this computer.
     pub path: PathBuf,
+    /// Whether it is the folder of a repository, and not a file.
+    pub is_folder: bool,
     /// Whether the text of the file can be open beside this.
     pub is_preview: bool,
     /// The host and the path there, if this is a copy of a file on a host.
@@ -81,6 +83,8 @@ pub(crate) enum Then {
     /// Shows it although it opens as text.
     Preview(PathBuf),
     PreviewRemote(String),
+    /// Shows the page of the repository in this folder.
+    Repository(PathBuf),
 }
 
 /// What can be done with an extension that was added.
@@ -242,6 +246,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if !known.is_usable() {
+            if path.is_dir() {
+                return self.offer_extension(known, path, Then::Repository(path.into()), cx);
+            }
             let opens = known.manifest().is_some_and(|m| m.opens(path));
             let then = if opens { Then::Open(path.into()) } else { Then::Preview(path.into()) };
             return self.offer_extension(known, path, then, cx);
@@ -276,6 +283,7 @@ impl Workspace {
         let (remote, home) = from.unzip();
         let is_preview = known.manifest().is_some_and(|manifest| !manifest.opens(&path));
         let viewed = Viewed {
+            is_folder: path.is_dir(),
             path,
             is_preview,
             remote,
@@ -339,6 +347,7 @@ impl Workspace {
             ViewerEvent::ChoosePython(path) => self.remember_python(id, path, cx),
             ViewerEvent::Filled(files) => self.form_filled(id, files, window, cx),
             ViewerEvent::Unsaved(is_unsaved) => self.program_unsaved(id, *is_unsaved, cx),
+            ViewerEvent::FilesChanged => self.files_changed(cx),
             ViewerEvent::ProgramShown => self.watch_home(id, cx),
             ViewerEvent::Ended => self.remove_tab(id, window, cx),
             ViewerEvent::ShowElsewhere(what) => self.show_elsewhere(what, window, cx),
@@ -503,7 +512,7 @@ impl Workspace {
         match then {
             Then::Open(path) => self.open_path(&path, window, cx),
             Then::OpenRemote(path) => self.open_remote(path, window, cx),
-            Then::Preview(path) => {
+            Then::Preview(path) | Then::Repository(path) => {
                 if let Some(known) = self.extensions.store.get(&manifest.id) {
                     self.view_file(&known, &path, window, cx);
                 }
@@ -559,6 +568,7 @@ impl Workspace {
     pub(crate) fn extension_actions(root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         root.on_action(cx.listener(Self::show_extensions))
             .on_action(cx.listener(Self::open_preview))
+            .on_action(cx.listener(Self::show_repository))
             .on_action(cx.listener(Self::new_from_extension))
     }
 }

@@ -54,6 +54,7 @@ fn pages_are_drawn_and_have_text() {
             form: None,
             notebook: false,
             program: false,
+            board: false,
         }
     );
     std::fs::remove_file(path).unwrap(); // It has been read.

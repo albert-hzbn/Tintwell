@@ -106,7 +106,7 @@ hosts have no marks. Filters and other programs that a repository itself sets up
 ## Extensions
 
 View > Extensions (`Ctrl+Shift+X`) lists them. Enter adds one, or offers to remove one that was added. Opening a
-file that one of them can show offers to add it. So far there are nine:
+file that one of them can show offers to add it. So far there are ten:
 
 - **PDF Reader** shows PDF files. The arrow keys, Page Up and Page Down, Space, and Home and End move; Ctrl+G
   goes to a page. Zoom, Find and copying work as in texts. It handles files with a password and files on
@@ -151,6 +151,8 @@ file that one of them can show offers to add it. So far there are nine:
 All but AtomForge zoom with `Ctrl +`, `Ctrl -` and `Ctrl 0`, with Ctrl and the mouse wheel, and with the buttons at the lower
 right. What is under the mouse stays there. For images and videos the wheel zooms without Ctrl too.
 
+- **GitHub** is for folders whose repository is on GitHub, see below.
+
 An extension is a folder with a program and an `extension.json`. "Add from a folder" takes any such folder:
 
 ```json
@@ -167,7 +169,24 @@ changed, and `"creates"` lists files for New from Extension.
 The program starts when a file needs it, serves all tabs with such files, and ends with the last of them. It
 talks over its standard input and output, as described in `crates/extension/src/message.rs`, so it can be
 written in any language; Rust programs can use `extension::serve`. Today extensions can show files as pages,
-pictures, videos, things in space, forms, notebooks or whole programs, nothing else. They run with all rights of the user and are not checked, so only add those you trust.
+pictures, videos, things in space, forms, notebooks or whole programs, and pages with lists and buttons for a repository, nothing else. They run with all rights of the user and are not checked, so only add those you trust.
+
+## GitHub
+
+Git > Pull Requests and Issues (`Ctrl+K Shift+R`) shows what is on GitHub for the repository of your folder, and offers to add the
+extension the first time. It needs GitHub's program [`gh`](https://cli.github.com), and once `gh auth login` in the terminal. The login stays
+with `gh`; the editor and the extension never see it.
+
+- **Pull requests:** the list, searched with the words that GitHub has, such as `is:closed author:@me`; one with its checks, conversation and
+  changes; comments and approvals. **Check Out** switches your folder to its branch, and reads open files without unsaved changes again.
+- **New Pull Request** takes the branch that you are on, with the title and description of your last commit, and pushes it if needed.
+- **Issues:** the same list and search, reading, commenting and writing new ones.
+- **Actions:** what has run, each step, and the log of what failed, which can run again. While something runs, the page follows it.
+
+The arrow keys, Tab and Enter work everywhere, `Escape` goes back, and `Ctrl+Enter` sends a comment. Except for a comment that you send, everything that others
+will see asks first. What you type stays while you look at other pages, and closing the tab asks before it is lost, but it does not come
+back after a crash. Merging, remarks on single lines, labels and closing are for the browser, where "Open in Browser" leads. Only
+github.com works, not GitHub Enterprise.
 
 ## Settings
 
@@ -338,9 +357,10 @@ Claude model's safety checks decline a request, the API may let another Claude m
 | `crates/ai` | Language models, local and hosted |
 | `crates/extension` | Adding, removing and running extensions, and what is needed to write one |
 | `crates/space`, `crates/atomforge` | For extensions: draws things in space; reads atomic structures, translated from AtomForge |
+| `crates/markdown` | For extensions: how texts in Markdown look |
 | `crates/calculation` | For extensions: what the forms for VASP and Quantum ESPRESSO have in common |
 | `crates/testing` | Drives the real window in tests |
-| `extensions` | The nine extensions, each a program of its own |
+| `extensions` | The ten extensions, each a program of its own |
 | `tools` | Checking, building and installing, starting an extension, themes, and the comparison with VS Code |
 
 ```sh

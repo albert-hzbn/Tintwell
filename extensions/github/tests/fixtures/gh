@@ -1,0 +1,51 @@
+#!/bin/sh
+# Stands in for GitHub's program `gh`. Writes down what it was asked, and answers with a small repository.
+here=$(dirname "$0")
+{ printf '%s' "$1"; shift; for word in "$@"; do printf ' %s' "$word"; done; printf '\n'; } >>"$here/asked"
+[ -e "$here/no-login" ] && { echo "To get started with GitHub CLI, please run:  gh auth login" >&2; exit 4; }
+[ -e "$here/slow" ] && sleep 0.3
+# `echo` of some shells changes what is in the JSON.
+say() { printf '%s\n' "$1"; }
+said() { cat >>"$here/said"; }
+last=$(tail -n 1 "$here/asked")
+case $last in
+"pr list "*"search=is:closed "*)
+	say '[]' ;;
+"pr list "*)
+	say '[{"number":12,"title":"Make it faster","author":{"login":"ada"},"isDraft":false,"state":"OPEN","updatedAt":"2026-12-30T10:00:00Z","reviewDecision":"APPROVED","labels":[{"name":"speed"}]},
+	{"number":9,"title":"An idea","author":{"login":"bob"},"isDraft":true,"state":"OPEN","updatedAt":"2026-12-01T10:00:00Z","reviewDecision":"","labels":[]}]' ;;
+"pr view 12 "*)
+	say '{"number":12,"title":"Make it faster","author":{"login":"ada"},"body":"<!-- Fill in -->\n## Why\nIt was **slow**, see [this](https://example.org).","state":"OPEN","isDraft":false,"createdAt":"2026-12-30T09:00:00Z","baseRefName":"main","headRefName":"faster","additions":1,"deletions":1,"changedFiles":1,"mergeable":"MERGEABLE",
+	"comments":[{"author":{"login":"bob"},"body":"Second","createdAt":"2026-12-30T11:00:00Z"}],
+	"reviews":[{"author":{"login":"eve"},"body":"","state":"APPROVED","submittedAt":"2026-12-30T10:00:00Z"},{"author":{"login":"eve"},"body":"","state":"COMMENTED","submittedAt":"2026-12-30T12:00:00Z"}],
+	"statusCheckRollup":[{"name":"lint","workflowName":"CI","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"test","workflowName":"CI","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/them/thing/actions/runs/77/job/5"}]}' ;;
+"pr view 13 "*)
+	say '{"number":13,"title":"Mine","author":{"login":"me"},"body":"","state":"OPEN","isDraft":false,"createdAt":"2026-12-30T09:00:00Z","baseRefName":"main","headRefName":"mine","additions":1,"deletions":0,"changedFiles":1,"mergeable":"UNKNOWN","comments":[],"reviews":[],"statusCheckRollup":[]}' ;;
+"pr diff 12 "*)
+	printf 'diff --git a/a.txt b/a.txt\nindex 1..2 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-text\n+faster\n' ;;
+"pr comment 12 "* | "issue comment 3 "*)
+	[ -e "$here/no-network" ] && { echo "error connecting to api.github.com" >&2; exit 1; }
+	said ;;
+"pr review 12 "*) ;;
+"pr checkout 12 "*)
+	git switch --quiet faster ;;
+"pr create "*)
+	said; echo "https://github.com/them/thing/pull/13" ;;
+"issue list "*)
+	say '[{"number":3,"title":"It breaks","author":{"login":"bob"},"state":"OPEN","updatedAt":"2026-12-30T10:00:00Z","labels":[]}]' ;;
+"issue view 3 "*)
+	say '{"number":3,"title":"It breaks","author":null,"body":"Always.","state":"OPEN","createdAt":"2026-12-30T10:00:00Z","comments":[]}' ;;
+"issue create "*)
+	said; echo "https://github.com/them/thing/issues/3" ;;
+"run list "*)
+	say '[{"databaseId":77,"displayTitle":"Make it faster","workflowName":"CI","status":"completed","conclusion":"failure","headBranch":"faster","createdAt":"2026-12-30T10:00:00Z"}]' ;;
+"run view 77 "*--log-failed*)
+	printf 'test\tRun tests\t2026-12-30T10:00:00.1Z ##[error]It broke\n' ;;
+"run view 77 "*)
+	say '{"displayTitle":"Make it faster","workflowName":"CI","status":"completed","conclusion":"failure","headBranch":"faster","createdAt":"2026-12-30T10:00:00Z","jobs":[{"name":"test","steps":[{"name":"Run tests","status":"completed","conclusion":"failure"}]}]}' ;;
+"run rerun 77 "*) ;;
+"repo view "*)
+	say '{"defaultBranchRef":{"name":"main"}}' ;;
+*)
+	echo "the stand-in does not know: $last" >&2; exit 1 ;;
+esac

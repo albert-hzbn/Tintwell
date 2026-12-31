@@ -119,6 +119,15 @@ impl Session<'_> {
         self.serve(0, opened, handle);
     }
 
+    /// The same for pages with lists and buttons. For an extension of a repository, the path is its folder.
+    pub fn show_board(self, handle: impl FnMut(Ask) -> Answer) {
+        let mut opened = Answer::opened(vec![], false);
+        if let Answer::Opened { board, .. } = &mut opened {
+            *board = true;
+        }
+        self.serve(0, opened, handle);
+    }
+
     fn serve(self, count: usize, opened: Answer, mut handle: impl FnMut(Ask) -> Answer) {
         self.answer(opened);
         for (id, ask) in self.asked {
@@ -126,7 +135,7 @@ impl Session<'_> {
             let exists = match ask {
                 Ask::Draw { page, .. } | Ask::Text { page } => page < count,
                 Ask::Look(ref look) => look.step < count,
-                Ask::Fill(_) | Ask::Work(_) | Ask::Drive(_) => true,
+                Ask::Fill(_) | Ask::Press(_) | Ask::Work(_) | Ask::Drive(_) => true,
                 Ask::Watch { .. } | Ask::Play { .. } | Ask::Seek { .. } | Ask::Volume { .. } => true,
                 Ask::Close => return,
                 Ask::Open { .. } => false,

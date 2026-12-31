@@ -18,6 +18,7 @@ atomforge = { path = "crates/atomforge" }
 calculation = { path = "crates/calculation" }
 editor = { path = "crates/editor" }
 extension = { path = "crates/extension" }
+markdown = { path = "crates/markdown" }
 space = { path = "crates/space" }
 syntax = { path = "crates/syntax" }
 testing = { path = "crates/testing" }

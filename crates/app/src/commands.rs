@@ -48,6 +48,7 @@ actions!(
         NextChange,
         PreviousChange,
         UndoGitChange,
+        ShowRepository,
         FoldBlock,
         UnfoldBlock,
         FoldAll,
@@ -431,6 +432,7 @@ pub(crate) fn default_menus() -> Vec<Menu> {
                     "Changed Files…", "secondary-shift-g" => ChangedFiles;
                 }
                 OUTSIDE_TERMINAL {
+                    "Pull Requests and Issues", "secondary-k shift-r" => ShowRepository;
                     "Show Changes", "secondary-k shift-g" => ShowChanges;
                     "Next Change", "alt-f5" => NextChange;
                     "Previous Change", "shift-alt-f5" => PreviousChange;

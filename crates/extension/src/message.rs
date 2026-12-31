@@ -9,6 +9,7 @@ use std::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
+    board::{Board, Press},
     form::{Fill, Form},
     notebook::{Notebook, Work},
     program::{Drive, Driven},
@@ -68,6 +69,8 @@ pub enum Ask {
     Look(Look),
     /// Show a form, after a change if there is one.
     Fill(Fill),
+    /// Show a page with lists and buttons, after something on it was pressed.
+    Press(Press),
     /// Do something in a notebook, or only show it.
     Work(Work),
     /// Tell a program what the user did, and show how it looks then.
@@ -232,6 +235,9 @@ pub enum Answer {
         /// For a program with controls of its own. The editor then drives it instead of asking for pages.
         #[serde(default)]
         program: bool,
+        /// For pages with lists and buttons. The editor then says what was pressed.
+        #[serde(default)]
+        board: bool,
     },
     /// The file needs a password, or another one.
     NeedsPassword,
@@ -250,6 +256,7 @@ pub enum Answer {
     Text(Text),
     Form(Box<Form>),
     Notebook(Box<Notebook>),
+    Board(Box<Board>),
     /// How a program looks. The pixels follow as for `Drawn`.
     Driven(Driven),
     /// How a thing in space looks. The pixels follow as for `Drawn`.
@@ -292,6 +299,7 @@ impl Answer {
             form: None,
             notebook: false,
             program: false,
+            board: false,
         }
     }
 

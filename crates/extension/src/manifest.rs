@@ -37,6 +37,9 @@ pub struct Manifest {
     /// Endings of texts that it shows in another way while they are changed, such as `ipynb`.
     #[serde(default)]
     pub edits: Vec<String>,
+    /// Hosts on which people publish repositories, such as `github.com`, if it is for the whole folder of one.
+    #[serde(default)]
+    pub repositories: Vec<String>,
     /// New files that it helps to write.
     #[serde(default)]
     pub creates: Vec<Creates>,
@@ -135,6 +138,11 @@ impl Manifest {
     /// `start` is how its text begins.
     pub fn previews(&self, file: &Path, start: &str) -> bool {
         has_ending(file, &self.previews) || has_name(file, &self.preview_names) || self.knows_text(start)
+    }
+
+    /// Whether it is for a repository that is published on one of these hosts.
+    pub fn knows_host(&self, hosts: &[String]) -> bool {
+        self.repositories.iter().any(|host| hosts.contains(host))
     }
 
     /// How well it fits as a preview: best if it knows the text, and a simple preview before all else.

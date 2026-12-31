@@ -4,7 +4,9 @@
 //! The text of the pages goes into an `EditorView` that is never shown. So finding, copying and asking
 //! a model work on it as on any text, and this view marks the results on the pages.
 
+mod boards;
 mod forms;
+mod message;
 mod mouse;
 mod pages;
 mod playing;
@@ -30,13 +32,13 @@ use gpui::{
 };
 
 use crate::{
+    board::BoardView,
     editor_view::{
         Copy, DocumentEnd, DocumentStart, Down, EditorView, Left, PageDown, PageUp, Redo, Right, SelectAll,
         SingleCursor, Undo, Up,
     },
     form::FormView,
     notebook::NotebookView,
-    picker::field,
     theme,
 };
 
@@ -78,6 +80,8 @@ pub enum ViewerEvent {
     Filled(Vec<(String, String)>),
     /// A program has something that would be lost without saving, or not any more.
     Unsaved(bool),
+    /// Files of the repository may have changed.
+    FilesChanged,
     /// A program with controls of its own is there now.
     ProgramShown,
     /// The user has quit the program.
@@ -156,6 +160,7 @@ pub struct Viewer {
     /// The view of a form, and the names of its files.
     form: Option<(Entity<FormView>, Vec<String>)>,
     was_filled: bool,
+    board: Option<Entity<BoardView>>,
     notebook: Option<Entity<NotebookView>>,
     /// The text of the notebook that the extension knows, and its version in the editor.
     known: (Option<String>, u64),
@@ -252,6 +257,7 @@ impl Viewer {
             program: None,
             form: None,
             was_filled: false,
+            board: None,
             notebook: None,
             known: (None, 0),
             about: String::new(),
@@ -306,10 +312,12 @@ impl Viewer {
                         form,
                         notebook,
                         program,
+                        board,
                     }) => {
                         this.show(pages, picture, frames, video);
                         this.show_form(form, window, cx);
                         this.show_notebook(notebook, window, cx);
+                        this.show_board(board, window, cx);
                         this.space = None;
                         solid.into_iter().for_each(|solid| this.show_solid(solid));
                         if program {
@@ -399,7 +407,7 @@ impl Viewer {
     pub fn is_outdated(&self) -> bool {
         let now = self.modified();
         // A program has its own state, which would be lost, and often writes the file itself.
-        !self.is_program() && now.is_some() && now != self.changed
+        !self.is_program() && self.board.is_none() && now.is_some() && now != self.changed
     }
 
     /// For a copy from another computer.
@@ -478,7 +486,7 @@ impl Viewer {
 
     /// Whether there are pages with text, which can be searched and copied.
     pub fn has_pages(&self) -> bool {
-        self.is_shown() && !self.is_picture && !self.is_program()
+        self.is_shown() && !self.is_picture && !self.is_program() && self.board.is_none()
     }
 
     pub fn is_picture(&self) -> bool {
@@ -498,7 +506,7 @@ impl Viewer {
         if let Some(space) = &self.space {
             return space.seen.about.clone();
         }
-        if self.form.is_some() || self.is_program() {
+        if self.form.is_some() || self.board.is_some() || self.is_program() {
             return String::new();
         }
         match self.pages.first() {
@@ -528,44 +536,6 @@ impl Viewer {
     fn has_lost_process(&self) -> bool {
         self.process.as_ref().is_some_and(|(process, _)| process.has_ended())
     }
-
-    fn render_message(&self, text: String, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let button = |label: &'static str| {
-            div()
-                .id("retry")
-                .flex_none()
-                .px_3()
-                .py_1()
-                .rounded_sm()
-                .cursor_pointer()
-                .bg(theme::button())
-                .text_color(theme::button_text())
-                .child(label)
-        };
-        let help = match &self.state {
-            State::Password { .. } => div()
-                .key_context("Password")
-                .on_action(cx.listener(|_, _: &EnterPassword, _, cx| cx.emit(ViewerEvent::Retry)))
-                .flex()
-                .gap_2()
-                .child(field(&self.password).w(px(240.)))
-                .child(button("Open").on_click(cx.listener(|_, _, _, cx| cx.emit(ViewerEvent::Retry)))),
-            state => {
-                let label = if matches!(state, State::Closed) { "Add the Extension" } else { "Try Again" };
-                div().child(button(label).on_click(cx.listener(|_, _, _, cx| cx.emit(ViewerEvent::Retry))))
-            }
-        };
-        div()
-            .size_full()
-            .p_4()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_3()
-            .child(div().max_w(px(560.)).child(text))
-            .child(help)
-    }
 }
 
 impl Render for Viewer {
@@ -578,6 +548,9 @@ impl Render for Viewer {
         }
         if self.is_program() {
             return root.child(self.render_program(cx)).into_any_element();
+        }
+        if let Some(board) = &self.board {
+            return root.child(board.clone()).into_any_element();
         }
         if let Some((form, _)) = &self.form {
             return root.child(form.clone()).into_any_element();

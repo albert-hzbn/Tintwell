@@ -36,6 +36,7 @@ This makes a folder in `extensions/` that works and has a test. Change its `src/
 | `preview_texts` | The same for first words of lines, such as `&system`, in lowercase. It comes before the others |
 | `preview_label` | Another text for that button |
 | `edits` | Endings of texts that it shows in its own way while they are changed, such as `ipynb` |
+| `repositories` | Hosts such as `github.com`. It is then for the folder of a repository that is published there, with Git > Pull Requests and Issues |
 | `creates` | Files for File > New from Extension, each with `name` and `file` |
 
 `crates/extension/src/manifest.rs` reads it.
@@ -53,6 +54,7 @@ one of these, with a function that answers the questions that follow:
 | `show_solid` | A thing in space that can be turned | `Look` | `extensions/structure-viewer/src/main.rs` |
 | `show_form` | Fields that write text files | `Fill` | `extensions/espresso-input/src/main.rs` |
 | `show_notebook` | Cells that are changed and run | `Work` | `extensions/notebook/src/main.rs` |
+| `show_board` | Pages with lists, texts, fields and buttons | `Press` | `extensions/github/src/main.rs` |
 | `show_program` | A program with its own interface | `Drive` | `extensions/atomforge-app/src/main.rs` |
 
 Or it says why not: `refuse(reason)`, `needs_password()`, or `needs(name)` for a file beside this one, which the editor then
@@ -66,6 +68,15 @@ copies from the host. `session.beside` has the names there.
 The texts are the only state: each `Fill` has them, and the answer has the fields and the texts that changed. Put what everybody
 needs into the first group, and fold the others with `is_folded` and a `summary` of their values. A field with a `problem` is listed
 above all groups, and `suggested` gives it a button that solves it. `crates/calculation/src/controls.rs` helps with this.
+
+## Pages with lists and buttons
+
+These are for what is not in a file. `session.path` is the folder of the repository. Each `Press` says which row or button was pressed, with what is in the
+fields, and the first one is empty. The `Board` that answers it is the whole page. `crates/extension/src/board.rs` describes both.
+
+- Answer with the same page and a `note` if something goes wrong. After `Answer::failed` the user has to start over.
+- What is typed stays in the editor. Fields with `is_draft` are asked about before they are lost, and `clear` empties those that were used.
+- A button that others will notice, or that is hard to undo, has a `question`.
 
 ## Whole programs
 

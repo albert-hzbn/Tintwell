@@ -1,6 +1,6 @@
 //! Shows the form of an extension: its fields on the left, and what the chosen one does on the right.
 
-mod drawing;
+pub(crate) mod drawing;
 mod folding;
 mod numbers;
 

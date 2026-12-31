@@ -9,10 +9,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use extension::notebook::{self, Act, Kind, Notebook, Picture, Start, State, Work};
 use serde_json::{Value, json};
 
-use crate::{
-    book::{self, Book, overwritten, text_of},
-    words,
-};
+use crate::book::{self, Book, overwritten, text_of};
 
 const KERNEL: &str = include_str!("kernel.py");
 
@@ -359,7 +356,7 @@ impl Desk {
                 _ => String::new(),
             };
             let blocks = match kind {
-                Kind::Words => words::blocks(&text, |from| self.picture(cell, from)),
+                Kind::Words => markdown::blocks(&text, |from| self.picture(cell, from)),
                 _ => vec![],
             };
             let outputs = cell.outputs.iter_mut().map(|output| {
