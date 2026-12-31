@@ -3,8 +3,10 @@
 mod behind;
 mod blinking;
 mod blocks;
+mod changes;
 mod color_marks;
 mod element;
+mod folds;
 mod guides;
 mod marks;
 mod minimap;
@@ -15,7 +17,11 @@ mod wrapping;
 use behind::Work;
 pub use behind::{AT_ONCE, Done};
 use blinking::Blinking;
+use changes::Changes;
+pub use changes::MOST as MOST_COMPARED;
 use element::{Drawn, EditorElement};
+pub use folds::Folding;
+use folds::Folds;
 use guides::Pair;
 pub use guides::{CursorShape, Looks};
 use marks::Mark;
@@ -151,6 +157,10 @@ pub struct EditorView {
     mark_ranges: (u64, Vec<Range<usize>>),
     /// Search matches in the current text, sorted.
     matches: Vec<Range<usize>>,
+    /// What differs from the last commit.
+    changes: Changes,
+    /// Blocks of which only the first line is shown.
+    folds: Folds,
     /// For inputs such as the search field: one line, without line numbers.
     single_line: bool,
     /// Shows dots instead of the text.
@@ -215,6 +225,8 @@ impl EditorView {
             marks: vec![],
             mark_ranges: (u64::MAX, vec![]),
             matches: vec![],
+            changes: Changes::default(),
+            folds: Folds::default(),
             single_line: false,
             masked: false,
             is_cell: false,
@@ -264,6 +276,7 @@ impl EditorView {
         self.colors = Highlighter::new("plaintext", self.editor.snapshot());
         self.matches.clear();
         self.cell_rows = None;
+        self.folds = Folds::default();
         self.marks.clear();
         self.mark_ranges.0 = u64::MAX;
         cx.notify();
@@ -375,9 +388,11 @@ impl EditorView {
         self.composing = None;
         self.note_move();
         self.keep_cursor();
+        let selections = self.read_only.then(|| self.editor.selections().to_vec());
         let mut changes = command(&mut self.editor);
-        if self.read_only && !changes.is_empty() {
+        if let Some(selections) = selections.filter(|_| !changes.is_empty()) {
             self.editor.undo();
+            self.editor.select(selections);
             changes.clear();
         }
         if !changes.is_empty() {
@@ -443,11 +458,7 @@ impl EditorView {
             };
             return self.run_in_turn(go, cx);
         }
-        let wrapping = self.wrapping(window);
-        self.update(cx, |e| {
-            e.go_with(motion, extend, |at, goal| wrapping.as_ref()?.go(at, motion, goal));
-            vec![]
-        });
+        self.go_over(motion, extend, window, cx);
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {

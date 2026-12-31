@@ -29,7 +29,7 @@ const SHELL: &[u8] = include_bytes!("../icons/shell.svg");
 const TABLE: &[u8] = include_bytes!("../icons/table.svg");
 const BOOK: &[u8] = include_bytes!("../icons/book.svg");
 const LOCK: &[u8] = include_bytes!("../icons/lock.svg");
-const BRANCH: &[u8] = include_bytes!("../icons/branch.svg");
+pub const BRANCH: &[u8] = include_bytes!("../icons/branch.svg");
 const ATOM: &[u8] = include_bytes!("../icons/atom.svg");
 
 pub fn icon(drawing: &[u8], size: Pixels, color: Rgba) -> Svg {

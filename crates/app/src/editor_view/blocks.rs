@@ -12,7 +12,7 @@ const FAR: usize = 1_000;
 pub(super) const MOST: usize = 5;
 
 /// The columns before the first letter, and that letter. An empty line has none.
-fn start_of(line: impl Iterator<Item = char>, tab_size: usize) -> Option<(usize, char)> {
+pub(super) fn start_of(line: impl Iterator<Item = char>, tab_size: usize) -> Option<(usize, char)> {
     let mut width = 0;
     for c in line {
         match c {
@@ -103,11 +103,10 @@ impl EditorView {
             return vec![];
         }
         let text = self.editor.snapshot();
-        let top = self.top.ceil() as usize;
         // Headers hide lines too, and what counts is the first line that can be seen.
         let mut shown = vec![];
         for hidden in 0..=MOST {
-            let line = top + hidden;
+            let line = self.folds.hidden.line(self.top_row().ceil() as usize + hidden);
             if line >= text.rope().len_lines() {
                 break;
             }
@@ -149,7 +148,7 @@ pub(super) fn paint(
     headers: &[Header],
     area: Bounds<Pixels>,
     line_height: Pixels,
-    (origin, text_left): (Pixels, Pixels),
+    (origin, text_left, numbers_right): (Pixels, Pixels, Pixels),
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -164,7 +163,7 @@ pub(super) fn paint(
     for (row, header) in headers.iter().enumerate() {
         let y = area.top() + line_height * row as f32;
         if let Some(number) = &header.number {
-            let at = point(text_left - px(16.) - number.width(), y);
+            let at = point(numbers_right - number.width(), y);
             let _ = number.paint(at, line_height, TextAlign::Left, None, window, cx);
         }
         let words = Bounds::from_corners(point(text_left, y), point(area.right(), y + line_height));

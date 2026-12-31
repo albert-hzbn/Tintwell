@@ -66,7 +66,7 @@ The choices behind it:
 | Extensions | Native programs, JSON and bytes over pipes | Any language, no cost while unused, a crash harms nothing |
 | Things in space | A renderer of our own on the processor | Works without a graphics card, and on every system the same |
 
-Planned: ripgrep's libraries for search, `gix` for reading and the `git` command for writing in Git, a client for
+Planned: ripgrep's libraries for search, the `git` command also for commits, a client for
 language servers, `tree-sitter` for structure, and the Agent Client Protocol for agents.
 
 **Risks of GPUI [checked]:** it is before 1.0, breaks its API, and Zed decides what goes in. So it is used only in
@@ -82,11 +82,9 @@ expressions, atomic saving, questions about conflicts, line endings and byte ord
 
 To do, about in this order:
 
-1. Folding, only for what is on screen.
-2. Snippets, and changing pairs together.
-3. Keeping unsaved text over a crash.
-4. Other encodings than UTF-8.
-5. Screen readers.
+1. Snippets, and changing pairs together.
+2. Other encodings than UTF-8.
+3. Screen readers.
 
 ## 6. Extensions
 
@@ -197,7 +195,7 @@ user ← review view ← evidence runner ← overlay ← tool calls (LSP, tests,
 
 | Tier | There | Missing |
 |---|---|---|
-| **1. Daily use** | File tree, tabs, splits, command palette, going to files, themes, settings, terminal, extensions, find and replace in a file, find in all files, auto save, session restore | Replace in all files, Git changes and diff, language servers, own shortcuts, snippets, updates |
+| **1. Daily use** | File tree, tabs, splits, command palette, going to files, themes, settings, terminal, extensions, find and replace in a file, find in all files, auto save, session restore, folding, unsaved text after a crash, Git changes and diff, own shortcuts | Replace in all files, language servers, snippets, updates |
 | **2. Full development** | Previews, minimap, sticky lines | Debugging, tasks, tests, problems, outline, merge editor, several folders, trust |
 | **3. Extended** | SSH, notebooks | WSL, containers, port forwarding, settings sync, other languages for menus |
 | **4. Decide later** | | Live collaboration, browser version, speech |
@@ -245,9 +243,9 @@ In order. There are no dates, because they depend on who works on it.
 | Phase | Contents | State |
 |---|---|---|
 | **0. Risky parts** | GPUI, overlays, comparing with VS Code, extension host | Done on Linux. The extension host was dropped |
-| **1. A solid text editor** | Editing, colors, themes, tabs, splits, palette, settings, terminal | Mostly done. Missing: own shortcuts, packages |
+| **1. A solid text editor** | Editing, colors, themes, tabs, splits, palette, settings, terminal | Mostly done. Missing: packages |
 | **2. Files of science, near and far** | Extensions, SSH, PDF, images, videos, structures, VASP, VTK, notebooks | Done in a first version |
-| **3. A developer's editor** | Git, language servers, problems, outline, tasks | Not started, but files can be changed in the tree |
+| **3. A developer's editor** | Git, language servers, problems, outline, tasks | Started: Git shows what has changed. Files can be changed in the tree |
 | **4. AI core** | Agents, evidence (A), grouped review (B), the editor's knowledge as tools (E), context inspector (H), sandbox (I), secret filter (J) | Chat and edits with Keep and Undo |
 | **5. Public beta** | macOS and Windows used by people, signed packages, updates, documentation for users | Not started |
 | **6. Lead on AI** | Undo by intent, several candidates, codemods, budgets, provenance, debugging, tours, living specs | Undo by step exists in the core |
@@ -265,7 +263,7 @@ In order. There are no dates, because they depend on who works on it.
 | Risk | Likelihood | Impact | Response |
 |---|---|---|---|
 | Scope grows without end | High | High | Phases with an end, extensions for special needs, known gaps written down |
-| Missing Git, search and language servers keep people away | High | High | Phase 3 before more kinds of files |
+| Missing language servers and commits keep people away | High | High | Phase 3 before more kinds of files |
 | GPUI breaks or changes direction | Medium | High | One exact version, used in one crate, and the license allows a fork |
 | Extensions harm their users | Medium | High | Confine and sign them before others can publish some |
 | An agent does damage or leaks data | Medium | Critical | Sandbox, overlays, secret filter, questions |
@@ -276,10 +274,9 @@ In order. There are no dates, because they depend on who works on it.
 
 ## 14. Next steps
 
-1. Git: what changed, beside the lines and in the tree, and a diff.
-2. A client for language servers, which brings problems, completions and going to definitions.
-3. Building the window on Windows, and somebody who uses it on macOS.
-4. A first package for Linux.
+1. A client for language servers, which brings problems, completions and going to definitions.
+2. Building the window on Windows, and somebody who uses it on macOS.
+3. A first package for Linux.
 
 ### Open questions
 

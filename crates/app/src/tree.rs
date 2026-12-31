@@ -10,17 +10,19 @@ use std::{
     collections::{HashMap, HashSet},
     ops::Range,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use gpui::{
     Action, AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, MouseButton,
-    MouseDownEvent, Pixels, Point, Render, ScrollStrategy, SharedString, Task, UniformListScrollHandle,
+    MouseDownEvent, Pixels, Point, Render, Rgba, ScrollStrategy, SharedString, Task, UniformListScrollHandle,
     Window, actions, div, prelude::*, px, uniform_list,
 };
 
 use crate::{
     context_menus,
     editor_view::{Copy, Cut, Paste},
+    git::{Kind, Repository},
     icons,
     ssh::SshError,
     theme,
@@ -35,6 +37,7 @@ actions!(
         NewFileHere,
         NewFolderHere,
         OpenBeside,
+        ShowEntryChanges,
         OpenInTerminal,
         RevealEntry,
         DownloadEntry,
@@ -79,6 +82,7 @@ pub enum Wish {
     NewFile,
     NewFolder,
     OpenBeside,
+    ShowChanges,
     OpenInTerminal,
     Reveal,
     /// Copy it from the host to a folder of this computer.
@@ -99,6 +103,8 @@ pub enum TreeEvent {
     MenuWanted(Point<Pixels>),
     Open(PathBuf),
     Failed(SshError),
+    /// The user wants to see what is there now.
+    Refreshed,
     /// Show or hide what has a name with a dot in front.
     ToggleHidden,
     /// The user wants to go back to the text.
@@ -118,6 +124,9 @@ pub struct FileTree {
     revealed: Option<PathBuf>,
     /// The file in the active tab.
     current: Option<PathBuf>,
+    repository: Option<Arc<Repository>>,
+    /// Folders in which something differs from the last commit.
+    changed_folders: HashSet<PathBuf>,
     /// Changes when another folder is opened, so that late answers about the old one are ignored.
     generation: usize,
     refreshing: Option<Task<()>>,
@@ -144,6 +153,8 @@ impl FileTree {
             selected: None,
             revealed: None,
             current: None,
+            repository: None,
+            changed_folders: HashSet::new(),
             generation: 0,
             refreshing: None,
             focus: cx.focus_handle(),
@@ -181,6 +192,41 @@ impl FileTree {
         }
     }
 
+    /// Marks what differs from the last commit.
+    pub(crate) fn set_repository(&mut self, repository: Option<Arc<Repository>>, cx: &mut Context<Self>) {
+        self.changed_folders.clear();
+        for path in repository.iter().flat_map(|repository| repository.changes.keys()) {
+            // The folders around it may be known from another file.
+            for folder in path.ancestors().skip(1) {
+                if !self.changed_folders.insert(folder.to_owned()) {
+                    break;
+                }
+            }
+        }
+        self.repository = repository;
+        cx.notify();
+    }
+
+    /// The letter and color of a file or folder that differs from the last commit.
+    fn mark(&self, entry: &Entry) -> Option<(&'static str, Rgba)> {
+        if let Some(change) = self.repository.as_ref()?.change(&entry.path) {
+            let color = match change.kind {
+                Kind::New | Kind::Added | Kind::Renamed => theme::added(),
+                Kind::Changed => theme::changed(),
+                Kind::Deleted | Kind::Conflict => theme::removed(),
+            };
+            return Some((change.kind.letter(), color));
+        }
+        let has_changes = entry.is_folder && self.changed_folders.contains(&entry.path);
+        has_changes.then(|| ("•", theme::changed()))
+    }
+
+    /// The names on screen that have a mark, with it.
+    pub fn marks(&self) -> Vec<String> {
+        let marks = self.rows.iter().filter_map(|row| Some((row, self.mark(&row.entry)?.0)));
+        marks.map(|(row, mark)| format!("{} {mark}", row.entry.name)).collect()
+    }
+
     pub fn set_hidden(&mut self, shows_hidden: bool, cx: &mut Context<Self>) {
         if self.shows_hidden != shows_hidden {
             self.shows_hidden = shows_hidden;
@@ -215,6 +261,9 @@ impl FileTree {
         let selected = self.selected_row().map(|row| &self.rows[row].entry);
         if action.is::<OpenBeside>() {
             selected.is_some_and(|entry| !entry.is_folder)
+        } else if action.is::<ShowEntryChanges>() {
+            let known = selected.zip(self.repository.as_ref());
+            known.is_some_and(|(entry, git)| !entry.is_folder && git.change(&entry.path).is_some())
         } else if action.is::<RevealEntry>() {
             self.is_local()
         } else if action.is::<DownloadEntry>() {
@@ -293,6 +342,11 @@ impl FileTree {
         cx.stop_propagation();
         cx.emit(TreeEvent::MenuWanted(event.position));
         cx.notify();
+    }
+
+    fn refresh_all(&mut self, cx: &mut Context<Self>) {
+        self.refresh(cx);
+        cx.emit(TreeEvent::Refreshed);
     }
 
     /// Reads all folders on screen again.
@@ -438,6 +492,7 @@ impl FileTree {
             (true, false) => (icons::FOLDER, theme::accent()),
             (true, true) => (icons::OPEN_FOLDER, theme::accent()),
         };
+        let mark = self.mark(entry);
         let arrow = match (entry.is_folder, self.expanded.contains(&entry.path)) {
             (false, _) => None,
             (true, false) => Some(icons::RIGHT),
@@ -469,7 +524,17 @@ impl FileTree {
             .when(selected && focused, |row| row.bg(theme::selection()))
             .child(div().flex_none().w(px(ARROW)).children(arrow))
             .child(icons::icon(icon, theme::scaled(16.), color))
-            .child(div().flex_1().min_w_0().truncate().child(entry.name.clone()));
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when_some(mark, |name, (_, color)| name.text_color(color))
+                    .child(entry.name.clone()),
+            )
+            .children(mark.map(|(letter, color)| {
+                div().flex_none().px_1().text_size(theme::scaled(12.)).text_color(color).child(letter)
+            }));
         div()
             .id(index)
             .relative()
@@ -537,13 +602,14 @@ impl Render for FileTree {
         }
         wishes! {
             NewFileHere => NewFile, NewFolderHere => NewFolder, OpenBeside => OpenBeside,
+            ShowEntryChanges => ShowChanges,
             OpenInTerminal => OpenInTerminal, RevealEntry => Reveal, Cut => Cut, Copy => Copy, Paste => Paste,
             CopyEntryPath => CopyPath, CopyEntryRelativePath => CopyRelativePath, Rename => Rename,
             DeleteEntry => Delete, DownloadEntry => Download,
         }
         root.track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &CollapseAll, _, cx| this.collapse_all(cx)))
-            .on_action(cx.listener(|this, _: &Refresh, _, cx| this.refresh(cx)))
+            .on_action(cx.listener(|this, _: &Refresh, _, cx| this.refresh_all(cx)))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event, window, cx| this.right_click(None, event, window, cx)),
@@ -582,7 +648,7 @@ impl Render for FileTree {
                     )
                     .child(
                         button("refresh", icons::REFRESH)
-                            .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.refresh_all(cx))),
                     ),
             )
             .children(empty.map(|text| div().p_2().text_color(theme::muted()).child(text)))

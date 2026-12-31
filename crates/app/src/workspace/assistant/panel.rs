@@ -211,12 +211,7 @@ pub(super) fn button(
 }
 
 pub(super) fn shortcut_of(action: &dyn gpui::Action) -> String {
-    let entries = menus().into_iter().flat_map(|m| m.entries);
-    let mut keys = entries.filter_map(|e| match e {
-        Entry::Command { keys, action: a, .. } if a.partial_eq(action) => Some(shortcut_text(keys)),
-        _ => None,
-    });
-    keys.next().unwrap_or_default()
+    crate::commands::shortcut_of(action).unwrap_or_default()
 }
 
 #[cfg(test)]

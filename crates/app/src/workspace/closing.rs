@@ -65,6 +65,7 @@ impl Workspace {
             });
         }
         self.closed.extend(tab.path().map(PathBuf::from));
+        self.note_unsaved(cx);
         let next = self.index(before).or_else(|| self.layout.panes().iter().find_map(|id| self.index(*id)));
         self.active = index.min(self.tabs.len() - 1);
         self.activate(next.unwrap_or(self.active), window, cx);
@@ -101,6 +102,7 @@ impl Workspace {
         }
         if self.tabs.iter().all(|t| !t.dirty.1) {
             self.end_session(cx);
+            self.forget_unsaved();
             return true;
         }
         let allowed = self.confirm_losing(self.tabs.iter().map(|t| t.id).collect(), true, window, cx);
@@ -108,6 +110,7 @@ impl Workspace {
             if allowed.await {
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.end_session(cx);
+                    this.forget_unsaved();
                     window.remove_window()
                 });
             }
@@ -198,6 +201,7 @@ impl Workspace {
                     format!("{} on a remote host", folder(Path::new(path)))
                 }
                 Place::Viewed(viewed) => short_folder(&viewed.path),
+                Place::Changes(path) => short_folder(path),
             };
             UnsavedFile { name: tab.title.clone().into(), place: place.into() }
         });

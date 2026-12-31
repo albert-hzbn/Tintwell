@@ -146,9 +146,7 @@ impl Workspace {
                 match place {
                     preferences::Place::Hosts => self.edit_hosts(None, window, cx),
                     preferences::Place::Ai => self.open_ai_settings(&OpenAiSettings, window, cx),
-                    preferences::Place::Shortcuts => {
-                        self.pick_command("Search commands and shortcuts", window, cx)
-                    }
+                    preferences::Place::Shortcuts => self.change_shortcut(&ChangeShortcut, window, cx),
                     preferences::Place::SettingsFile => self.open_settings_file(window, cx),
                 }
             }

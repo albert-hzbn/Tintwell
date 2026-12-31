@@ -2,10 +2,13 @@
 //! command palette and the key bindings all come from this one table, so they cannot disagree.
 
 use editor::{Editor, Side};
-use gpui::{Action, App, actions};
+use gpui::{Action, App, SharedString, actions};
 use text::Change;
 
-use crate::editor_view::{Copy, Cut, Outdent, Paste, Redo, SelectAll, Undo};
+use crate::{
+    editor_view::{Copy, Cut, Outdent, Paste, Redo, SelectAll, Undo},
+    shortcuts,
+};
 
 actions!(
     workspace,
@@ -40,6 +43,15 @@ actions!(
         GoToLine,
         NextProblem,
         PreviousProblem,
+        ShowChanges,
+        ChangedFiles,
+        NextChange,
+        PreviousChange,
+        UndoGitChange,
+        FoldBlock,
+        UnfoldBlock,
+        FoldAll,
+        UnfoldAll,
         NextTab,
         PreviousTab,
         ChangeLanguage,
@@ -69,6 +81,8 @@ actions!(
         ToggleAutoSave,
         FindInFiles,
         KeyboardShortcuts,
+        ChangeShortcut,
+        OpenShortcutsFile,
         About,
         ToggleTerminal,
         NewTerminal,
@@ -141,12 +155,12 @@ actions!(
 
 /// Where a shortcut works. The terminal keeps every key that programs in it may need.
 const ANYWHERE: &str = "Workspace";
-const OUTSIDE_TERMINAL: &str = "Workspace && !Terminal";
+pub(crate) const OUTSIDE_TERMINAL: &str = "Workspace && !Terminal";
 const IN_TEXT: &str = "Editor";
 const IN_DOCUMENT: &str = "Editor && !single";
 
 pub enum Entry {
-    Command { name: &'static str, keys: &'static str, context: &'static str, action: Box<dyn Action> },
+    Command { name: &'static str, keys: SharedString, context: &'static str, action: Box<dyn Action> },
     Separator,
 }
 
@@ -166,7 +180,7 @@ fn keys(mac: &'static str, other: &'static str) -> &'static str {
 pub fn shortcut_of(action: &dyn Action) -> Option<String> {
     let entries = menus().into_iter().flat_map(|menu| menu.entries);
     entries.into_iter().find_map(|entry| match entry {
-        Entry::Command { keys, action: other, .. } if other.partial_eq(action) => Some(shortcut_text(keys)),
+        Entry::Command { keys, action: other, .. } if other.partial_eq(action) => Some(shortcut_text(&keys)),
         _ => None,
     })
 }
@@ -174,12 +188,19 @@ pub fn shortcut_of(action: &dyn Action) -> Option<String> {
 macro_rules! entries {
     ($($context:ident { $($name:literal, $keys:expr => $action:expr;)* })*) => {
         vec![$($(Entry::Command {
-            name: $name, keys: $keys, context: $context, action: Box::new($action),
+            name: $name, keys: $keys.into(), context: $context, action: Box::new($action),
         },)* Entry::Separator,)*]
     };
 }
 
+/// The menus with the shortcuts that the user chose.
 pub fn menus() -> Vec<Menu> {
+    let mut menus = default_menus();
+    menus.iter_mut().for_each(|menu| shortcuts::change(menu.name, &mut menu.entries));
+    menus
+}
+
+pub(crate) fn default_menus() -> Vec<Menu> {
     let mut menus = vec![
         Menu {
             name: "File",
@@ -349,6 +370,12 @@ pub fn menus() -> Vec<Menu> {
                     "File Tree on the Right", "secondary-k shift-e" => ToggleTreeSide;
                 }
                 OUTSIDE_TERMINAL {
+                    "Fold", keys("cmd-alt-[", "ctrl-shift-[") => FoldBlock;
+                    "Unfold", keys("cmd-alt-]", "ctrl-shift-]") => UnfoldBlock;
+                    "Fold All", "secondary-k secondary-0" => FoldAll;
+                    "Unfold All", "secondary-k secondary-j" => UnfoldAll;
+                }
+                OUTSIDE_TERMINAL {
                     "Change Language…", "secondary-k m" => ChangeLanguage;
                     "Change Indentation…", "secondary-k shift-t" => ChangeIndentation;
                     "Color Theme…", "secondary-k secondary-t" => ChooseTheme;
@@ -393,6 +420,21 @@ pub fn menus() -> Vec<Menu> {
                     "Close Terminal", "secondary-shift-w" => CloseTerminal;
                     "Close Other Terminals", "secondary-alt-w" => CloseOtherTerminals;
                     "Close All Terminals", "secondary-alt-x" => CloseAllTerminals;
+                }
+            },
+        },
+        Menu {
+            name: "Git",
+            keys: "alt-i",
+            entries: entries! {
+                ANYWHERE {
+                    "Changed Files…", "secondary-shift-g" => ChangedFiles;
+                }
+                OUTSIDE_TERMINAL {
+                    "Show Changes", "secondary-k shift-g" => ShowChanges;
+                    "Next Change", "alt-f5" => NextChange;
+                    "Previous Change", "shift-alt-f5" => PreviousChange;
+                    "Undo Change at Cursor", "secondary-k secondary-r" => UndoGitChange;
                 }
             },
         },
@@ -442,6 +484,8 @@ pub fn menus() -> Vec<Menu> {
             entries: entries! {
                 OUTSIDE_TERMINAL {
                     "Keyboard Shortcuts…", "secondary-k secondary-s" => KeyboardShortcuts;
+                    "Change Shortcut…", "secondary-k shift-s" => ChangeShortcut;
+                    "Shortcuts as a File", "secondary-k shift-f" => OpenShortcutsFile;
                     "About", "secondary-k secondary-a" => About;
                 }
             },
@@ -454,9 +498,26 @@ pub fn menus() -> Vec<Menu> {
 }
 
 pub fn bind_keys(cx: &mut App) {
-    // Second shortcuts come first, because menus show the binding that was added last.
-    crate::bind(cx, "f1", Box::new(CommandPalette), OUTSIDE_TERMINAL);
-    crate::bind(cx, "secondary-b", Box::new(ToggleFileTree), OUTSIDE_TERMINAL);
+    // Second shortcuts come first, because menus show the binding that was added last. They go away with the
+    // usual one if the user chose another.
+    let mut second = |keys: &str, action: Box<dyn Action>, context: &str| {
+        if shortcuts::is_usual(keys, action.as_ref()) {
+            crate::bind(cx, keys, action, context);
+        }
+    };
+    second("f1", Box::new(CommandPalette), OUTSIDE_TERMINAL);
+    second("secondary-b", Box::new(ToggleFileTree), OUTSIDE_TERMINAL);
+    second("ctrl-tab", Box::new(NextTab), ANYWHERE);
+    second("ctrl-shift-tab", Box::new(PreviousTab), ANYWHERE);
+    second("secondary-+", Box::new(ZoomIn), ANYWHERE);
+    // The keys of the number pad have names on Linux.
+    second("secondary-add", Box::new(ZoomIn), ANYWHERE);
+    second("secondary-subtract", Box::new(ZoomOut), ANYWHERE);
+    if !cfg!(target_os = "macos") {
+        second("ctrl-f4", Box::new(CloseTab), OUTSIDE_TERMINAL);
+        second("ctrl-alt-up", Box::new(AddCursorAbove), IN_DOCUMENT);
+        second("ctrl-alt-down", Box::new(AddCursorBelow), IN_DOCUMENT);
+    }
     crate::bind(cx, "secondary-shift-c", Box::new(Copy), "Terminal");
     crate::bind(cx, "secondary-shift-v", Box::new(Paste), "Terminal");
     crate::bind(cx, "shift-insert", Box::new(Paste), "Terminal");
@@ -465,20 +526,11 @@ pub fn bind_keys(cx: &mut App) {
         crate::bind(cx, "cmd-c", Box::new(Copy), "Terminal");
         crate::bind(cx, "cmd-v", Box::new(Paste), "Terminal");
     }
-    crate::bind(cx, "ctrl-tab", Box::new(NextTab), ANYWHERE);
-    crate::bind(cx, "ctrl-shift-tab", Box::new(PreviousTab), ANYWHERE);
-    crate::bind(cx, "secondary-+", Box::new(ZoomIn), ANYWHERE);
-    // The keys of the number pad have names on Linux.
-    crate::bind(cx, "secondary-add", Box::new(ZoomIn), ANYWHERE);
-    crate::bind(cx, "secondary-subtract", Box::new(ZoomOut), ANYWHERE);
-    if !cfg!(target_os = "macos") {
-        crate::bind(cx, "ctrl-f4", Box::new(CloseTab), OUTSIDE_TERMINAL);
-        crate::bind(cx, "ctrl-alt-up", Box::new(AddCursorAbove), IN_DOCUMENT);
-        crate::bind(cx, "ctrl-alt-down", Box::new(AddCursorBelow), IN_DOCUMENT);
-    }
     for entry in menus().into_iter().flat_map(|m| m.entries) {
-        if let Entry::Command { keys, context, action, .. } = entry {
-            crate::bind(cx, keys, action, context);
+        if let Entry::Command { keys, context, action, .. } = entry
+            && !keys.is_empty()
+        {
+            crate::bind(cx, &keys, action, context);
         }
     }
 }
@@ -505,6 +557,7 @@ pub fn shortcut_text(keys: &str) -> String {
                 ("secondary" | "ctrl", false) => "Ctrl+",
                 ("alt", false) => "Alt+",
                 ("shift", false) => "Shift+",
+                ("cmd", false) => "Super+",
                 _ => modifier,
             };
         }
@@ -515,7 +568,11 @@ pub fn shortcut_text(keys: &str) -> String {
             "right" => "→".into(),
             "pageup" => "PageUp".into(),
             "pagedown" => "PageDown".into(),
-            key => key[..1].to_uppercase() + &key[1..],
+            key => {
+                let mut letters = key.chars();
+                letters.next().map(|first| first.to_uppercase().to_string()).unwrap_or_default()
+                    + letters.as_str()
+            }
         }
     };
     keys.split(' ').map(one).collect::<Vec<_>>().join(" ")
@@ -584,18 +641,18 @@ mod tests {
 
     #[test]
     fn every_command_has_its_own_shortcut() {
-        let mut seen: HashMap<&str, &str> = HashMap::new();
+        let mut seen: HashMap<gpui::SharedString, &str> = HashMap::new();
         for menu in menus() {
-            seen.insert(menu.keys, menu.name);
+            seen.insert(menu.keys.into(), menu.name);
         }
         for entry in menus().into_iter().flat_map(|m| m.entries) {
             let Entry::Command { name, keys, .. } = entry else { continue };
             assert!(!keys.is_empty(), "{name} has no shortcut");
-            assert_eq!(seen.insert(keys, name), None, "{keys} is used twice, also for {name}");
+            assert_eq!(seen.insert(keys.clone(), name), None, "{keys} is used twice, also for {name}");
         }
         // The start of a two-step shortcut must not do anything by itself.
         let starts: Vec<_> = seen.keys().filter_map(|k| k.split_once(' ')).map(|(first, _)| first).collect();
-        assert!(starts.iter().all(|s| !seen.contains_key(s)));
+        assert!(starts.iter().all(|s| !seen.contains_key(*s)));
     }
 
     #[test]

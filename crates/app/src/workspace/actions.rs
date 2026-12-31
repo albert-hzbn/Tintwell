@@ -6,7 +6,7 @@ use gpui::{Action, App, Context, Focusable, Window, prelude::*};
 use super::{Place, Workspace, notices::NoticeAction, options::ZOOM_STEP};
 use crate::{
     commands::*,
-    editor_view::{AT_ONCE, Redo, Undo},
+    editor_view::{AT_ONCE, Folding, Redo, Undo},
     file::{self},
     problem::Severity,
     settings::AutoSave,
@@ -35,6 +35,10 @@ impl Workspace {
             }
         });
         window.focus(&self.editor().focus_handle(cx), cx);
+    }
+
+    fn fold(&mut self, how: Folding, cx: &mut Context<Self>) {
+        self.editor().update(cx, |editor, cx| editor.fold(how, cx));
     }
 
     /// Whether a command would do anything now.
@@ -69,7 +73,9 @@ impl Workspace {
             editor.editor().buffer().can_undo()
         } else if action.is::<Redo>() {
             editor.editor().buffer().can_redo()
-        } else if action.is::<Revert>() || action.is::<CopyPath>() || action.is::<CopyRelativePath>() {
+        } else if action.is::<Revert>() {
+            !matches!(tab.file, Place::New | Place::Changes(_))
+        } else if action.is::<CopyPath>() || action.is::<CopyRelativePath>() {
             !matches!(tab.file, Place::New)
         } else if action.is::<OpenPreview>() {
             matches!(tab.file, Place::Local(_) | Place::Remote(_))
@@ -83,6 +89,16 @@ impl Workspace {
             !self.closed.is_empty()
         } else if action.is::<NextProblem>() || action.is::<PreviousProblem>() {
             editor.has_problems()
+        } else if action.is::<ShowChanges>() {
+            self.can_show_changes(cx)
+        } else if action.is::<ChangedFiles>() {
+            self.git.repository.is_some()
+        } else if action.is::<NextChange>() || action.is::<PreviousChange>() {
+            editor.has_changes()
+        } else if action.is::<UndoGitChange>() {
+            editor.has_changes() && !editor.read_only
+        } else if action.is::<UnfoldBlock>() || action.is::<UnfoldAll>() {
+            editor.has_folds()
         } else if action.is::<ToggleLineComment>() {
             comments.line.is_some() || comments.block.is_some()
         } else if action.is::<ToggleBlockComment>() {
@@ -210,10 +226,16 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &KeyboardShortcuts, window, cx| {
                 this.pick_command("Look up a shortcut", window, cx)
             }))
+            .on_action(cx.listener(Self::change_shortcut))
+            .on_action(cx.listener(Self::open_shortcuts_file))
             .on_action(cx.listener(|this, _: &NextProblem, window, cx| this.step_problem(true, window, cx)))
             .on_action(
                 cx.listener(|this, _: &PreviousProblem, window, cx| this.step_problem(false, window, cx)),
             )
+            .on_action(cx.listener(|this, _: &FoldBlock, _, cx| this.fold(Folding::Fold, cx)))
+            .on_action(cx.listener(|this, _: &UnfoldBlock, _, cx| this.fold(Folding::Unfold, cx)))
+            .on_action(cx.listener(|this, _: &FoldAll, _, cx| this.fold(Folding::FoldAll, cx)))
+            .on_action(cx.listener(|this, _: &UnfoldAll, _, cx| this.fold(Folding::UnfoldAll, cx)))
             .on_action(cx.listener(|this, _: &NextTab, window, cx| this.step_tab(1, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousTab, window, cx| this.step_tab(-1, window, cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom_by(ZOOM_STEP, cx)))
@@ -243,7 +265,7 @@ impl Workspace {
             };
         }
         for_each_document_command!(handle);
-        let root = Self::split_actions(root, cx);
+        let root = Self::git_actions(Self::split_actions(root, cx), cx);
         let root = Self::folder_actions(Self::remote_actions(root, cx), cx);
         let root = Self::extension_actions(Self::frame_actions(root, cx), cx);
         Self::menu_actions(Self::assistant_actions(Self::panel_actions(root, cx), cx), cx)
@@ -283,6 +305,14 @@ fn works_in_viewer(action: &dyn Action, has_pages: bool) -> bool {
         || any.is::<ChangeIndentation>()
         || any.is::<EditWithAi>()
         || any.is::<FixProblem>()
+        || any.is::<ShowChanges>()
+        || any.is::<NextChange>()
+        || any.is::<PreviousChange>()
+        || any.is::<UndoGitChange>()
+        || any.is::<FoldBlock>()
+        || any.is::<UnfoldBlock>()
+        || any.is::<FoldAll>()
+        || any.is::<UnfoldAll>()
         || any.is::<OpenPreview>()
         || any.is::<RunInTerminal>();
     let on_pages = [Find.name(), FindNext.name(), FindPrevious.name(), GoToLine.name()];

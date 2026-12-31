@@ -6,6 +6,7 @@ use gpui::{Action, Context, Div, ElementId, IntoElement, Stateful, Window, div, 
 use super::{Place, Workspace, options::ZOOM_STEP};
 use crate::{
     commands::*,
+    icons,
     problem::Severity,
     theme::{self},
     viewer::Viewer,
@@ -116,6 +117,12 @@ impl Workspace {
                 },
             ))
         });
+        let branch = self.git_status().map(|status| {
+            item("branch")
+                .child(icons::icon(icons::BRANCH, theme::scaled(13.), theme::muted()))
+                .child(status)
+                .on_click(cx.listener(|this, _, window, cx| this.run(Box::new(ChangedFiles), window, cx)))
+        });
         let previews = self.preview_offers(cx).into_iter().map(|(label, extension)| {
             let key = gpui::SharedString::from(format!("preview-{extension}"));
             item(key).text_color(theme::accent()).child(label).on_click(cx.listener(
@@ -137,6 +144,7 @@ impl Workspace {
             .text_size(theme::scaled(12.5))
             .text_color(theme::muted())
             .children(remote)
+            .children(branch)
             .when(is_slow, |bar| bar.child(item("working").cursor_default().child("Working…")))
             .children(counts("errors", errors, Severity::Error, cx))
             .children(counts("warnings", warnings, Severity::Warning, cx))

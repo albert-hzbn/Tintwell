@@ -5,10 +5,11 @@ use std::{
     fs::{self, File},
     io::{self, BufWriter, Write},
     path::{Path, PathBuf},
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 use editor::Comments;
+use serde_json::{Value, json};
 use text::{Buffer, Snapshot};
 
 const BOM: &str = "\u{feff}";
@@ -92,6 +93,28 @@ impl FileOnDisk {
     pub fn at(path: &Path) -> Result<FileOnDisk, FileError> {
         let path = fs::canonicalize(path).or_else(|_| std::path::absolute(path))?;
         Ok(FileOnDisk { stamp: stamp(&path)?, path, has_bom: false })
+    }
+
+    /// When the file was changed and how long it was, as far as this editor knows. For `set_known`.
+    pub fn known(&self) -> Value {
+        let time = |time: SystemTime| time.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+        self.stamp
+            .map_or(Value::Null, |(at, length)| json!([time(at).as_secs(), time(at).subsec_nanos(), length]))
+    }
+
+    /// Whether the file is as it was when `known` was written down.
+    pub fn is_as_known(&self, known: &Value) -> bool {
+        self.known() == *known
+    }
+
+    /// Takes the file for one that was seen earlier, so that saving notices what happened to it since.
+    pub fn set_known(&mut self, known: &Value) {
+        let part = |index: usize| known.get(index).and_then(Value::as_u64);
+        self.stamp = part(0).zip(part(1)).zip(part(2)).and_then(|((seconds, nanos), length)| {
+            let time =
+                Duration::new(seconds, u32::try_from(nanos).ok().filter(|nanos| *nanos < 1_000_000_000)?);
+            Some((SystemTime::UNIX_EPOCH.checked_add(time)?, length))
+        });
     }
 
     /// Saves by writing a new file and moving it into place, so that a crash or full disk leaves

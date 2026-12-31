@@ -25,6 +25,7 @@ gpui = { workspace = true, features = ["font-kit"] }
 gpui_platform = { workspace = true, features = ["font-kit"] }
 ignore.workspace = true
 image.workspace = true
+imara-diff.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 syntax.workspace = true
 tar.workspace = true

@@ -19,7 +19,7 @@ use crate::{
 type Reverted = Result<(Place, Edit), String>;
 
 /// Turns the old text into the new one. Replacing only what differs keeps the cursor and scroll position.
-fn difference(old: &Snapshot, new: &str) -> Edit {
+pub(super) fn difference(old: &Snapshot, new: &str) -> Edit {
     let old = old.text();
     let mut start = old.bytes().zip(new.bytes()).take_while(|(a, b)| a == b).count();
     while !old.is_char_boundary(start) || !new.is_char_boundary(start) {
@@ -136,6 +136,7 @@ impl Workspace {
                 Place::Local(_) => self.write(id, false, cx),
                 Place::Remote(_) => self.write_remote(id, false, cx),
                 Place::New => self.ask_where_to_save(id, window, cx),
+                Place::Changes(_) => Task::ready(false),
                 Place::Viewed(_) => {
                     let viewer = self.tabs[index].viewer.clone();
                     let Some(viewer) = viewer.filter(|viewer| viewer.read(cx).is_program()) else {
@@ -166,7 +167,7 @@ impl Workspace {
             Place::New => self.connection(),
             Place::Local(_) => None,
             // Its text is not what is in the file.
-            Place::Viewed(_) => return Task::ready(false),
+            Place::Viewed(_) | Place::Changes(_) => return Task::ready(false),
         };
         if let Some(connection) = connection {
             return self.save_on_host(id, connection, window, cx);
@@ -223,6 +224,7 @@ impl Workspace {
                 tab.set_language(file::language(&new_path), cx);
                 this.note_recent(new_path.clone());
                 this.saved_in_tree(new_path, true, cx);
+                this.refresh_git(cx);
                 cx.notify();
             });
             saved
@@ -301,6 +303,9 @@ impl Workspace {
                 if let Some(file) = settings.filter(|f| f.canonicalize().is_ok_and(|f| f == path)) {
                     self.use_settings(file, cx);
                 }
+                self.shortcuts_saved(&path, cx);
+                self.refresh_git(cx);
+                self.note_unsaved(cx);
                 // A change after this one may have waited for it.
                 self.save_soon(id, cx);
             }
@@ -359,6 +364,7 @@ impl Workspace {
                 tab.mark_saved(saved);
                 // The user may have typed on in the meantime.
                 self.update_dirty(id, cx);
+                self.note_unsaved(cx);
                 if let Place::Remote(file) = &self.tabs[index].file {
                     let path = file.path.clone().into();
                     self.saved_in_tree(path, false, cx);
@@ -470,6 +476,7 @@ impl Workspace {
             tab.file = file;
             tab.mark_saved(text);
         }
+        self.note_unsaved(cx);
         cx.notify();
     }
 

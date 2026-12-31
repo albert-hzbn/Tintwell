@@ -62,6 +62,7 @@ impl Workspace {
                     self.ask_where_to_download(connection, path, window, cx);
                 }
             }
+            Wish::ShowChanges => self.show_changes_of(entry.path, window, cx),
             Wish::Reveal => cx.reveal_path(&entry.path),
             Wish::CopyPath => clipboard::copy(path, cx),
             Wish::CopyRelativePath => {
@@ -186,6 +187,7 @@ impl Workspace {
     ) -> bool {
         // Something may have changed even if not all of it worked.
         self.sidebar.tree.update(cx, |t, cx| folders.iter().for_each(|f| t.note_changed(f.clone(), cx)));
+        self.refresh_git(cx);
         if let Err(error) = &done {
             self.remote_error(failure, error, cx);
         }
@@ -248,7 +250,7 @@ impl Workspace {
                     }
                     continue;
                 }
-                Place::New => continue,
+                Place::New | Place::Changes(_) => continue,
             }
             tab.title = name(&path);
             tab.set_language(file::language(&path), cx);

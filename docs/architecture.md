@@ -37,11 +37,13 @@ files in `crates/app/src/workspace/` have one topic each: `tabs`, `split`, `open
   window. Its `CHANGES.md` says what is different and what to do with a new version of GPUI.
 - **Commands** are GPUI actions. One table in `crates/app/src/commands.rs` has each with its menu, name and shortcut. The
   menus, the palette and the key bindings come from it. `crates/app/src/workspace/actions.rs` connects them to functions, and says
-  which can be used now.
+  which can be used now. `crates/app/src/shortcuts.rs` puts the shortcuts that the user chose into that table.
 - **Views** such as the tree, the settings dialog and the lists send events, and `Workspace` acts on them. They do not
   know `Workspace`.
 - **Settings** are a value, `Settings`. Everything that changes them goes through `Workspace::change_settings`, which applies
   the new ones and writes only what differs from before.
+- **Unsaved texts** are written into a folder that the window locks, by `crates/app/src/workspace/recovery.rs`. A folder that nobody
+  locks is from a crash.
 
 ## A key press
 
@@ -49,6 +51,7 @@ files in `crates/app/src/workspace/` have one topic each: `tabs`, `split`, `open
    `crates/app/src/editor_view/typing.rs`.
 2. `Editor` changes the text, and `EditorView` asks to be drawn.
 3. `crates/app/src/editor_view/element.rs` lays out the lines that are on screen, and only those.
+   Folded lines are left out: `crates/app/src/editor_view/folds.rs` knows which, and what is counted in rows and not in lines.
 4. Colors for the new text come from a background thread. Until then the old ones move along.
 
 ## A file for an extension
@@ -61,6 +64,13 @@ files in `crates/app/src/workspace/` have one topic each: `tabs`, `split`, `open
 
 An extension can only answer. It gets a few environment variables and no settings, but it is a program with all rights of
 the user.
+
+## What Git says
+
+`crates/app/src/git.rs` asks the system's `git`, always in the background and without letting the repository run programs of its own.
+`crates/app/src/workspace/git.rs` asks again after saving, when the window or tree is used again, and when a command in the terminal has touched the repository.
+A text gets its last commit with `set_committed`, and `crates/app/src/editor_view/changes.rs` compares it with what is typed. A tab
+with changes is a `Place::Changes`: a text made of both, which is read-only and never saved.
 
 ## A file on a host
 

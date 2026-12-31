@@ -67,6 +67,7 @@ fn main() -> ExitCode {
             let workspace = cx.new(|cx| {
                 let mut workspace = Workspace::new(opened, folder, window, cx);
                 workspace.use_settings(data_folder().join("settings.json"), cx);
+                workspace.use_shortcuts(data_folder().join("keys.json"), cx);
                 workspace.remember_recent_in(data_folder().join("recent.json"));
                 workspace.use_ai_settings(data_folder().join("ai.json"));
                 workspace.use_hosts(data_folder().join("ssh.json"), program);
@@ -81,6 +82,7 @@ fn main() -> ExitCode {
                 if let Some(file) = viewed {
                     workspace.open_path(&file, window, cx);
                 }
+                workspace.recover_unsaved(data_folder().join("unsaved"), window, cx);
                 workspace
             });
             window.on_next_frame(move |window, _| {

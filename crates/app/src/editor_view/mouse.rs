@@ -41,6 +41,9 @@ impl EditorView {
                 vec![]
             });
         }
+        if self.click_fold(event.position, cx) {
+            return;
+        }
         let Some(at) = self.offset_at(event.position) else { return };
         let picked = match event.click_count {
             1 => at..at,
@@ -48,11 +51,10 @@ impl EditorView {
             _ => {
                 let text = self.editor.snapshot();
                 let line = text.rope().byte_to_line(at);
-                let end = if line + 1 < text.rope().len_lines() {
-                    text.rope().line_to_byte(line + 1)
-                } else {
-                    text.len()
-                };
+                // With what is folded into it.
+                let next = self.folds.hidden.next(line);
+                let end =
+                    if next < text.rope().len_lines() { text.rope().line_to_byte(next) } else { text.len() };
                 text.rope().line_to_byte(line)..end
             }
         };
@@ -153,14 +155,14 @@ impl EditorView {
         }
         let beyond = if self.looks.past_end { all - 1. } else { all - rows };
         let height = (bounds.size.height * (rows / (beyond + rows))).max(px(28.));
-        let place = (self.top / self.scroll_end()).min(1.) as f32;
+        let place = (self.top_row() / self.scroll_end()).min(1.) as f32;
         let top = bounds.top() + (bounds.size.height - height) * place;
         Some(Bounds::new(point(bounds.right() - px(BAR_WIDTH), top), size(px(BAR_WIDTH), height)))
     }
 
-    /// What `top` is at most, about.
+    /// What `top_row` is at most, about.
     pub(super) fn scroll_end(&self) -> f64 {
-        let lines = self.editor.buffer().snapshot().rope().len_lines();
+        let lines = self.row_count();
         if !self.looks.past_end
             && self.wrap_width.is_none()
             && let Some(drawn) = &self.drawn
@@ -177,7 +179,8 @@ impl EditorView {
             return;
         };
         let room = drawn.bounds.size.height - bar.size.height;
-        self.top = ((y - grabbed - drawn.bounds.top()) / room).clamp(0., 1.) as f64 * self.scroll_end();
+        let share = ((y - grabbed - drawn.bounds.top()) / room).clamp(0., 1.) as f64;
+        self.set_top_row(share * self.scroll_end());
         cx.notify();
     }
 
@@ -185,10 +188,11 @@ impl EditorView {
         let delta = event.delta.pixel_delta(self.line_height());
         if !self.is_cell {
             let rows = -(delta.y / self.line_height()) as f64;
-            self.top = match self.wrapping(window) {
-                Some(wrapping) => wrapping.moved(self.top, rows),
-                None => self.top + rows,
-            };
+            self.resolve_folds();
+            match self.wrapping(window) {
+                Some(wrapping) => self.top = wrapping.moved(self.top, rows),
+                None => self.set_top_row(self.top_row() + rows),
+            }
         }
         self.left -= delta.x;
         cx.notify();

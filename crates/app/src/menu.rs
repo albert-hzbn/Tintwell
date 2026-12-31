@@ -326,7 +326,7 @@ impl Workspace {
                         div()
                             .flex_none()
                             .when(!is_selected, |keys| keys.text_color(theme::muted()))
-                            .child(shortcut_text(keys)),
+                            .child(shortcut_text(&keys)),
                     )
                     .on_mouse_move(cx.listener(move |this, _, _, cx| {
                         if let Some(menu) = this.menu.as_mut().filter(|m| m.selected != Some(i)) {

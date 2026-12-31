@@ -1,6 +1,6 @@
 # Status
 
-Last checked 2026-12-29, on one Linux laptop (8 cores, 7.5 GB memory, Intel graphics, GNOME on Wayland).
+Last checked 2026-12-31, on one Linux laptop (8 cores, 7.5 GB memory, Intel graphics, GNOME on Wayland).
 
 ## What works
 
@@ -10,6 +10,18 @@ Last checked 2026-12-29, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
   command palette. Every entry has a shortcut, and a test checks that each one runs its command.
 - **Right-click menus** for texts, fields, tabs, the file tree, terminals and what extensions show. Several tabs or
   terminals can be closed at once.
+- **Git:** marks beside changed lines, going between them and undoing them, a tab with old and new lines, letters in the file tree, the branch, and a
+  list of changed files, all compared with the last commit. Tests use the real `git` 2.43, also for commits made in the editor's terminal, and for
+  a repository that tries to run a program of its own. Pictures were looked at. It was not tried by hand in the real program. Measured on 31 December 2026 with a release build, all of it
+  away from the window: this repository is read in 35 to 85 ms, 850 KB are compared in 18 ms, and 9 MB in up to 0.7 s, for which the editor waits for half a second.
+- **Folding:** by indentation, with arrows, marks, shortcuts and commands for all blocks, also with wrapped lines and in the minimap. Tests cover
+  the cursor, scrolling, clicks, undoing and what opens a block again. Finding 5,000 blocks in 1.3 MB takes 12 ms, folding them 16 ms, and each
+  key after that 2 to 3 ms more (31 December 2026, release build). At most 5,000 blocks are folded.
+- **After a crash:** unsaved texts come back, also new ones. Tests play the crash by copying what a window has kept; the real program was not killed for it.
+- **Own shortcuts** for all commands of the menus and the file tree, from a list or in `keys.json`, with a message about what cannot work.
+- **Shortcuts with Shift and a sign,** such as `Ctrl+Shift+[`, `Ctrl+Shift+\` and ``Ctrl+Shift+` ``: Linux reports the upper sign of the key, so the last two
+  did nothing on American keyboards until 31 December 2026. Both signs are bound now. This was found in GPUI's source and tested without a real
+  keyboard. Other layouts have other signs above, which are not known here.
 - **Word wrap:** by words, also in the cells of notebooks and what they print, with rows that start under the text of their line. In large files the size of the scroll bar is an
   estimate, since not all rows are counted.
 - **Copy and paste:** in texts, fields and terminals, by keyboard, menu and, on Linux, the middle mouse button. Tests paste
@@ -151,7 +163,7 @@ What to keep in mind:
 
 - These numbers are from before this editor had syntax highlighting. Later it took 108 MB with a small text, and
   141 MB with a 198-page PDF, of which 11 MB are the PDF Reader. With VS Code's extension host it was 196 MB.
-- VS Code does much more: Git, language servers, a marketplace. Part of the
+- VS Code does much more: language servers, a marketplace. Part of the
   difference is work that this editor does not do yet, and it will get slower as that is added.
 - VS Code runs its extension host even without extensions.
 - The typing row compares different measurements: here key, text, layout and drawing commands in a test
@@ -164,9 +176,9 @@ What to keep in mind:
 | Phase of [PLAN.md](PLAN.md) | State |
 |---|---|
 | 0. Risky parts | Done on Linux. The host for VS Code's extensions passed and was then removed: it needed Node and doubled the memory |
-| 1. A solid text editor | Mostly done. Missing: own shortcuts, packages |
+| 1. A solid text editor | Mostly done. Missing: packages |
 | 2. Files of science, near and far | Done in a first version: nine extensions, and SSH |
-| 3. A developer's editor | Not started: Git, language servers, tasks |
+| 3. A developer's editor | Started: Git shows what has changed. Missing: commits, language servers, tasks |
 | 4. AI core | Chat, and edits with Keep and Undo. Overlays and undo by step are in the core. No agents yet |
 | 5. Public beta | Not started |
 
@@ -174,7 +186,7 @@ What to keep in mind:
 
 - Nine crates, a test kit and nine extensions. No file has more than 700 lines, apart from the generated themes, and each says
   what it is for. A test checks that, and that the documents name only files that exist.
-- 374 tests ran on Linux with `tools/check.sh`, 130 of them in the real window without a display. Another 28 need a
+- 410 tests ran on Linux with `tools/check.sh`, 148 of them in the real window without a display. Another 28 need a
   server, a model, files or AtomForge, and are run by hand.
 - On 23 December 2026 the large files were split by topic, and the two test kits became one. What the editor does was not
   meant to change, and all tests from before still pass.
@@ -184,9 +196,15 @@ What to keep in mind:
 - On macOS, pasting still waits until GPUI has copied the clipboard, which took about 40 ms for 100 MB on Linux before that was changed, and
   longer if another program is slow to hand it over. The same goes for builds with the feature `x11`, which is off by default.
 - Files of more than 4 GB are not opened.
-- Blocks cannot be folded. Unsaved text does not survive a crash, and neither the split view nor files on hosts come back at the next start.
+- Folded blocks are open again at the next start, and moving or copying a folded first line takes only that line. Headings of Markdown, regions and
+  imports are no blocks. Without line numbers there are no arrows. The cells of notebooks have none.
+- Neither the split view nor files on hosts come back at the next start. After a crash, a text from a host has lost its place there.
+- Own shortcuts are typed as text, not by pressing the keys. The keys of notebooks, lists and dialogs, and those that move the cursor, cannot be changed.
 - Fonts that have signs in colors cannot be used, since GPUI fails with their letters. The editor leaves them out.
-- No Git. Find in Files cannot replace, does not work on SSH hosts, and does not notice changes until it is started again.
+- Git: only looking and undoing changes in a text. Staging, commits, branches and blame are for the terminal. Marks compare with the last commit, so staging changes
+  nothing. Not on SSH hosts, and not for texts over 10 MB. Files that are kept elsewhere with Git LFS have no marks. The tab with changes has one
+  column, and does not follow while typing. The tree does not notice what other programs change until the window is used again, or F5 is pressed in it.
+- Find in Files cannot replace, does not work on SSH hosts, and does not notice changes until it is started again.
 - Matching brackets are found by letters alone, also in comments and strings, and at most 50,000 letters away.
 - Grammars and themes are built in; extensions cannot bring more. Icons are by kind of file, and there are no icon themes.
 - Extensions can only show files as pages, pictures, videos, things in space, forms, notebooks or whole programs. They cannot add commands, languages or problems yet, and nothing checks

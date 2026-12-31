@@ -12,7 +12,7 @@ mod tidy;
 pub use display::DisplayLine;
 pub use editor::{Editor, Selection};
 pub use lines::{Comments, Side};
-pub use motion::Motion;
+pub use motion::{Motion, apply as go_from, line_range};
 pub use pairs::Typing;
 pub use search::{Query, SearchOptions};
 pub use tidy::{Indentation, title_case};

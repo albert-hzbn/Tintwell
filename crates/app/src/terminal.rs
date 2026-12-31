@@ -83,6 +83,8 @@ impl Dimensions for GridSize {
 
 pub enum TerminalEvent {
     TitleChanged,
+    /// Something new is on the screen.
+    Wrote,
     /// The shell ended.
     Closed,
     /// A right click at a place in the window.
@@ -189,7 +191,11 @@ impl TerminalView {
 
     fn handle(&mut self, event: Event, cx: &mut Context<Self>) {
         match event {
-            Event::Wakeup | Event::CursorBlinkingChange | Event::MouseCursorDirty => cx.notify(),
+            Event::Wakeup => {
+                cx.emit(TerminalEvent::Wrote);
+                cx.notify();
+            }
+            Event::CursorBlinkingChange | Event::MouseCursorDirty => cx.notify(),
             Event::Title(title) => {
                 self.title = title;
                 cx.emit(TerminalEvent::TitleChanged);

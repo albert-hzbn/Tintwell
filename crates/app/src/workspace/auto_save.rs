@@ -50,10 +50,11 @@ impl Workspace {
     fn save_quietly(&mut self, cx: &mut Context<Self>) {
         // An edit by a model waits for Keep or Undo.
         let waits = self.is_reviewing().then(|| self.tab_id());
-        let settings = self.settings_file.as_ref().and_then(|file| file.canonicalize().ok());
+        let settings = [&self.settings_file, &self.shortcuts_file].into_iter().flatten();
+        let settings: Vec<_> = settings.filter_map(|file| file.canonicalize().ok()).collect();
         let ready = self.tabs.iter().filter(|tab| {
             // Half of a setting must not count.
-            let is_text = matches!(&tab.file, Place::Local(file) if Some(&file.path) != settings.as_ref());
+            let is_text = matches!(&tab.file, Place::Local(file) if !settings.contains(&file.path));
             is_text && tab.dirty.1 && !tab.cannot_save && waits != Some(tab.id)
         });
         for id in ready.map(|tab| tab.id).collect::<Vec<_>>() {

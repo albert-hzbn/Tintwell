@@ -132,7 +132,7 @@ impl Workspace {
             Place::Remote(file) => Some(file.path.clone()),
             Place::Viewed(Viewed { remote: Some((_, path)), .. }) => Some(path.clone()),
             Place::Viewed(viewed) => Some(viewed.path.to_string_lossy().into_owned()),
-            Place::New => None,
+            Place::New | Place::Changes(_) => None,
         };
         let expected = self.expected.take_if(|(wanted, ..)| {
             let real = Path::new(wanted).canonicalize().ok();
@@ -156,6 +156,7 @@ impl Workspace {
             (Place::Local(a), Place::Local(b)) => a.path == b.path,
             (Place::Remote(a), Place::Remote(b)) => a == b,
             (Place::Viewed(a), Place::Viewed(b)) => a == b,
+            (Place::Changes(a), Place::Changes(b)) => a == b,
             _ => false,
         };
         if let Some(index) = self.tabs.iter().position(same) {

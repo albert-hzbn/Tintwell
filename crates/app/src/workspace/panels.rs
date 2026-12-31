@@ -105,6 +105,7 @@ impl Workspace {
         view.update(cx, |t, cx| t.set_zoom(self.zoom, cx));
         let events = cx.subscribe_in(&view, window, |this, view, event, window, cx| match event {
             TerminalEvent::TitleChanged => cx.notify(),
+            TerminalEvent::Wrote => this.check_git(cx),
             TerminalEvent::Closed => this.remove_terminal(&view.clone(), window, cx),
             TerminalEvent::MenuWanted(at) => this.show_context_menu(Clicked::Terminal, *at, window, cx),
         });

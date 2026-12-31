@@ -4,7 +4,8 @@ use app::commands::Entry;
 use gpui::{KeyContext, Keystroke, Modifiers, MouseButton, MouseDownEvent, PlatformInput, point, px};
 use testing::{TEXT, Test};
 
-fn commands() -> impl Iterator<Item = (&'static str, &'static str, &'static str, Box<dyn gpui::Action>)> {
+fn commands() -> impl Iterator<Item = (&'static str, gpui::SharedString, &'static str, Box<dyn gpui::Action>)>
+{
     app::commands::menus().into_iter().flat_map(|m| m.entries).filter_map(|entry| match entry {
         Entry::Command { name, keys, context, action } => Some((name, keys, context, action)),
         Entry::Separator => None,

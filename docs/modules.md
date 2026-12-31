@@ -17,8 +17,10 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/editor_view/behind.rs`: Commands that take a moment in large texts.
 - `src/editor_view/blinking.rs`: Lets the cursor blink, if that is wanted, while the text has the keyboard.
 - `src/editor_view/blocks.rs`: Which blocks a line is in, known from how far lines are indented, and their first lines at the top of the view.
+- `src/editor_view/changes.rs`: What differs from the last commit: marks beside the lines, going between them, and texts that show both.
 - `src/editor_view/color_marks.rs`: Shows colors that are written in the text, such as `#86a5ff`, below their letters.
 - `src/editor_view/element.rs`: Drawing the text, its lines, colors and cursors.
+- `src/editor_view/folds.rs`: Folding: blocks whose lines are hidden below their first one.
 - `src/editor_view/guides.rs`: What can be shown besides the text: whitespace, indentation, a ruler, brackets that belong together, and other places with the selected text.
 - `src/editor_view/marks.rs`: Problems and matches that are marked in the text.
 - `src/editor_view/minimap.rs`: A small picture of the text beside the scroll bar, for finding one's way in long files.
@@ -31,6 +33,9 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/form/folding.rs`: Which groups are open, and the list of what has to be checked above them.
 - `src/form/numbers.rs`: Values and their places on sliders.
 - `src/form.rs`: Shows the form of an extension: its fields on the left, and what the chosen one does on the right.
+- `src/git/lines.rs`: Which lines differ between two texts, and both texts in one.
+- `src/git/tests.rs`: Repositories that are made for the test, read with the real `git`.
+- `src/git.rs`: What Git knows about a folder: its branch, which files have changed, and how they were in the last commit.
 - `src/hosts.rs`: SSH hosts that the user has saved, in a JSON file that is meant to be edited by hand.
 - `src/icons.rs`: Small drawings in one color, and which one a file gets.
 - `src/kernel.rs`: Runs the program behind a notebook, here or on a host, and passes on what it says.
@@ -49,6 +54,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/search.rs`: Finds text in all files of a folder, away from the window.
 - `src/search_panel.rs`: The panel for finding text in all files, with what was found in each of them.
 - `src/settings.rs`: Choices that are remembered, in a JSON file that may also be edited by hand.
+- `src/shortcuts.rs`: Shortcuts that the user chose for commands, from a JSON file with the names that the menus show:
 - `src/ssh/changes.rs`: Creating, renaming, copying and deleting files and folders on a host.
 - `src/ssh/config.rs`: What `~/.ssh/config` says about hosts.
 - `src/ssh/download.rs`: Downloading files and whole folders from a host, piece by piece, so that their size does not matter.
@@ -94,6 +100,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/workspace/folder.rs`: Opening a folder, on this computer or on the host, and the file tree that shows it.
 - `src/workspace/form_files.rs`: Keeps the form of an extension and the tabs with the texts of its files together.
 - `src/workspace/frame.rs`: The title bar buttons and edges of the window, on systems that leave them to the program, such as GNOME on Wayland.
+- `src/workspace/git.rs`: What Git knows, in the window: marks in texts and in the tree, the branch, and tabs with what has changed.
 - `src/workspace/lists.rs`: Lists to choose from: files, commands, lines and languages.
 - `src/workspace/notices.rs`: Messages at the lower right, with a button for what can be done.
 - `src/workspace/opening.rs`: Opening files of this computer, and remembering them.
@@ -101,10 +108,12 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/workspace/panels.rs`: The terminals below the text.
 - `src/workspace/path_bar.rs`: The bar above a text: the folders that its file is in, and what the cursor is in.
 - `src/workspace/previews.rs`: Which extensions can show the active text in another way, and showing it with one of them.
+- `src/workspace/recovery.rs`: Keeps texts that are not saved, so that they come back after a crash or a power failure.
 - `src/workspace/remote.rs`: Working on another computer: its files in tabs, its folders in the lists, its shell in the terminal.
 - `src/workspace/saving.rs`: Saving texts here and on hosts, and going back to what was saved.
 - `src/workspace/searching.rs`: Finding text in all files of the folder, and going to what was found.
 - `src/workspace/session.rs`: Remembers which files and folder are open, and opens them again at the next start.
+- `src/workspace/shortcuts.rs`: Changing the shortcuts of commands, from a list or in the file with them.
 - `src/workspace/split.rs`: Several files at once: how the space for them is divided, and dragging tabs and files into it.
 - `src/workspace/start.rs`: What an empty new file shows until something is typed.
 - `src/workspace/status_bar.rs`: The bar at the bottom.
@@ -118,13 +127,17 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `tests/window/editing.rs`: Typing, selecting, the mouse and files on disk.
 - `tests/window/finding.rs`: Finding and replacing.
 - `tests/window/folders.rs`: The file tree.
+- `tests/window/folding.rs`: Blocks that are folded: what is hidden, how the cursor goes over it, and what opens it again.
+- `tests/window/git.rs`: What has changed since the last commit, with the real `git`.
 - `tests/window/helping.rs`: What the editor does by itself while typing and saving, and what it shows besides the text.
 - `tests/window/hosts.rs`: Files, terminals and saved logins on other computers, with a stand-in for `ssh`.
 - `tests/window/large.rs`: Large texts, which are worked on in the background while the window can be used.
 - `tests/window/looks.rs`: Colors, themes, zoom and the settings dialog.
 - `tests/window/main.rs`: Drives the real window without a display.
 - `tests/window/orientation.rs`: What helps to find one's way: the minimap, the headers of blocks, the bar with the path, Zen Mode, the status bar, and what was open last time.
+- `tests/window/recovery.rs`: Text that was not saved when the editor crashed.
 - `tests/window/searching.rs`: Finding text in all files of the folder.
+- `tests/window/shortcuts.rs`: Shortcuts that the user chose, from the list and from the file.
 - `tests/window/speed.rs`: How long frames take.
 - `tests/window/tabs.rs`: Tabs, split views, and the questions before closing.
 - `tests/window/terminal.rs`: Shells in the terminal panel.

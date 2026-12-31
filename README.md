@@ -25,7 +25,20 @@ profile as the build.
 
 Every command is in the menu bar with its shortcut, and in the command palette (Ctrl+Shift+P, or
 Cmd+Shift+P on macOS). `F10` or `Alt` with a menu's first letter opens the menus from the keyboard;
-Selection is `Alt+S`. Help > Keyboard Shortcuts searches all of them.
+Selection is `Alt+S` and Git is `Alt+I`. Help > Keyboard Shortcuts searches all of them.
+
+**Your own shortcuts:** Help > Change Shortcut (`Ctrl+K Shift+S`), or "Keyboard shortcuts" in the settings, asks for a command and then for
+its new keys, which you type as text, such as `Ctrl+Alt+S`. "As usual" goes back. Help > Shortcuts as a File (`Ctrl+K Shift+F`) opens
+`keys.json`, which counts as soon as you save it:
+
+```json
+{ "File: Save All": "Ctrl+Alt+S", "Fold": ["F7", "Ctrl+K Y"], "Minimap": "" }
+```
+
+Commands have the names of the menus, with or without the menu, and those of the file tree start with `File Tree:`. Several shortcuts
+go in a list, and an empty one takes the shortcut away. Another command that had the same keys has none afterwards. What cannot work,
+such as `Ctrl+K` alone, is said and left out. Other open windows use the new shortcuts when they are started again. Keys that are no
+commands, such as the arrow keys, stay as they are.
 
 ## Several files at once
 
@@ -39,6 +52,10 @@ keyboard. A file can be on screen only once.
 - **The path above the text** shows the folders of the file and the blocks that the cursor is in, such as a function in a class.
   Click a folder to see it in the tree, or a block to go to its first line. Files on hosts and new texts show less of it.
 - **Block headers:** while you scroll, the first lines of the blocks around the text stay at the top. Click one to go there.
+- **Folding:** the arrows between the line numbers and the text, which appear under the mouse, hide a block below its first line and show
+  it again. So do Fold (`Ctrl+Shift+[`) and Unfold (`Ctrl+Shift+]`) at the cursor; Fold again takes the block around it. `Ctrl+K Ctrl+0` folds
+  all and `Ctrl+K Ctrl+J` unfolds all. What is hidden stays in the text, and searching, going to a line and undoing open the block they lead into.
+  Blocks are known by how far their lines are indented.
 - **The minimap** at the right edge is a small picture of a text that is longer than the window. Click or drag in it to move.
 - **Color marks:** a color such as `#86a5ff` in a text has a bar of that color below it.
 - **The status bar** can be clicked: the position goes to a line, the indentation, line breaks and language can be changed.
@@ -49,8 +66,15 @@ The View menu and the settings turn each of these on and off.
 ## What was open last time
 
 Started without a file or folder, the editor opens the files and the folder that were open last, with the cursor where it was.
-Left out are files on SSH hosts and texts that were never saved, so save what you want to keep. While one window is open, others start
+Left out are files on SSH hosts, and what you chose not to save. While one window is open, others start
 empty. "Open the last files" in the settings turns this off. The start page also lists recent files if there is room.
+
+## After a crash
+
+Texts that are not saved, also those that never were, are written down about a second after you type (texts over 10 MB every ten seconds). If the
+editor or the computer stops, they are back at the next start, still unsaved, and undoing leads to what is in the file. If another
+program changed the file meanwhile, saving asks first. A text from an SSH host comes back as a new text, to be saved there again. The
+copies are in the folder `unsaved` of the editor's data folder, which only you can read, and go away when you save, close or quit.
 
 ## Folders
 
@@ -60,6 +84,22 @@ Enter work in it. Go to File and new terminals use the opened folder too.
 
 The eye above the tree, or View > Hidden Files (`Ctrl+K H`), shows or hides files and folders whose names start with a
 dot. The choice is remembered. Go to File finds them in any case, and Git's own `.git` is never in the tree.
+
+## Git
+
+In a folder or file that belongs to a Git repository, the editor shows what differs from the last commit. It needs the program `git`.
+
+- **Beside the lines:** a blue bar for changed lines, a green one for new lines, and a short red one where lines were deleted. The marks
+  follow while you type, and the minimap has them too. `Alt+F5` goes to the next change and `Shift+Alt+F5` to the one before.
+- **Undo Change at Cursor** (`Ctrl+K Ctrl+R`) brings back the lines of the last commit, at the cursor or in all that is selected.
+- **Show Changes** (`Ctrl+K Shift+G`) opens a tab with the whole file, where deleted lines are red and new ones green. The same keys lead back
+  to that line of the file. The tab is brought up to date when you save or come back to it.
+- **In the file tree,** the letter behind a name says what happened: M changed, A added, U new and unknown to Git, R renamed, D deleted, ! in conflict. A
+  dot marks folders with changes in them.
+- **The status bar** shows the branch and how many files have changed. Click it, or press `Ctrl+Shift+G`, to list them. Enter shows the changes of one.
+
+Commits, branches and everything else that changes the repository are for the terminal. The marks notice when you use Git there. Files on SSH
+hosts have no marks. Filters and other programs that a repository itself sets up are never run, since it may come from anywhere.
 
 ## Extensions
 
@@ -151,8 +191,8 @@ the tab size and "Indent with tabs" of the settings. The status bar shows what i
 View > Change Indentation (`Ctrl+K Shift+T`), or a click on it in the status bar, chooses another one for a file.
 
 File > Auto Save (`Ctrl+K F`) saves files on this computer one second after the last change. "Save by itself" in the settings can also
-do it when you leave the window. It never overwrites what another program changed, and leaves out new texts, `settings.json` and
-files on hosts. When you save yourself, the editor can also remove spaces at the ends of lines, but not in Markdown, and end the file with a
+do it when you leave the window. It never overwrites what another program changed, and leaves out new texts, `settings.json`, `keys.json`
+and files on hosts. When you save yourself, the editor can also remove spaces at the ends of lines, but not in Markdown, and end the file with a
 line break. Both are off at first.
 
 The Edit menu sorts lines, removes duplicates (the selected lines, or all), changes letters to Title Case, and switches between tabs and

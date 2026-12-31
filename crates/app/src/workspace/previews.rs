@@ -19,7 +19,7 @@ impl Workspace {
         match self.active_place() {
             Place::Local(file) => Some(file.path.clone()),
             Place::Remote(file) => Some(file.path.clone().into()),
-            Place::New | Place::Viewed(_) => None,
+            Place::New | Place::Viewed(_) | Place::Changes(_) => None,
         }
     }
 

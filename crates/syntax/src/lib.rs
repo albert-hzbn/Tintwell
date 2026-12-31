@@ -187,7 +187,10 @@ impl Highlighter {
 
     /// Tells which lines are in the minimap.
     pub fn show_small(&mut self, lines: Range<usize>) {
-        self.small = lines;
+        // With folded blocks it may reach farther than colors are kept, and those would be looked for forever.
+        let far = KEPT / 2;
+        let near = self.visible.start.saturating_sub(far)..self.visible.end + far;
+        self.small = lines.start.clamp(near.start, near.end)..lines.end.clamp(near.start, near.end);
     }
 
     /// The part of some lines without certain colors.

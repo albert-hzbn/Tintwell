@@ -22,7 +22,7 @@ pub enum Motion {
 }
 
 /// Bytes of a line, without its line break.
-pub(crate) fn line_range(text: &Snapshot, line: usize) -> Range<usize> {
+pub fn line_range(text: &Snapshot, line: usize) -> Range<usize> {
     let rope = text.rope();
     let start = rope.line_to_byte(line);
     let slice = rope.line(line);
@@ -175,7 +175,8 @@ fn at_column(text: &Snapshot, line: usize, goal: usize, tab_size: usize) -> usiz
 }
 
 /// Moves an offset. `goal` is the column that vertical movement tries to keep.
-pub(crate) fn apply(
+/// Where a cursor goes from an offset, and the column that moving up and down tries to keep.
+pub fn apply(
     text: &Snapshot,
     offset: usize,
     motion: Motion,

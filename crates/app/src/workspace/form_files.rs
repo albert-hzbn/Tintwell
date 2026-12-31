@@ -205,6 +205,7 @@ impl Workspace {
         let here = |path: &Path| NewIn::Here(path.parent().unwrap_or(path).to_owned());
         match self.active_place() {
             Place::Local(file) => here(&file.path),
+            Place::Changes(path) => here(path),
             Place::Viewed(Viewed { remote: None, path, .. }) => here(path),
             Place::Remote(file) => NewIn::Host(folder_of(&file.path).to_owned()),
             Place::Viewed(Viewed { remote: Some((_, path)), .. }) => NewIn::Host(folder_of(path).to_owned()),

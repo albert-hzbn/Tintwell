@@ -12,7 +12,7 @@ use gpui::{
 };
 use text::Buffer;
 
-use super::{PREVIEW, Place, Tab, TabId, Workspace, name, split};
+use super::{PREVIEW, Place, Tab, TabId, Workspace, git::CHANGES, name, split};
 use crate::{
     context_menus::Clicked,
     editor_view::{AT_ONCE, EditorEvent, EditorView},
@@ -39,6 +39,7 @@ impl Workspace {
                 this.update_dirty(id, cx);
                 this.text_changed(id, cx);
                 this.save_soon(id, cx);
+                this.note_unsaved(cx);
                 if index == this.active {
                     this.refresh_matches(cx);
                 }
@@ -54,6 +55,7 @@ impl Workspace {
                 let path = viewed.remote.as_ref().map_or(&*viewed.path, |(_, path)| Path::new(path));
                 format!("{}{}", name(path), if viewed.is_preview { PREVIEW } else { "" })
             }
+            Place::Changes(path) => format!("{}{CHANGES}", name(path)),
             Place::New => {
                 self.untitled += 1;
                 format!("Untitled-{}", self.untitled)
@@ -65,7 +67,7 @@ impl Workspace {
         let language = match &file {
             Place::Local(file) => file::language_of(&file.path, &first_line),
             Place::Remote(file) => file::language_of(Path::new(&file.path), &first_line),
-            Place::New | Place::Viewed(_) => "plaintext",
+            Place::New | Place::Viewed(_) | Place::Changes(_) => "plaintext",
         };
         editor.update(cx, |e, cx| e.set_language(language, cx));
         let dirty = (saved.version(), false);
@@ -134,6 +136,7 @@ impl Workspace {
                 let tab = &mut this.tabs[index];
                 if is_same && tab.dirty.0 == version && tab.saved.version() == saved_version {
                     tab.dirty.1 = false;
+                    this.note_unsaved(cx);
                     cx.notify();
                 }
             });
@@ -243,7 +246,7 @@ impl Workspace {
                 Place::Local(file) => file.path.clone(),
                 // It only counts what it is called.
                 Place::Remote(file) => PathBuf::from(&file.path),
-                Place::New | Place::Viewed(_) => return,
+                Place::New | Place::Viewed(_) | Place::Changes(_) => return,
             };
             let is_remote = matches!(tab.file, Place::Remote(_));
             let editor = tab.editor.clone();
@@ -332,6 +335,7 @@ impl Workspace {
         self.refresh_matches(cx);
         self.mark_in_tree(cx);
         self.note_session(cx);
+        self.note_git(cx);
         // The text of a preview may have been saved meanwhile.
         self.refresh_viewers(window, cx);
         let all: Vec<_> = self.tabs.iter().map(|tab| tab.id).collect();
@@ -362,7 +366,8 @@ impl Workspace {
     pub(super) fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let tabs = self.tabs.iter().enumerate().map(|(i, tab)| {
             let id = tab.id;
-            let (drawing, color) = icons::of_file(Path::new(tab.title.trim_end_matches(PREVIEW)));
+            let (drawing, color) =
+                icons::of_file(Path::new(tab.title.trim_end_matches(PREVIEW).trim_end_matches(CHANGES)));
             // A dot stands for unsaved changes, until the mouse comes to close the tab.
             let is_dirty = tab.dirty.1;
             let dot = div().absolute().inset_0().flex().items_center().justify_center();

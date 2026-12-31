@@ -243,3 +243,15 @@ fn many_edits_at_once_move_colors_like_one_after_the_other() {
     finish(&mut fresh);
     assert!((1080..1120).all(|line| many.line(line) == fresh.line(line)));
 }
+
+#[test]
+fn a_minimap_over_folded_lines_does_not_ask_for_colors_forever() {
+    let mut h = Highlighter::new("rust", Buffer::new(&"let a = 1;\n".repeat(20_000)).snapshot());
+    h.show(9_000..9_040);
+    h.show_small(0..20_000);
+    for _ in 0..1_000 {
+        let Some(job) = h.next_job() else { return };
+        h.accept(job.run());
+    }
+    panic!("it goes on");
+}

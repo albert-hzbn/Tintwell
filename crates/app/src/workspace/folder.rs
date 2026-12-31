@@ -31,6 +31,7 @@ impl Sidebar {
             TreeEvent::Open(path) if tree.read(cx).is_local() => this.open_path(path, window, cx),
             TreeEvent::Open(path) => this.open_remote(path.to_string_lossy().into_owned(), window, cx),
             TreeEvent::Failed(error) => this.remote_error("Cannot show the folder", error, cx),
+            TreeEvent::Refreshed => this.refresh_git(cx),
             TreeEvent::ToggleHidden => this.toggle_hidden_files(cx),
             TreeEvent::Wanted(wish) => this.do_in_tree(*wish, window, cx),
             TreeEvent::MenuWanted(at) => this.show_context_menu(Clicked::Tree, *at, window, cx),
@@ -105,6 +106,8 @@ impl Workspace {
         self.note_recent(path);
         self.note_session(cx);
         self.show_tree(window, cx);
+        // Also if it is the same folder as before.
+        self.refresh_git(cx);
     }
 
     pub(crate) fn show_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -117,6 +120,7 @@ impl Workspace {
 
     /// Makes the tree show the folder that the window works in, here or on the host.
     pub(crate) fn update_tree(&mut self, cx: &mut Context<Self>) {
+        self.note_git(cx);
         if !self.sidebar.visible {
             return;
         }
@@ -159,7 +163,7 @@ impl Workspace {
         let is_remote = match self.active_place() {
             Place::Remote(_) => true,
             Place::Viewed(viewed) => viewed.remote.is_some(),
-            Place::Local(_) | Place::New => false,
+            Place::Local(_) | Place::New | Place::Changes(_) => false,
         };
         let root = match self.remote_root() {
             Some(root) if is_remote => root.path(),

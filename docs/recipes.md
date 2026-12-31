@@ -13,7 +13,8 @@ Look at `ToggleHiddenFiles` as an example.
 2. `crates/app/src/workspace/actions.rs`: connect it to a function in `actions`. If it cannot always be used, say when in
    `is_enabled`. If it is a switch, say whether it is on in `is_checked`.
 3. Write the function in the file of `crates/app/src/workspace/` for its topic.
-4. Test it with its shortcut in `crates/app/tests/window/`.
+4. Do not change its name later without need, since `keys.json` of users has it.
+5. Test it with its shortcut in `crates/app/tests/window/`.
 
 `every_menu_entry_works_and_so_does_its_shortcut` checks that no shortcuts collide and that each one arrives. Commands on
 the text itself, such as "Upper Case", are functions of `Editor` in `crates/editor/src/lines.rs`.

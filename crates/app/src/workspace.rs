@@ -18,15 +18,18 @@ mod closing;
 mod copies;
 mod data;
 mod downloads;
+mod git;
 mod lists;
 mod notices;
 mod opening;
 mod options;
 mod path_bar;
 mod previews;
+mod recovery;
 mod saving;
 mod searching;
 mod session;
+mod shortcuts;
 mod status_bar;
 mod tabs;
 mod tree_files;
@@ -52,6 +55,7 @@ use crate::{
     picker::Picker,
     preferences::Preferences,
     settings::Settings,
+    shortcuts::Command,
     ssh::RemoteFile,
     theme::{self, Theme},
     tree::{Entry, Root},
@@ -73,7 +77,7 @@ use crate::{
 /// Tells the tab of a preview from the one with the text.
 const PREVIEW: &str = " (preview)";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TabId(usize);
 
 impl TabId {
@@ -95,6 +99,8 @@ pub(crate) enum Place {
     Remote(RemoteFile),
     /// Shown by an extension, and never written.
     Viewed(Viewed),
+    /// What differs from the last commit in the file with this path. Never written either.
+    Changes(PathBuf),
 }
 
 /// The end of a save, for everyone who waits for it.
@@ -147,7 +153,12 @@ impl Tab {
 /// What the list in the middle of the window is choosing.
 pub(crate) enum Picking {
     Command(Vec<Box<dyn Action>>),
+    /// The command that gets another shortcut, and then its new keys.
+    CommandToChange(Vec<Command>),
+    Keys(Command),
     File(Vec<PathBuf>),
+    /// Files that differ from the last commit.
+    Changed(Vec<(PathBuf, crate::git::Kind)>),
     Language,
     /// Ways to indent: how many spaces, and whether they are tabs.
     Indentation(Vec<(usize, bool)>),
@@ -197,6 +208,7 @@ pub struct Workspace {
     recent: Vec<PathBuf>,
     recent_file: Option<PathBuf>,
     settings_file: Option<PathBuf>,
+    shortcuts_file: Option<PathBuf>,
     /// The Python for notebooks, by host.
     pub(crate) pythons: serde_json::Map<String, serde_json::Value>,
     settings: Settings,
@@ -211,7 +223,9 @@ pub struct Workspace {
     pub(crate) panels: Panels,
     pub(crate) sidebar: Sidebar,
     pub(crate) searching: Searching,
+    pub(crate) git: git::Git,
     session: Option<session::Session>,
+    recovery: recovery::Recovery,
     zen: Option<zen::Zen>,
     /// Files that were copied or cut in the tree.
     carried: Option<Carried>,
@@ -254,6 +268,7 @@ impl Workspace {
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.refresh_viewers(window, cx);
+                this.refresh_git(cx);
             } else {
                 this.save_when_leaving(cx);
             }
@@ -270,6 +285,7 @@ impl Workspace {
             recent: vec![],
             recent_file: None,
             settings_file: None,
+            shortcuts_file: None,
             pythons: Default::default(),
             settings: Settings::default(),
             saving_soon: None,
@@ -281,7 +297,9 @@ impl Workspace {
             panels: Panels::default(),
             sidebar,
             searching,
+            git: Default::default(),
             session: None,
+            recovery: Default::default(),
             zen: None,
             carried: None,
             assistant,
@@ -336,6 +354,7 @@ impl Workspace {
             Place::Remote(file) => Some(file.path.clone().into()),
             Place::Viewed(Viewed { remote: Some((_, path)), .. }) => Some(path.into()),
             Place::Viewed(viewed) => Some(viewed.path.clone()),
+            Place::Changes(path) => Some(path.clone()),
             Place::New => None,
         }
     }

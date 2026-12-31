@@ -271,6 +271,17 @@ pub fn severity(severity: Severity) -> Rgba {
     })
 }
 
+/// The colors of a terminal suit the theme, and people know them from there.
+pub fn added() -> Rgba {
+    rgba(current().terminal[2])
+}
+pub fn changed() -> Rgba {
+    rgba(current().terminal[4])
+}
+pub fn removed() -> Rgba {
+    rgba(current().terminal[1])
+}
+
 pub fn style(kind: Kind) -> Style {
     current().syntax[kind as usize]
 }

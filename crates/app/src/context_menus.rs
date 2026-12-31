@@ -5,6 +5,7 @@ use gpui::App;
 use crate::{
     commands::{Entry, menus},
     editor_view::{Copy, Cut, Paste, SelectAll},
+    shortcuts,
     tree::*,
 };
 
@@ -26,16 +27,17 @@ pub(crate) enum Clicked {
 
 /// Where the shortcuts of the tree work.
 const TREE: &str = "FileTree";
+/// What the commands of the tree are among when shortcuts are changed.
+pub(crate) const TREE_MENU: &str = "File Tree";
 
 macro_rules! entries {
     ($($context:ident { $($name:literal, $keys:expr => $action:expr;)* })*) => {
         vec![$($(Entry::Command {
-            name: $name, keys: $keys, context: $context, action: Box::new($action),
+            name: $name, keys: $keys.into(), context: $context, action: Box::new($action),
         },)* Entry::Separator,)*]
     };
 }
 
-const FIELD: &str = "Editor";
 const TERMINAL: &str = "Terminal";
 
 pub(crate) fn entries(clicked: Clicked) -> Vec<Entry> {
@@ -46,20 +48,12 @@ pub(crate) fn entries(clicked: Clicked) -> Vec<Entry> {
             &["Select All", "Select All Occurrences", "Toggle Line Comment"],
             &["Find", "Replace"],
             &["Edit with AI…", "Explain", "Run Line or Selection"],
+            &["Show Changes", "Undo Change at Cursor"],
             &["Word Wrap", "Open Preview", "Split Right"],
             &["Copy Path", "Copy Relative Path", "Show in File Manager"],
             &["Command Palette…"],
         ]),
-        Clicked::Field => entries! {
-            FIELD {
-                "Cut", "secondary-x" => Cut;
-                "Copy", "secondary-c" => Copy;
-                "Paste", "secondary-v" => Paste;
-            }
-            FIELD {
-                "Select All", "secondary-a" => SelectAll;
-            }
-        },
+        Clicked::Field => from_menus(&[&["Cut", "Copy", "Paste"], &["Select All"]]),
         Clicked::Pages => from_menus(&[
             &["Copy", "Select All"],
             &["Find"],
@@ -98,35 +92,48 @@ pub(crate) fn entries(clicked: Clicked) -> Vec<Entry> {
             &["New Terminal", "Clear Terminal"],
             &["Close Terminal", "Close Other Terminals", "Close All Terminals"],
         ]),
-        Clicked::Tree => entries! {
-            TREE {
-                "New File…", "alt-n" => NewFileHere;
-                "New Folder…", "alt-shift-n" => NewFolderHere;
-            }
-            TREE {
-                "Open to the Side", "secondary-enter" => OpenBeside;
-                "Open in Terminal", "alt-shift-t" => OpenInTerminal;
-                "Show in File Manager", "alt-shift-r" => RevealEntry;
-                "Download…", "alt-shift-d" => DownloadEntry;
-            }
-            TREE {
-                "Cut", "secondary-x" => Cut;
-                "Copy", "secondary-c" => Copy;
-                "Paste", "secondary-v" => Paste;
-            }
-            TREE {
-                "Copy Path", "alt-shift-c" => CopyEntryPath;
-                "Copy Relative Path", "secondary-alt-shift-c" => CopyEntryRelativePath;
-            }
-            TREE {
-                "Rename…", "f2" => Rename;
-                "Delete…", if cfg!(target_os = "macos") { "cmd-backspace" } else { "delete" } => DeleteEntry;
-            }
-            TREE {
-                "Collapse All", "secondary-left" => CollapseAll;
-                "Refresh", "f5" => Refresh;
-            }
-        },
+        Clicked::Tree => {
+            let mut entries = default_tree_entries();
+            shortcuts::change(TREE_MENU, &mut entries);
+            entries.push(Entry::Separator);
+            entries
+        }
+    };
+    entries.pop(); // The separator after the last group.
+    entries
+}
+
+/// What the tree offers, with the usual shortcuts.
+pub(crate) fn default_tree_entries() -> Vec<Entry> {
+    let mut entries = entries! {
+        TREE {
+            "New File…", "alt-n" => NewFileHere;
+            "New Folder…", "alt-shift-n" => NewFolderHere;
+        }
+        TREE {
+            "Open to the Side", "secondary-enter" => OpenBeside;
+            "Show Changes", "alt-shift-g" => ShowEntryChanges;
+            "Open in Terminal", "alt-shift-t" => OpenInTerminal;
+            "Show in File Manager", "alt-shift-r" => RevealEntry;
+            "Download…", "alt-shift-d" => DownloadEntry;
+        }
+        TREE {
+            "Cut", "secondary-x" => Cut;
+            "Copy", "secondary-c" => Copy;
+            "Paste", "secondary-v" => Paste;
+        }
+        TREE {
+            "Copy Path", "alt-shift-c" => CopyEntryPath;
+            "Copy Relative Path", "secondary-alt-shift-c" => CopyEntryRelativePath;
+        }
+        TREE {
+            "Rename…", "f2" => Rename;
+            "Delete…", if cfg!(target_os = "macos") { "cmd-backspace" } else { "delete" } => DeleteEntry;
+        }
+        TREE {
+            "Collapse All", "secondary-left" => CollapseAll;
+            "Refresh", "f5" => Refresh;
+        }
     };
     entries.pop(); // The separator after the last group.
     entries
@@ -150,8 +157,10 @@ fn from_menus(groups: &[&[&str]]) -> Vec<Entry> {
 /// Binds the shortcuts of commands that only the tree has.
 pub(crate) fn bind_tree_keys(cx: &mut App) {
     for entry in entries(Clicked::Tree) {
-        if let Entry::Command { keys, context, action, .. } = entry {
-            crate::bind(cx, keys, action, context);
+        if let Entry::Command { keys, context, action, .. } = entry
+            && !keys.is_empty()
+        {
+            crate::bind(cx, &keys, action, context);
         }
     }
 }

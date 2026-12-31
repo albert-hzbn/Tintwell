@@ -157,7 +157,7 @@ impl Workspace {
         let path = match self.place_of(id)? {
             Place::Local(file) => &file.path,
             Place::Remote(file) => Path::new(&file.path),
-            Place::New | Place::Viewed(_) => return None,
+            Place::New | Place::Viewed(_) | Place::Changes(_) => return None,
         };
         self.extensions.store.for_editing(path)
     }
@@ -191,7 +191,7 @@ impl Workspace {
             Place::Remote(file) => {
                 Some((file.connection.host.clone(), crate::ssh::folder_of(&file.path).into()))
             }
-            Place::New | Place::Viewed(_) => None,
+            Place::New | Place::Viewed(_) | Place::Changes(_) => None,
         }
     }
 

@@ -276,12 +276,16 @@ pub fn read(file: &Path) -> io::Result<Map<String, Value>> {
 pub fn write(file: &Path, changes: Vec<(&str, Value)>) -> io::Result<()> {
     let mut settings = read(file)?;
     settings.extend(changes.into_iter().map(|(name, value)| (name.to_owned(), value)));
+    store(file, &settings)
+}
+
+pub fn store(file: &Path, settings: &Map<String, Value>) -> io::Result<()> {
     if let Some(folder) = file.parent() {
         fs::create_dir_all(folder)?;
     }
     // Moved into place, so that a crash cannot leave half of it.
     let new = file.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&new, serde_json::to_vec_pretty(&settings)?)?;
+    fs::write(&new, serde_json::to_vec_pretty(settings)?)?;
     fs::rename(&new, file)
 }
 

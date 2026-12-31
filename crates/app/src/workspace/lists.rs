@@ -76,6 +76,10 @@ impl Workspace {
         match (picking, index) {
             (Picking::Command(mut actions), Some(index)) => self.run(actions.swap_remove(index), window, cx),
             (Picking::File(paths), Some(index)) => self.open_path(&paths[index], window, cx),
+            (Picking::Changed(mut files), Some(index)) => {
+                let (path, kind) = files.swap_remove(index);
+                self.picked_changed(path, kind, window, cx)
+            }
             (Picking::Language, Some(index)) => self.set_language(LANGUAGES[index], cx),
             (Picking::Indentation(ways), Some(index)) => self.set_indentation(ways[index], cx),
             (Picking::Theme(_), Some(index)) => self.choose_theme(theme::all().nth(index), cx),
@@ -104,6 +108,10 @@ impl Workspace {
             (Picking::TreeDelete(root, entry, ways), Some(index)) => {
                 self.remove_in_tree(root, entry, ways[index], window, cx)
             }
+            (Picking::CommandToChange(mut commands), Some(index)) => {
+                self.ask_for_keys(commands.swap_remove(index), window, cx)
+            }
+            (Picking::Keys(command), index) => self.picked_keys(command, index, text, cx),
             (Picking::Instruction, _) => self.edit_with_ai(text.to_owned(), window, cx),
             (Picking::Line, _) => {
                 let mut parts = text.split(':').map(|n| n.trim().parse::<usize>().unwrap_or(0));
@@ -144,7 +152,7 @@ impl Workspace {
                     && self.is_enabled(action.as_ref(), cx)
                 {
                     let label = format!("{}: {}", menu.name, name.trim_end_matches('…'));
-                    items.push(PickerItem::new(label, shortcut_text(keys)));
+                    items.push(PickerItem::new(label, shortcut_text(&keys)));
                     actions.push(action);
                 }
             }

@@ -3,13 +3,13 @@
 
 use std::{cell::RefCell, collections::VecDeque, ops::Range, rc::Rc};
 
-use editor::{DisplayLine, Motion};
+use editor::{DisplayLine, Motion, line_range};
 use gpui::{
     App, Font, IndentAdjustment, LineFragment, Pixels, ShapedLine, TextRun, Window, WindowTextSystem, px,
 };
 use text::Snapshot;
 
-use super::EditorView;
+use super::{EditorView, folds::Hidden};
 use crate::theme;
 
 /// A part of a line that is drawn as one row.
@@ -32,6 +32,8 @@ pub(super) struct Wrapping {
     /// The width of a space.
     space: Pixels,
     tab_size: usize,
+    /// The lines that are not shown.
+    hidden: Rc<Hidden>,
     known: Known,
 }
 
@@ -131,7 +133,8 @@ impl EditorView {
     pub(super) fn wrapping(&self, window: &Window) -> Option<Wrapping> {
         let look = self.look()?;
         let known = self.known_rows.clone();
-        Some(look.wrapping(self.editor.snapshot(), window.text_system().clone(), known))
+        let hidden = self.folds.hidden.clone();
+        Some(look.wrapping(self.editor.snapshot(), window.text_system().clone(), hidden, known))
     }
 
     /// The same for a text that is not here yet, on any thread.
@@ -142,7 +145,8 @@ impl EditorView {
         let (look, fonts) = (self.look()?, cx.text_system().clone());
         Some(move |text| {
             let fonts = Rc::new(WindowTextSystem::new(fonts.clone()));
-            look.wrapping(text, fonts, Rc::default())
+            // Which lines are folded there is not known. A cursor that gets into such a block opens it.
+            look.wrapping(text, fonts, Rc::default(), Rc::default())
         })
     }
 
@@ -165,10 +169,17 @@ struct Look {
 }
 
 impl Look {
-    fn wrapping(&self, text: Snapshot, fonts: Rc<WindowTextSystem>, known: Known) -> Wrapping {
+    fn wrapping(
+        &self,
+        text: Snapshot,
+        fonts: Rc<WindowTextSystem>,
+        hidden: Rc<Hidden>,
+        known: Known,
+    ) -> Wrapping {
         let &Self { width, font_size, tab_size, .. } = self;
         let font = self.font.clone();
-        let mut wrapping = Wrapping { fonts, text, width, font, font_size, space: px(0.), tab_size, known };
+        let space = px(0.);
+        let mut wrapping = Wrapping { fonts, text, width, font, font_size, space, tab_size, hidden, known };
         wrapping.space = wrapping.shape(" ".into()).width();
         wrapping
     }
@@ -189,6 +200,12 @@ impl Wrapping {
 
     fn count(&self) -> usize {
         self.text.rope().len_lines()
+    }
+
+    /// The last line that is shown.
+    pub(super) fn last(&self) -> usize {
+        let last = self.count() - 1;
+        self.hidden.around(last).map_or(last, |range| range.start - 1)
     }
 
     fn display(&self, line: usize) -> DisplayLine {
@@ -270,18 +287,18 @@ impl Wrapping {
 
     /// Goes a number of rows down, or up if it is negative, from the first row to the last.
     pub(super) fn moved(&self, from: f64, by: f64) -> f64 {
-        let last = self.count() - 1;
+        let last = self.last();
         let mut line = (from.max(0.) as usize).min(last);
         let mut height = self.height(line) as f64;
         let mut row = (from - line as f64).clamp(0., 1.) * height + by;
         while row < 0. && line > 0 {
-            line -= 1;
+            line = self.hidden.previous(line);
             height = self.height(line) as f64;
             row += height;
         }
         while row >= height && line < last {
             row -= height;
-            line += 1;
+            line = self.hidden.next(line);
             height = self.height(line) as f64;
         }
         line as f64 + row.clamp(0., height) / height
@@ -289,7 +306,8 @@ impl Wrapping {
 
     /// About how many rows the text has. Counting them would take too long in large files.
     pub(super) fn estimate(&self) -> f32 {
-        self.count() as f32 + self.text.len() as f32 * (self.space / self.width)
+        let shown = (self.count() - self.hidden.total().min(self.count() - 1)) as f32;
+        shown + self.text.len() as f32 * (shown / self.count() as f32) * (self.space / self.width)
     }
 
     /// Moves a cursor by rows instead of lines, or returns `None` if the motion is not about them. `goal` is
@@ -325,17 +343,18 @@ impl Wrapping {
             let before = self.shape(display.text[shown.shown.start..at].to_owned()).width();
             ((shown.indent + before) / self.space).round() as usize
         });
-        let is_end = if down { line + 1 == self.count() && rows[row].is_last } else { line + row == 0 };
+        let last = self.last();
+        let is_end = if down { line == last && rows[row].is_last } else { line + row == 0 };
         if is_end {
-            return Some((if down { self.text.len() } else { 0 }, None));
+            return Some((if down { line_range(&self.text, last).end } else { 0 }, None));
         }
         for _ in 0..by {
             if down && row + 1 < rows.len() {
                 row += 1;
             } else if !down && row > 0 {
                 row -= 1;
-            } else if down && line + 1 < self.count() || !down && line > 0 {
-                line = if down { line + 1 } else { line - 1 };
+            } else if down && line < last || !down && line > 0 {
+                line = if down { self.hidden.next(line) } else { self.hidden.previous(line) };
                 display = self.display(line);
                 rows = self.rows(&display);
                 row = if down { 0 } else { rows.len() - 1 };

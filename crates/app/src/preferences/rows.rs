@@ -214,7 +214,7 @@ pub(super) fn describe_place(place: Place) -> (SharedString, SharedString, Contr
     let (name, about) = match place {
         Place::Hosts => ("SSH hosts", "all connections, in ssh.json"),
         Place::Ai => ("AI models", "servers and models, in ai.json"),
-        Place::Shortcuts => ("Keyboard shortcuts", "a list of all commands"),
+        Place::Shortcuts => ("Keyboard shortcuts", "choose other keys, kept in keys.json"),
         Place::SettingsFile => ("These settings as a file", "settings.json"),
     };
     (name.into(), about.into(), Control::Button("Open"))
