@@ -1,6 +1,8 @@
-# Tintwell
+<p align="center">
+  <img src="crates/app/icons/tintwell.svg" width="128" alt="The logo of Tintwell, a drop of ink">
+</p>
 
-<img src="crates/app/icons/tintwell.svg" width="96" alt="">
+<h1 align="center">Tintwell</h1>
 
 A native editor in Rust with its own extensions, which cost nothing while they are not used. See [PLAN.md](PLAN.md) for the goals and
 [STATUS.md](STATUS.md) for what works today.
