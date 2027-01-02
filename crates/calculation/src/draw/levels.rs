@@ -128,11 +128,16 @@ pub fn moments(crystal: &Crystal, moments: &[f64]) -> Shown {
 /// The gap of silicon with each functional, as is known from many calculations.
 pub fn functional(chosen: &str) -> Shown {
     let mut picture = Drawing::default();
-    let rows =
-        [("pbe", "PBE", 0.6), ("pbesol", "PBEsol", 0.5), ("r2scan", "r²SCAN", 0.8), ("hse", "HSE06", 1.15)];
-    let place = |gap: f64| (24. + gap * 50.) as f32;
+    let rows = [
+        ("pbe", "PBE", 0.6),
+        ("pbesol", "PBEsol", 0.5),
+        ("r2scan", "r²SCAN", 0.8),
+        ("mbj", "mBJ", 1.15),
+        ("hse", "HSE06", 1.15),
+    ];
+    let place = |gap: f64| (24. + gap * 46.) as f32;
     for (index, (id, name, gap)) in rows.into_iter().enumerate() {
-        let y = 8. + index as f32 * 10.;
+        let y = 6. + index as f32 * 9.;
         let color = if id == chosen { Ink::Accent } else { Ink::Faint };
         picture.words([22., y], name, color, Align::Right);
         let (right, low, high) = (place(gap), y - 3., y + 3.);

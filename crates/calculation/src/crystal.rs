@@ -24,6 +24,8 @@ pub struct Crystal {
     pub reciprocal: [DVec3; 3],
     /// How much empty space there is along each edge, in Å.
     pub gaps: [f64; 3],
+    /// Where the middle of that is, in parts of the edge.
+    pub gap_middles: [f64; 3],
     /// Whether this only stands in for a structure that is missing.
     pub is_example: bool,
 }
@@ -63,7 +65,14 @@ impl Crystal {
         let half = 5.43 / 2.;
         let edges = [DVec3::new(0., half, half), DVec3::new(half, 0., half), DVec3::new(half, half, 0.)];
         let kind = Kind { symbol: "Si".into(), number: 14, count: 2 };
-        Crystal { kinds: vec![kind], edges, reciprocal: reciprocal(edges), gaps: [0.; 3], is_example: true }
+        Crystal {
+            kinds: vec![kind],
+            edges,
+            reciprocal: reciprocal(edges),
+            gaps: [0.; 3],
+            gap_middles: [0.5; 3],
+            is_example: true,
+        }
     }
 
     pub fn of(structure: &Structure) -> Result<Crystal, String> {
@@ -84,17 +93,20 @@ impl Crystal {
         if !reciprocal.iter().all(|edge| edge.is_finite() && edge.length() > 1e-6) {
             return Err("its cell is flat".into());
         }
-        let gaps = std::array::from_fn(|axis| {
+        let spaces: [(f64, f64); 3] = std::array::from_fn(|axis| {
             let along = |position: [f64; 3]| DVec3::from(position).dot(reciprocal[axis]) / TAU;
             let mut places: Vec<f64> =
                 structure.atoms.iter().map(|atom| along(atom.position()).rem_euclid(1.)).collect();
             places.sort_by(f64::total_cmp);
             // Also from the last one to the first in the next cell.
-            let around = places[0] + 1. - places[places.len() - 1];
-            let widest = places.windows(2).map(|pair| pair[1] - pair[0]).fold(around, f64::max);
-            widest * TAU / reciprocal[axis].length()
+            places.push(places[0] + 1.);
+            let between = places.windows(2).map(|pair| (pair[1] - pair[0], (pair[0] + pair[1]) / 2.));
+            let (widest, middle) =
+                between.fold((0., 0.), |best, now| if now.0 > best.0 { now } else { best });
+            (widest * TAU / reciprocal[axis].length(), middle.rem_euclid(1.))
         });
-        Ok(Crystal { kinds, edges, reciprocal, gaps, is_example: false })
+        let (gaps, gap_middles) = (spaces.map(|(gap, _)| gap), spaces.map(|(_, middle)| middle));
+        Ok(Crystal { kinds, edges, reciprocal, gaps, gap_middles, is_example: false })
     }
 
     pub fn atoms(&self) -> usize {
@@ -281,6 +293,16 @@ impl Crystal {
     /// Whether slabs or molecules are so far apart in this direction that nothing goes on between them.
     pub fn is_empty_along(&self, axis: usize) -> bool {
         self.gaps[axis] > 7.
+    }
+
+    /// The direction across a single layer or a surface, which has empty space above and below only.
+    pub fn across_layer(&self) -> Option<usize> {
+        match [0, 1, 2].map(|axis| self.is_empty_along(axis)) {
+            [true, false, false] => Some(0),
+            [false, true, false] => Some(1),
+            [false, false, true] => Some(2),
+            _ => None,
+        }
     }
 
     /// How many k-points each direction needs so that they are no further apart than this, in 1/Å.

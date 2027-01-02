@@ -155,6 +155,30 @@ fn a_setting_is_found_by_typing() {
     t.screenshot();
 }
 
+#[test]
+fn all_problems_are_solved_at_once() {
+    let mut t = start("mend");
+    let view = form(&mut t);
+    let problems = |t: &mut Test| -> Vec<String> {
+        t.cx.update(|cx| {
+            let fields = view.read(cx).form().groups.iter().flat_map(|group| &group.fields);
+            fields.filter(|field| !field.problem.is_empty()).map(|field| field.id.clone()).collect()
+        })
+    };
+    for (id, value) in [("ENCUT", "200"), ("EDIFF", "0.01"), ("SIGMA", "0.5"), ("center", "around")] {
+        set(&mut t, id, value);
+    }
+    assert_eq!(problems(&mut t).len(), 4);
+    t.screenshot();
+    t.click_button();
+    t.wait("the solutions", |t| problems(t).is_empty());
+    wait(&mut t);
+    let incar = text(&mut t, "INCAR");
+    assert!(incar.contains("ENCUT    = 520") && incar.contains("SIGMA    = 0.05"), "{incar}");
+    assert!(text(&mut t, "KPOINTS").contains("Gamma"));
+    t.screenshot();
+}
+
 /// With enough room, the explanation is beside the settings.
 #[test]
 fn a_wide_form_and_a_light_one_can_be_drawn() {
@@ -169,6 +193,11 @@ fn a_wide_form_and_a_light_one_can_be_drawn() {
     t.draw();
     t.screenshot();
     let view = form(&mut t);
+    // Without the explanations, there is more room for the cards.
+    t.click_at(WIDTH - 50., TOP + 78.);
+    t.draw();
+    t.screenshot();
+    t.click_at(WIDTH - 50., TOP + 78.);
     for id in ["spacing", "ISMEAR", "functional"] {
         t.cx.update(|cx| view.update(cx, |form, cx| form.choose(id, cx)));
         wait(&mut t);
@@ -216,14 +245,14 @@ fn every_picture_can_be_drawn() {
     let mut t = start("all");
     let view = form(&mut t);
     let mut seen = vec![];
-    for task in ["relax", "md", "dos", "bands"] {
+    for task in ["relax", "md", "dos", "bands", "optics", "vibrations"] {
         set(&mut t, "task", task);
         let ids: Vec<String> = t.cx.update(|cx| {
             view.read(cx).form().groups.iter().flat_map(|g| &g.fields).map(|f| f.id.clone()).collect()
         });
         for id in ids
             .into_iter()
-            .filter(|id| id == "task" || id == "NSW" || id == "POTIM" || !seen.contains(id))
+            .filter(|id| ["task", "NSW", "POTIM"].contains(&id.as_str()) || !seen.contains(id))
             .collect::<Vec<_>>()
         {
             t.cx.update(|cx| view.update(cx, |form, cx| form.choose(&id, cx)));

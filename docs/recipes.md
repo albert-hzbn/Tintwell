@@ -51,13 +51,13 @@ Look at `hidden_files` as an example, or at `looks.whitespace` for something tha
 Look at `NELM` or `electron_maxstep` as an example. Both extensions, `extensions/vasp-input/src/` and
 `extensions/espresso-input/src/`, have the same files. What they share, such as pictures, is in `crates/calculation`.
 
-1. `settings.rs`: where it goes in the file and the words behind it. If it is part of a suggestion, set it there too.
+1. `settings.rs`, or the file for its topic in `settings/`: where it goes in the file and the words behind it. If it is part of a suggestion, set it there too.
 2. `fields/groups.rs`: a control with its usual range, in the function for its group: `make.number`, `make.choice` and so on.
 3. `fields/changes.rs`: what a new value does to the files, and which values are refused.
 4. `fields/explanations.rs`: a title, one or two paragraphs in plain words, and a picture. Pictures are in
    `crates/calculation/src/draw/`.
 5. `fields/problems.rs`: a warning if some values do not fit the structure, and in `fix` the value that solves it.
-6. A test beside `main.rs`, where `Desk` stands in for the editor.
+6. A test in `tests.rs`, where `Desk` stands in for the editor.
 
 Take facts from the manual of the program, and name what is only common advice as such. For Quantum ESPRESSO, ask the real program too:
 `PW=/path/to/pw.x PSEUDO=/path/to/pseudo cargo test -p espresso-input -- --ignored`.

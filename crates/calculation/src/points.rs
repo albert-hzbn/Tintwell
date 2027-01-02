@@ -17,6 +17,15 @@ pub enum Points {
 }
 
 impl Points {
+    /// In a few words, such as `4×4×4 k-points`.
+    pub fn about(&self) -> String {
+        match self {
+            Points::Grid { counts: [a, b, c], .. } => format!("{a}×{b}×{c} k-points"),
+            Points::Lines { count } => format!("lines of {count} k-points"),
+            Points::Other => "your own k-points".into(),
+        }
+    }
+
     /// How many there are in the whole zone.
     pub fn total(&self, crystal: &Crystal) -> usize {
         match self {

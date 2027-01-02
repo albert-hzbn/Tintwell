@@ -65,7 +65,9 @@ impl FormView {
                 .child(image.child(picture(card.picture.clone())))
                 .child(words)
         });
-        div().pt_1().grid().grid_cols(2).gap_2().children(cards).into_any_element()
+        // Without the explanations beside them, there is room for more in a row.
+        let has_room = self.hides_details && self.width >= theme::scaled(super::NARROW);
+        div().pt_1().grid().grid_cols(if has_room { 4 } else { 2 }).gap_2().children(cards).into_any_element()
     }
 
     /// Short choices are in one row. Those that need an explanation are below each other.

@@ -79,20 +79,23 @@ fn change(setup: &mut Setup, id: &str, value: &str, shelf: &mut Shelf) -> Result
         }
         return Ok(());
     }
-    let is_file = id == "pseudo_dir" || id.starts_with("file-");
-    // The cutoffs and the bands follow the files if they did before.
+    let is_file = id == "pseudo_dir" || id.starts_with("file-") || id == "lspinorb";
+    // The cutoffs and the bands follow the files and the electrons if they did before.
     let quality = setup.quality().filter(|_| is_file);
     let has_usual_bands = setup.usual_bands().is_some_and(|n| setup.input.number("nbnd") == Some(n as f64));
     fields::apply(setup, id, value).map_err(Trouble::Failed)?;
     if id == "pseudo_dir" {
         setup.choose_files(shelf)?;
-    } else if is_file {
+    } else if is_file || id == "order" {
         setup.refresh(shelf)?;
+    }
+    if id == "lspinorb" {
+        setup.fit_files_to_orbit(shelf)?;
     }
     if let Some(quality) = quality {
         setup.set_quality(quality);
     }
-    if let Some(bands) = setup.usual_bands().filter(|_| is_file && has_usual_bands) {
+    if let Some(bands) = setup.usual_bands().filter(|_| has_usual_bands && (is_file || id == "tot_charge")) {
         setup.set("nbnd", bands.to_string());
     }
     Ok(())

@@ -5,7 +5,7 @@ use calculation::{
     points::Points,
     task::{QUALITIES, Quality, TASKS, Task, cards},
 };
-use extension::form::{Control, Field, Group};
+use extension::form::{Control, Field, Group, Range};
 
 use super::{
     attraction,
@@ -43,8 +43,10 @@ pub fn groups(setup: &Setup) -> Vec<Group> {
     }
     add("Bands and smearing", filling(&make), &["filling", "degauss", "nbnd"]);
     add("Functional and corrections", physics(&make), &["functional", "vdw"]);
+    add("Charge and empty space", surroundings(&make), &["tot_charge", "dipole", "assume_isolated"]);
     add("Electronic steps", electrons, &["ecutrho", "conv_thr"]);
     add("Output files", output(&make), &["prefix", "outdir"]);
+    add("Long runs", long(&make), &["restart_mode", "hours"]);
     if setup.task() == Task::Heat
         && let Some(at) = groups.iter().position(|group| group.name == "Atom movement")
     {
@@ -70,7 +72,7 @@ fn basics(make: &Maker) -> Vec<Field> {
     let now = TASKS.iter().find(|(one, ..)| *one == task).map_or("relax", |(_, id, _)| id);
     let hint = "Sets everything below to what this needs";
     let look = Look { id: "task", tag: "", name: "What to calculate", hint };
-    fields.push(make.field(look, cards(), now.into()));
+    fields.push(make.field(look, cards(&TASKS), now.into()));
     fields
 }
 
@@ -167,6 +169,7 @@ fn accuracy(make: &Maker) -> Vec<Field> {
     let good = setup.needed_cutoff().map_or((40., 80.), |needed| (needed, needed * 1.6));
     let needed = setup.needed_density();
     let david = setup.word("diagonalization");
+    let way = setup.word("mixing_mode");
     vec![
         make.number(
             "ecutwfc",
@@ -196,6 +199,7 @@ fn accuracy(make: &Maker) -> Vec<Field> {
             100.,
             range(20., 300., 10., "", (60., 200.)),
         ),
+        mixing(make),
         make.number(
             "mixing_beta",
             "Mixing",
@@ -204,12 +208,77 @@ fn accuracy(make: &Maker) -> Vec<Field> {
             between("safer", range(0.05, 0.9, 0.05, "", (0.3, 0.7)), "faster"),
         ),
         make.choice(
+            "mixing_mode",
+            "Kind of mixing",
+            "Empty space and metals next to each other need the last one",
+            &[("plain", "Plain"), ("tf", "Thomas-Fermi"), ("local-tf", "Local")],
+            if way.is_empty() { "plain".into() } else { way },
+        ),
+        make.choice(
             "diagonalization",
             "Electronic algorithm",
             "Davidson is the fastest. The others need less memory",
             &[("david", "Davidson"), ("cg", "Conjugate gradient"), ("paro", "ParO")],
             if david.is_empty() || david == "davidson" { "david".into() } else { david },
         ),
+    ]
+}
+
+/// For those whose electrons do not find their place.
+fn mixing(make: &Maker) -> Field {
+    let way = make.setup.mixing();
+    let all = [
+        ("usual", "Usual mixing"),
+        ("gentle", "Gentle (magnets, surfaces)"),
+        ("slow", "Very gentle (the last try)"),
+    ];
+    let hint = "Takes less of the new density in each step";
+    let look = Look { id: "mixing", tag: "", name: "If it does not converge", hint };
+    make.field(look, with_own(options(&all), way), way.into())
+}
+
+fn surroundings(make: &Maker) -> Vec<Field> {
+    let setup = make.setup;
+    let hint = "1: one electron is missing. -1: one more";
+    let mut fields = vec![make.number("tot_charge", "Charge", hint, 0., range(-3., 3., 1., "e", (0., 0.)))];
+    if setup.crystal.across_layer().is_some() || setup.has_dipole() {
+        let look = Look {
+            id: "dipole",
+            tag: "dipfield",
+            name: "Dipole correction",
+            hint: "For a layer or surface whose two sides differ",
+        };
+        let now = if setup.has_dipole() { "on" } else { "off" };
+        fields.push(make.field(look, Control::Switch, now.into()));
+    }
+    if setup.crystal.is_empty_along(2) || setup.input.get("assume_isolated").is_some() {
+        let now = setup.word("assume_isolated");
+        let now = if now.is_empty() { "none".into() } else { now };
+        let hint = "Keeps a layer from feeling its copies above and below";
+        let all = [("none", "As a crystal"), ("2d", "As a single layer")];
+        fields.push(make.choice("assume_isolated", "Around the layer", hint, &all, now));
+    }
+    fields
+}
+
+/// For computers that stop a program after some time.
+fn long(make: &Maker) -> Vec<Field> {
+    let way = make.setup.word("restart_mode");
+    let all = [("from_scratch", "From the start"), ("restart", "Go on")];
+    let hint = "Goes on with what was saved when it stopped in time";
+    let way = if way.is_empty() { "from_scratch".into() } else { way };
+    let hours = make.setup.number("max_seconds", 0.) / 3600.;
+    let look = Look {
+        id: "hours",
+        tag: "max_seconds",
+        name: "Stop in time",
+        hint: "A bit less than your computer allows. 0: no limit",
+    };
+    let control =
+        Control::Number(Range { from: 0., to: 72., step: 1., unit: "h".into(), ..Default::default() });
+    vec![
+        make.choice("restart_mode", "How it starts", hint, &all, way),
+        make.field(look, control, written((hours * 100.).round() / 100.)),
     ]
 }
 
@@ -262,8 +331,16 @@ fn magnetism(make: &Maker) -> Vec<Field> {
     let hint = "Lets spin up and spin down differ. Takes twice as long";
     let look = Look { id: "nspin", tag: "nspin", name: "Magnetic", hint };
     let spins = make.field(look, Control::Switch, if has_spins { "on" } else { "off" }.into());
+    let order = make.setup.order().map(|order| {
+        let all = [("same", "Ferromagnetic"), ("alternate", "Alternating (antiferromagnetic)")];
+        let hint = "Alternating makes two kinds of the same element, such as Ni1 and Ni2";
+        let look = Look { id: "order", tag: "", name: "Starting order", hint };
+        make.field(look, with_own(options(&all), order), order.into())
+    });
+    let hint = "For heavy elements, such as Pt, Bi or I. Much slower";
+    let orbit = make.switch("lspinorb", "Spin-orbit coupling", hint, false);
     let species = make.setup.species.iter().enumerate().filter(|_| has_spins);
-    std::iter::once(spins).chain(species.map(start)).collect()
+    std::iter::once(spins).chain(order).chain(species.map(start)).chain([orbit]).collect()
 }
 
 fn physics(make: &Maker) -> Vec<Field> {
@@ -296,13 +373,6 @@ fn physics(make: &Maker) -> Vec<Field> {
         let hint = "0: none. Take it from work on similar materials";
         let look = Look { id: &id, tag: "", name: &name, hint };
         fields.push(make.field(look, range(0., 10., 0.5, "eV", (0., 6.)), written(setup.hubbard(index))));
-    }
-    if setup.crystal.is_empty_along(2) || setup.input.get("assume_isolated").is_some() {
-        let now = setup.word("assume_isolated");
-        let now = if now.is_empty() { "none".into() } else { now };
-        let hint = "Keeps a layer from feeling its copies above and below";
-        let all = [("none", "As a crystal"), ("2d", "As a single layer")];
-        fields.push(make.choice("assume_isolated", "Around the layer", hint, &all, now));
     }
     fields
 }
@@ -405,7 +475,7 @@ fn output(make: &Maker) -> Vec<Field> {
     let setup = make.setup;
     let way = setup.word("disk_io");
     let usual = if setup.task() == Task::Energy { "low" } else { "medium" };
-    vec![
+    let mut fields = vec![
         make.words("prefix", "Name", "All steps of one material need the same", "pwscf"),
         make.words("outdir", "Folder of the results", "All steps need the same", "./"),
         make.choice(
@@ -419,5 +489,10 @@ fn output(make: &Maker) -> Vec<Field> {
             ],
             if way.is_empty() { usual.into() } else { way },
         ),
-    ]
+    ];
+    if setup.task() == Task::Energy {
+        fields.push(make.switch("tprnfor", "Forces", "On each atom, at nearly no cost", false));
+        fields.push(make.switch("tstress", "Pressure", "Whether the cell wants to grow or shrink", false));
+    }
+    fields
 }

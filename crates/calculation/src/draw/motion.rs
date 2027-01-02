@@ -47,7 +47,7 @@ fn wild(index: usize) -> [f64; 2] {
     [angle.cos(), angle.sin()].map(|v| v * (0.6 + 0.4 * (index as f64 * 1.7).sin()))
 }
 
-fn moved(by: impl Fn(usize) -> [f64; 2]) -> Vec<[f64; 2]> {
+pub(super) fn moved(by: impl Fn(usize) -> [f64; 2]) -> Vec<[f64; 2]> {
     let places = resting().into_iter().enumerate();
     places.map(|(i, [x, y])| [x + by(i)[0], y + by(i)[1]]).collect()
 }
@@ -196,7 +196,7 @@ pub fn forces(limit: f64) -> Shown {
         let arrows: Vec<_> = (0..places.len()).map(|i| wild(i).map(|v| v * shown)).collect();
         let color = if force(step as f64) < power { Ink::Good } else { Ink::Text };
         let mut picture = crystal(&places, |[x, y]| [x * 0.77, y * 0.8 + 0.35], Some(&arrows));
-        let text = format!("force {size:.3}, wanted {limit} eV/Å");
+        let text = format!("force {size:.3}, wanted {} eV/Å", (limit * 1e4).round() / 1e4);
         picture.words([50., 48.], text, color, Align::Middle);
         picture
     };

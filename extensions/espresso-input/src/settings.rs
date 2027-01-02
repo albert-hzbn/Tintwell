@@ -1,9 +1,12 @@
 //! What can be set, what is there now, and what is suggested.
 
+mod magnets;
+mod surroundings;
+
 use atomforge::Structure;
 use calculation::{
     controls::written,
-    crystal::{Crystal, tight_shell, usual_moment},
+    crystal::Crystal,
     effort::{Work, steps_to_relax},
     folder::Trouble,
     points::Points,
@@ -63,6 +66,19 @@ pub fn about(key: &str) -> (&'static str, &'static str) {
         "occupations" => ("SYSTEM", "how levels are filled"),
         "smearing" => ("SYSTEM", "kind of smearing"),
         "degauss" => ("SYSTEM", "its width, in Ry"),
+        "restart_mode" => ("CONTROL", "from the start, or go on"),
+        "max_seconds" => ("CONTROL", "stops in time, to go on later"),
+        "tefield" => ("CONTROL", "a field across the layer"),
+        "dipfield" => ("CONTROL", "that corrects its dipole"),
+        "edir" => ("SYSTEM", "direction of the field"),
+        "emaxpos" => ("SYSTEM", "where it jumps, in the empty space"),
+        "eopreg" => ("SYSTEM", "how wide the jump is"),
+        "eamp" => ("SYSTEM", "no other field"),
+        "noncolin" => ("SYSTEM", "spins can point anywhere"),
+        "lspinorb" => ("SYSTEM", "spin-orbit coupling"),
+        "tot_charge" => ("SYSTEM", "electrons that are missing"),
+        "mixing_mode" => ("ELECTRONS", "how the density is mixed"),
+        "mixing_ndim" => ("ELECTRONS", "old densities that are kept"),
         "nspin" => ("SYSTEM", "2: electrons have spins"),
         "nosym" => ("SYSTEM", "no symmetry"),
         "input_dft" => ("SYSTEM", "functional"),
@@ -152,6 +168,26 @@ impl Setup {
         Ok(())
     }
 
+    /// Takes files that are made for spin-orbit coupling or not, whichever is needed, if there are any.
+    pub fn fit_files_to_orbit(&mut self, shelf: &mut Shelf) -> Result<(), Trouble> {
+        let has_orbit = self.has_orbit();
+        let mut all = self.species.clone();
+        for (one, offered) in all.iter_mut().zip(&self.offered) {
+            let Some(now) = one.look.known().filter(|now| now.has_orbit != has_orbit) else { continue };
+            let fits = |other: &&Pseudo| other.has_orbit == has_orbit && other.functional == now.functional;
+            // The same kind, such as PAW, comes first.
+            let same = offered.iter().filter(fits).find(|other| other.kind == now.kind);
+            if let Some(better) = same.or_else(|| offered.iter().find(fits)) {
+                one.file = better.file.clone();
+            }
+        }
+        if all != self.species {
+            atoms::write_species(&mut self.input, &all);
+            self.refresh(shelf)?;
+        }
+        Ok(())
+    }
+
     pub fn pseudo_folder(&self) -> String {
         self.input.get("pseudo_dir").unwrap_or(USUAL).to_owned()
     }
@@ -179,7 +215,11 @@ impl Setup {
     }
 
     pub fn set_points(&mut self, points: &Points) {
-        if let Some((option, rows)) = kpoints::write(points, &self.crystal) {
+        if let Some((mut option, mut rows)) = kpoints::write(points, &self.crystal) {
+            // Orbitals are never real if spins can point anywhere.
+            if option == "gamma" && self.has_directions() {
+                (option, rows) = ("automatic", vec!["1 1 1  0 0 0".into()]);
+            }
             self.input.set_card("K_POINTS", option, &rows);
         }
     }
@@ -256,10 +296,6 @@ impl Setup {
         Some(if all.any(|name| name == "PBE") { "PBE" } else { first })
     }
 
-    pub fn has_spins(&self) -> bool {
-        self.number("nspin", 1.) == 2.
-    }
-
     /// `files`, `pbe`, `pbesol`, `hse`, or another one as it is written.
     pub fn functional(&self) -> String {
         match self.word("input_dft").as_str() {
@@ -276,9 +312,15 @@ impl Setup {
         (all > 0.).then(|| all - self.number("tot_charge", 0.))
     }
 
+    /// How many bands the electrons fill.
+    pub fn full_bands(&self) -> Option<usize> {
+        let in_each = if self.has_directions() { 1. } else { 2. };
+        Some((self.electrons()? / in_each).ceil() as usize)
+    }
+
     /// How many bands are needed to see what is above the full ones.
     pub fn usual_bands(&self) -> Option<usize> {
-        let full = (self.electrons()? / 2.).ceil() as usize;
+        let full = self.full_bands()?;
         Some(full + (full * 3 / 10).max(4))
     }
 
@@ -398,6 +440,8 @@ impl Setup {
             Task::Dos => ("nscf", "", ""),
             Task::Bands => ("bands", "", ""),
             Task::Heat => ("md", "2000", "verlet"),
+            // These need other programs, and the form does not offer them.
+            Task::Vibrations | Task::Optics => return,
         };
         self.set("calculation", word);
         if !steps.is_empty() {
@@ -472,99 +516,19 @@ impl Setup {
         Ok(setup)
     }
 
-    pub fn set_spins(&mut self, on: bool) {
-        self.set("nspin", if on { "2" } else { "1" });
-        let keys = self.input.keys("starting_magnetization(");
-        if !on {
-            keys.iter().for_each(|key| self.input.remove(key));
-        } else if !keys.iter().any(|key| self.number(key, 0.) != 0.) {
-            for index in 0..self.species.len() {
-                if let Some(value) = self.usual_magnetization(index) {
-                    self.set(&format!("starting_magnetization({})", index + 1), written(value));
-                }
-            }
-        }
-    }
-
-    /// The part of the electrons that point the same way at first, if the element is often magnetic. It is
-    /// something for the first one if none is.
-    pub fn usual_magnetization(&self, index: usize) -> Option<f64> {
-        let number = |one: &Species| atomforge::elements::atomic_number(&one.element);
-        let moment = usual_moment(number(self.species.get(index)?));
-        let has_magnet = self.species.iter().any(|one| usual_moment(number(one)) > 1.);
-        if moment < 1. {
-            return (!has_magnet && index == 0).then_some(0.2);
-        }
-        let electrons = self.species[index].look.known().map_or(10., |pseudo| pseudo.electrons);
-        Some(((moment / electrons * 10.).round() / 10.).clamp(0.1, 1.))
-    }
-
-    /// The magnetization of each atom at first, in Bohr magnetons, or as a part if the electrons are unknown.
-    pub fn moments(&self) -> Vec<f64> {
-        let of = |label: &str| {
-            let index = self.species.iter().position(|one| one.label.eq_ignore_ascii_case(label))?;
-            let part = self.number(&format!("starting_magnetization({})", index + 1), 0.);
-            Some(part * self.species[index].look.known().map_or(1., |pseudo| pseudo.electrons))
-        };
-        atoms::labels(&self.input).into_iter().map(|label| of(label).unwrap_or(0.)).collect()
-    }
-
-    /// The shell whose electrons PBE makes too free, such as `3d`.
-    pub fn shell(&self, index: usize) -> Option<&'static str> {
-        let number = atomforge::elements::atomic_number(&self.species.get(index)?.element);
-        tight_shell(number)?;
-        Some(match number {
-            ..=30 => "3d",
-            31..=48 => "4d",
-            57..=71 => "4f",
-            89..=103 => "5f",
-            _ => "5d",
-        })
-    }
-
-    /// The U of a kind of atoms, in eV.
-    pub fn hubbard(&self, index: usize) -> f64 {
-        let Some(one) = self.species.get(index) else { return 0. };
-        let rows = self.input.rows("HUBBARD").map_or(&[][..], |(_, rows)| rows);
-        let found = rows.iter().find_map(|row| {
-            let words: Vec<_> = row.split_whitespace().collect();
-            let label = words.get(1)?.split('-').next()?;
-            let is_it = words[0].eq_ignore_ascii_case("U") && label.eq_ignore_ascii_case(&one.label);
-            is_it.then(|| words.get(2)?.parse().ok()).flatten()
-        });
-        found.unwrap_or(0.)
-    }
-
-    /// Leaves all other rows of the card as they are.
-    pub fn set_hubbard(&mut self, index: usize, energy: f64) {
-        let (Some(one), Some(shell)) = (self.species.get(index), self.shell(index)) else { return };
-        let (option, rows) = self.input.rows("HUBBARD").unwrap_or(("ortho-atomic", &[]));
-        let option = if option.is_empty() { "(ortho-atomic)".into() } else { format!("({option})") };
-        let start = format!("U {}-", one.label).to_ascii_lowercase();
-        let is_other = |row: &&String| {
-            !row.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase().starts_with(&start)
-        };
-        let mut rows: Vec<_> = rows.iter().filter(is_other).cloned().collect();
-        if energy > 0. {
-            rows.push(format!("U {}-{shell} {}", one.label, written(energy)));
-        }
-        match rows.is_empty() {
-            true => self.input.remove_card("HUBBARD"),
-            false => self.input.set_card("HUBBARD", &option, &rows),
-        }
-    }
-
     /// What decides how long it takes.
     pub fn work(&self) -> Work {
         let points = self.points().worked_out(&self.crystal);
+        // Spins of any direction need matrices that are twice as large.
+        let orbit = if self.has_directions() { 2. } else { 1. };
         Work {
             cutoff: self.cutoff() * RY,
-            has_spins: self.has_spins(),
+            has_spins: self.has_spins() || self.has_directions(),
             points,
             limit: self.number("conv_thr", 1e-6) * RY,
             most_rounds: self.number("electron_maxstep", 100.),
             // A rough number. It grows with the k-points.
-            functional: if self.functional() == "hse" { 20. * (points as f64).sqrt() } else { 1. },
+            functional: orbit * if self.functional() == "hse" { 20. * (points as f64).sqrt() } else { 1. },
             steps: match self.task() {
                 Task::Heat => self.number("nstep", 50.),
                 Task::Relax | Task::Cell => {
@@ -581,7 +545,7 @@ impl Setup {
         let mut usual = self.clone();
         usual.set_task(self.task());
         usual.set_quality(quality);
-        usual.set("electron_maxstep", "100");
+        usual.set("electron_maxstep", self.usual_rounds());
         usual
     }
 

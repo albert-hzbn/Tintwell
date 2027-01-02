@@ -129,10 +129,14 @@ file that one of them can show offers to add it. So far there are ten:
   To find a setting, type its name or tag, such as `ENCUT`, after `/` or `Ctrl+F`. Each
   setting has a picture of what it does and a green range of usual values. The files are open beside it, can be changed
   by hand, and are saved with `Ctrl+S`. The suggestions are a start and not a check of results.
+  One sentence at the top says what the files do, "Fix all" takes every better value at once, and "Hide explanations" makes
+  room for the settings. Besides the usual tasks there are optical properties, vibrations and elastic constants. Spin-orbit
+  coupling, a charge, U for each element, surfaces with two different sides, and help if the electrons do not converge are there too.
 - **Quantum ESPRESSO Input** does the same for `pw.x`, in one file such as `pw.in`. It takes the structure from a CIF, POSCAR
   or XYZ file in the folder, finds pseudopotentials there, in `pseudo`, in `~/espresso/pseudo` or in those of the system, and
   sets the cutoffs that they ask for. An input that you have is known by its text, whatever its name is, and only the
-  settings that you change are written. Densities of states and bands need a single energy first, with the same name.
+  settings that you change are written. For an antiferromagnet, "Alternating" makes the two kinds
+  of atoms that `pw.x` needs, and spin-orbit coupling takes the pseudopotentials for it if the folder has them. Densities of states and bands need a single energy first, with the same name.
 - **Mesh Viewer** shows what simulations write for VTK (`.vtk`, `.vtu`, `.vtp`, `.vti`, `.vtr`, `.vts`, their parallel
   forms, `.pvd` and `.vtm`): surfaces, edges, slices, contours, arrows and particles, colored by any field, and moved by
   a displacement. Numbered files and `.pvd` lists become steps that play. From SSH hosts, only the steps you look at are copied.

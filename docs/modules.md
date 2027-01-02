@@ -182,6 +182,7 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/draw/levels.rs`: Pictures for how levels are filled, and for the physics.
 - `src/draw/motion.rs`: Pictures for how atoms move.
 - `src/draw/results.rs`: Pictures for the tasks, and for what is written.
+- `src/draw/surroundings.rs`: Pictures for light, vibrations, spin-orbit coupling, charges, and the empty space around a layer.
 - `src/draw/zone.rs`: The Brillouin zone with its points.
 - `src/draw.rs`: Pictures of what the settings do.
 - `src/effort.rs`: How exact, slow and large a calculation gets, compared with the suggested one.
@@ -278,6 +279,8 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/kpoints.rs`: The card with the k-points.
 - `src/main.rs`: Writes inputs for pw.x of Quantum ESPRESSO, with pictures of what each setting does.
 - `src/pseudo.rs`: Pseudopotentials: which files there are for an element, and what they say about themselves.
+- `src/settings/magnets.rs`: Spins: how strong each kind of atoms starts, which way it points, and spin-orbit coupling.
+- `src/settings/surroundings.rs`: What a calculation has besides its atoms: a charge, empty space, U, and help for the electrons.
 - `src/settings.rs`: What can be set, what is there now, and what is suggested.
 - `src/shelf.rs`: Finds the files of pseudopotentials: in the folder that the input names, or in the usual places.
 - `src/tests.rs`: What the form does with inputs, from the first one to all its suggestions.
@@ -364,7 +367,10 @@ Every source file, with the first sentence of its comment. Made by `UPDATE=1 car
 - `src/main.rs`: Writes the input files of VASP, INCAR and KPOINTS, with pictures of what each setting does.
 - `src/poscar.rs`: The text of a POSCAR: reading it, and making one from another file with a structure.
 - `src/potcar.rs`: What a POTCAR says about each kind of atom.
+- `src/settings/magnets.rs`: Spins, the moments at the start, and spin-orbit coupling.
+- `src/settings/surroundings.rs`: What a calculation has besides its atoms: a charge, empty space, heat, U, and help for the electrons.
 - `src/settings.rs`: What can be set, what is there now, and what is suggested.
+- `src/tests.rs`: What the form does with the files, from the first ones to all its suggestions.
 - `tests/window.rs`: Drives the editor's real window with the real extension.
 
 ## extensions/video-player

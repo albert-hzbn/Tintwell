@@ -91,6 +91,30 @@ pub fn apply(setup: &mut Setup, id: &str, value: &str) -> Result<(), String> {
             }
         }
         "nspin" => setup.set_spins(value == "on"),
+        "order" => {
+            // The same one again would only change how it is written.
+            if value != "own" && setup.order() != Some(value) {
+                setup.set_order(value == "alternate")?;
+            }
+        }
+        "lspinorb" => setup.set_orbit(value == "on"),
+        "mixing" => setup.set_mixing(value),
+        "dipole" => setup.set_dipole(value == "on"),
+        "tot_charge" => match if value.is_empty() { 0. } else { number(-100., 100.)? } {
+            0. => setup.input.remove(id),
+            charge if setup.electrons().is_some_and(|all| all + setup.number(id, 0.) <= charge) => {
+                return Err("More than there are electrons".into());
+            }
+            _ => setup.set(id, value),
+        },
+        "hours" => match if value.is_empty() { 0. } else { number(0., 10_000.)? } {
+            0. => setup.input.remove("max_seconds"),
+            hours => setup.set("max_seconds", ((hours * 3600.).round() as i64).to_string()),
+        },
+        "tprnfor" | "tstress" => setup.set(id, if value == "on" { ".true." } else { ".false." }),
+        // pw.x wants these letters.
+        "mixing_mode" if value == "tf" => setup.set(id, "TF"),
+        "mixing_mode" if value == "local-tf" => setup.set(id, "local-TF"),
         "filling" => setup.set_filling(value),
         "functional" => match value {
             "files" | "" => setup.input.remove("input_dft"),

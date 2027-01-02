@@ -50,8 +50,7 @@ fn file_problem(setup: &Setup, index: usize) -> Option<String> {
             pseudo.functional
         ));
     }
-    let is_off = setup.input.is_on("lspinorb") != Some(true);
-    (pseudo.has_orbit && is_off).then(|| "Made for spin-orbit coupling, which is off".into())
+    (pseudo.has_orbit && !setup.has_orbit()).then(|| "Made for spin-orbit coupling, which is off".into())
 }
 
 fn filling_problem(setup: &Setup) -> Option<String> {
@@ -123,7 +122,7 @@ pub(super) fn problem(setup: &Setup, id: &str) -> Option<String> {
             }
         }
         "nbnd" => {
-            let full = (setup.electrons()? / 2.).ceil();
+            let full = setup.full_bands()? as f64;
             let count = setup.input.number(id);
             let shows_empty = matches!(task, Task::Dos | Task::Bands);
             match count {
@@ -136,11 +135,37 @@ pub(super) fn problem(setup: &Setup, id: &str) -> Option<String> {
             }
         }
         "nspin" if !setup.has_spins() && setup.crystal.may_be_magnetic() && !setup.crystal.is_example => {
-            // With spin-orbit coupling, it is another setting.
-            if setup.input.is_on("noncolin") == Some(true) {
+            "This has elements that are often magnetic".into()
+        }
+        "lspinorb" if setup.has_orbit() => {
+            let has_hubbard = (0..setup.species.len()).any(|index| setup.hubbard(index) != 0.);
+            let mut known = setup.species.iter().map(|one| one.look.known());
+            if has_hubbard {
+                "pw.x cannot do this with a Hubbard U".into()
+            } else if !setup.species.is_empty() && known.all(|p| p.is_some_and(|pseudo| !pseudo.has_orbit)) {
+                "No pseudopotential here is made for it. Get fully relativistic ones, often called “rel”"
+                    .into()
+            } else {
                 return None;
             }
-            "This has elements that are often magnetic".into()
+        }
+        "dipole" if setup.has_dipole() => {
+            if setup.word("assume_isolated") == "2d" {
+                "Choose either this or “As a single layer”, not both".into()
+            } else if task == Task::Cell {
+                "pw.x has no pressure with this, so the cell cannot relax".into()
+            } else if setup.crystal.across_layer().is_none() {
+                "There is no empty space on both sides of a layer".into()
+            } else {
+                return None;
+            }
+        }
+        "tot_charge"
+            if setup.number(id, 0.) != 0.
+                && setup.crystal.across_layer().is_some()
+                && setup.word("assume_isolated") != "2d" =>
+        {
+            "Energies of a charged layer depend on the height of the cell".into()
         }
         "shift" => match setup.points() {
             Points::Grid { shift: [a, b, _], .. }
@@ -155,6 +180,9 @@ pub(super) fn problem(setup: &Setup, id: &str) -> Option<String> {
         }
         "functional" if setup.moves() && setup.functional() == "hse" && has_soft_files(setup) => {
             "pw.x has no forces for HSE06 with these pseudopotentials, only with norm-conserving ones".into()
+        }
+        "functional" if setup.has_directions() && setup.functional() == "hse" && has_soft_files(setup) => {
+            "pw.x cannot do HSE06 with spin-orbit coupling and these pseudopotentials".into()
         }
         "dt" if setup.number(id, 20.) > longest_step(setup) => {
             format!("Atoms move too far in {:.1} fs", setup.number(id, 20.) * TIME)
@@ -185,7 +213,8 @@ pub(super) fn fix(setup: &Setup, id: &str) -> Option<String> {
         let fits = |pseudo: &&crate::pseudo::Pseudo| {
             // Nothing is known about those on a host.
             pseudo.element.is_empty()
-                || wanted.is_none_or(|wanted| pseudo.functional == wanted) && !pseudo.has_orbit
+                || wanted.is_none_or(|wanted| pseudo.functional == wanted)
+                    && pseudo.has_orbit == setup.has_orbit()
         };
         return all.find(fits).map(|pseudo| pseudo.file.clone());
     }
@@ -208,6 +237,8 @@ pub(super) fn fix(setup: &Setup, id: &str) -> Option<String> {
             }
         }
         "nbnd" => return setup.usual_bands().map(|bands| bands.to_string()),
+        "lspinorb" | "dipole" => "off",
+        "tot_charge" => "0",
         "mixing_beta" => "0.7",
         "shift" => "none",
         "functional" => "files",
@@ -263,7 +294,17 @@ pub(super) fn notes(setup: &Setup, file: &str) -> Vec<Note> {
                 .into(),
         );
     }
+    if setup.number("tot_charge", 0.) != 0. && setup.word("assume_isolated") != "2d" {
+        let text = "pw.x spreads the opposite charge evenly over the cell. Energies of different cells need a correction.";
+        add(false, text.into());
+    }
+    if setup.word("restart_mode") == "restart" {
+        add(
+            false,
+            "Going on needs the results of the run that stopped, with the same name and folder.".into(),
+        );
+    }
     let output = file.strip_suffix(".in").unwrap_or(file);
-    add(false, format!("To start it: pw.x -in {file} > {output}.out"));
+    add(false, format!("To start it with 8 cores: mpirun -np 8 pw.x -in {file} > {output}.out"));
     notes
 }

@@ -1,7 +1,7 @@
 {
   "id": "espresso-input",
   "name": "Quantum ESPRESSO Input",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Writes inputs for pw.x, and shows what each setting does",
   "program": "espresso-input",
   "protocol": 1,

@@ -20,7 +20,14 @@ impl Maker<'_> {
         value: String,
         is_set: bool,
     ) -> Field {
-        let tag = if id.chars().all(|c| c.is_ascii_uppercase()) { id } else { "" };
+        let is_tag = |id: &str| id.chars().all(|c| c.is_ascii_uppercase() || c == '_');
+        let tag = match id {
+            _ if id.starts_with("U-") => "LDAUU",
+            "charge" => "NELECT",
+            "dipole" => "LDIPOL",
+            _ if is_tag(id) => id,
+            _ => "",
+        };
         Field {
             id: id.into(),
             name: name.into(),

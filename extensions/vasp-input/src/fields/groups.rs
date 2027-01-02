@@ -4,12 +4,12 @@ use calculation::{
     controls::{between, folded, options, powers, range, spacing, with_own, written},
     crystal::tight_shell,
     points::Points,
-    task::{QUALITIES, Quality, TASKS, Task, cards},
+    task::{QUALITIES, Quality, Task, cards},
 };
 use extension::form::{Control, Field, Group};
 
 use super::{algorithm, controls::Maker, is_near, precision};
-use crate::settings::Setup;
+use crate::settings::{ALL, Setup};
 
 pub fn groups(setup: &Setup) -> Vec<Group> {
     let make = Maker { setup };
@@ -24,25 +24,38 @@ pub fn groups(setup: &Setup) -> Vec<Group> {
         vec![open("", basics(&make)), open("Accuracy", exact), open("Magnetism", magnetism(&make))];
     let mut add = |name: &str, fields: Vec<Field>, shows: &[&str]| groups.push(folded(name, fields, shows));
     if setup.moves() {
-        let is_hot = setup.task() == Task::Heat;
-        let shows: &[&str] = if is_hot { &["TEBEG", "NSW", "POTIM"] } else { &["ISIF", "EDIFFG", "NSW"] };
+        let shows: &[&str] = match setup.task() {
+            Task::Heat => &["TEBEG", "NSW", "POTIM"],
+            Task::Vibrations => &["IBRION", "elastic"],
+            _ => &["ISIF", "EDIFFG", "NSW"],
+        };
         add("Atom movement", motion(&make), shows);
     }
     if !by_direction.is_empty() {
         add("K-points by direction", by_direction, &["center"]);
     }
-    add("Smearing", filling(&make), &["ISMEAR", "SIGMA"]);
-    add("Functional and corrections", physics(&make), &["functional", "IVDW", "LDAUU"]);
+    if setup.task() == Task::Optics {
+        add("Light", light(&make), &["NBANDS"]);
+    }
+    add("Bands and smearing", filling(&make), &["ISMEAR", "SIGMA"]);
+    add("Functional and corrections", physics(&make), &["functional", "IVDW", "LDAU"]);
+    let around = surroundings(&make);
+    if !around.is_empty() {
+        add("Charge and empty space", around, &["charge", "dipole"]);
+    }
     add("Electronic steps", electrons, &["EDIFF", "PREC", "ALGO"]);
     add("Output files", output(&make), &["LWAVE", "LCHARG"]);
     add("Parallel run", speed(&make), &["KPAR", "NCORE"]);
-    if setup.task() == Task::Heat
-        && let Some(at) = groups.iter().position(|group| group.name == "Atom movement")
-    {
-        // Nobody wants to run this without a look at the temperature.
-        let mut motion = groups.remove(at);
-        motion.is_folded = false;
-        groups.insert(1, motion);
+    // Nobody wants to run these without a look at what is special about them.
+    let special = match setup.task() {
+        Task::Heat | Task::Vibrations => "Atom movement",
+        Task::Optics => "Light",
+        _ => "",
+    };
+    if let Some(at) = groups.iter().position(|group| !special.is_empty() && group.name == special) {
+        let mut group = groups.remove(at);
+        group.is_folded = false;
+        groups.insert(1, group);
     }
     groups
 }
@@ -50,7 +63,7 @@ pub fn groups(setup: &Setup) -> Vec<Group> {
 fn basics(make: &Maker) -> Vec<Field> {
     let setup = make.setup;
     let task = setup.task();
-    let now = TASKS.iter().find(|(one, ..)| *one == task).map_or("relax", |(_, id, _)| id);
+    let now = ALL.iter().find(|(one, ..)| *one == task).map_or("relax", |(_, id, _)| id);
     let mut fields = vec![];
     if setup.crystal.is_example && !setup.found.is_empty() {
         let mut all = options(&[("none", "None yet")]);
@@ -59,7 +72,7 @@ fn basics(make: &Maker) -> Vec<Field> {
         fields.push(make.field("structure", "Structure", hint, Control::Choice(all), "none".into(), true));
     }
     let hint = "Sets everything below to what this needs";
-    fields.push(make.field("task", "What to calculate", hint, cards(), now.into(), true));
+    fields.push(make.field("task", "What to calculate", hint, cards(&ALL), now.into(), true));
     fields
 }
 
@@ -161,6 +174,7 @@ fn accuracy(make: &Maker) -> Vec<Field> {
             60.,
             range(20., 300., 10., "", (60., 200.)),
         ),
+        mixing(make),
         make.choice(
             "ALGO",
             "Electronic algorithm",
@@ -186,6 +200,68 @@ fn accuracy(make: &Maker) -> Vec<Field> {
             },
         ),
     ]
+}
+
+/// For those whose electrons do not find their place.
+fn mixing(make: &Maker) -> Field {
+    let way = make.setup.mixing();
+    let all = [
+        ("usual", "Usual mixing"),
+        ("gentle", "Gentle (magnets, surfaces)"),
+        ("slow", "Very gentle (the last try)"),
+    ];
+    let hint = "Takes less of the new density in each step";
+    make.field("mixing", "If it does not converge", hint, with_own(options(&all), way), way.into(), true)
+}
+
+fn bands(make: &Maker) -> Field {
+    let usual = make.setup.bands_for_light();
+    let most = usual.map_or(400., |usual| usual as f64 * 3.).max(64.);
+    let good = usual.map_or((1., most), |usual| (usual as f64 * 0.8, usual as f64 * 2.));
+    let hint = match usual {
+        Some(_) => "With empty ones, which light lifts electrons to",
+        None => "2 to 3 times as many as VASP takes by itself",
+    };
+    make.number("NBANDS", "Bands", hint, 0., range(8., most, 8., "", good))
+}
+
+fn light(make: &Maker) -> Vec<Field> {
+    vec![
+        bands(make),
+        make.number(
+            "CSHIFT",
+            "Width of the lines",
+            "Less shows more, but needs more k-points",
+            0.1,
+            range(0.02, 0.5, 0.02, "eV", (0.05, 0.2)),
+        ),
+        make.number(
+            "NEDOS",
+            "Energy points",
+            "More show sharper lines",
+            301.,
+            range(301., 5001., 100., "", (1501., 5001.)),
+        ),
+    ]
+}
+
+/// A charge needs to know the electrons, and a correction a direction.
+fn surroundings(make: &Maker) -> Vec<Field> {
+    let setup = make.setup;
+    let mut fields = vec![];
+    if let Some(charge) = setup.charge() {
+        let control = range(-3., 3., 1., "e", (0., 0.));
+        let hint = "1: one electron is missing. -1: one more";
+        let is_set = setup.incar.get("NELECT").is_some();
+        fields.push(make.field("charge", "Charge", hint, control, written(charge), is_set));
+    }
+    if setup.crystal.across_layer().is_some() || setup.has_dipole() {
+        let hint = "For a layer or surface whose two sides differ";
+        let value = if setup.has_dipole() { "on" } else { "off" };
+        let is_set = setup.incar.get("LDIPOL").is_some();
+        fields.push(make.field("dipole", "Dipole correction", hint, Control::Switch, value.into(), is_set));
+    }
+    fields
 }
 
 fn filling(make: &Maker) -> Vec<Field> {
@@ -214,6 +290,9 @@ fn filling(make: &Maker) -> Vec<Field> {
             control,
         ));
     }
+    if setup.task() != Task::Optics && setup.incar.get("NBANDS").is_some() {
+        filling.push(bands(make));
+    }
     filling
 }
 
@@ -222,7 +301,10 @@ fn magnetism(make: &Maker) -> Vec<Field> {
     let order = setup.moment_order();
     let all = [("same", "Ferromagnetic"), ("alternate", "Alternating (antiferromagnetic)")];
     let text = setup.incar.get("MAGMOM").unwrap_or_default().to_owned();
-    let hint = "In the order of POSCAR. 4*0.6 stands for four atoms";
+    let hint = match setup.has_orbit() {
+        true => "Three numbers for each atom: its direction. 6*0 stands for six zeros",
+        false => "In the order of POSCAR. 4*0.6 stands for four atoms",
+    };
     let is_set = !text.is_empty();
     let spins = make.field(
         "ISPIN",
@@ -232,8 +314,16 @@ fn magnetism(make: &Maker) -> Vec<Field> {
         if setup.has_spins() { "on" } else { "off" }.into(),
         setup.incar.get("ISPIN").is_some(),
     );
+    let orbit = make.field(
+        "LSORBIT",
+        "Spin-orbit coupling",
+        "For heavy elements, such as Pt, Bi or I. Much slower",
+        Control::Switch,
+        if setup.has_orbit() { "on" } else { "off" }.into(),
+        setup.incar.get("LSORBIT").is_some(),
+    );
     if !setup.has_spins() {
-        return vec![spins];
+        return vec![spins, orbit];
     }
     vec![
         spins,
@@ -246,18 +336,25 @@ fn magnetism(make: &Maker) -> Vec<Field> {
             true,
         ),
         make.field("MAGMOM", "Starting moments", hint, Control::Words, text, is_set),
+        orbit,
     ]
 }
 
 fn physics(make: &Maker) -> Vec<Field> {
     let setup = make.setup;
     let functional = setup.functional().to_owned();
-    let all = [("pbe", "PBE"), ("pbesol", "PBEsol"), ("r2scan", "r²SCAN"), ("hse", "HSE06")];
+    let all = [
+        ("pbe", "PBE (the usual one)"),
+        ("pbesol", "PBEsol (better cells of solids)"),
+        ("r2scan", "r²SCAN (more exact, a bit slower)"),
+        ("mbj", "mBJ (good gaps, no forces)"),
+        ("hse", "HSE06 (good gaps, very slow)"),
+    ];
     let mut physics = vec![
         make.field(
             "functional",
             "Functional",
-            "PBE is the usual choice",
+            "The rule for how electrons avoid each other",
             with_own(options(&all), &functional),
             functional,
             true,
@@ -279,16 +376,14 @@ fn physics(make: &Maker) -> Vec<Field> {
             false,
         ));
     }
-    if let Some(energy) = setup.hubbard() {
-        let control = range(0., 10., 0.5, "eV", (2., 6.));
-        physics.push(make.field(
-            "LDAUU",
-            "U value",
-            "Take it from work on similar materials",
-            control,
-            written(energy),
-            true,
-        ));
+    for (index, energy) in setup.hubbard().into_iter().flatten().enumerate() {
+        let kind = &setup.crystal.kinds[index];
+        if tight_shell(kind.number).is_some() || energy != 0. {
+            let control = range(0., 10., 0.5, "eV", (2., 6.));
+            let (id, name) = (format!("U-{index}"), format!("U of {}", kind.symbol));
+            let hint = "Take it from work on similar materials";
+            physics.push(make.field(&id, &name, hint, control, written(energy), true));
+        }
     }
     physics
 }
@@ -296,6 +391,9 @@ fn physics(make: &Maker) -> Vec<Field> {
 fn motion(make: &Maker) -> Vec<Field> {
     let setup = make.setup;
     let task = setup.task();
+    if task == Task::Vibrations {
+        return vibrating(make);
+    }
     let is_hot = task == Task::Heat;
     let mut motion = vec![];
     if !is_hot {
@@ -320,6 +418,22 @@ fn motion(make: &Maker) -> Vec<Field> {
             0.,
             between("cold", range(0., 3000., 50., "K", (100., 1500.)), "hot"),
         ));
+        motion.push(make.number(
+            "TEEND",
+            "Temperature at the end",
+            "Another one heats it up or cools it down",
+            setup.number("TEBEG", 0.),
+            between("cold", range(0., 3000., 50., "K", (100., 1500.)), "hot"),
+        ));
+        let way = setup.thermostat();
+        let all = [
+            ("nose", "Nosé-Hoover (the usual one)"),
+            ("langevin", "Langevin (good for the start)"),
+            ("none", "None (keeps the energy)"),
+        ];
+        let hint = "What keeps the temperature";
+        let control = with_own(options(&all), way);
+        motion.push(make.field("thermostat", "Thermostat", hint, control, way.into(), true));
     } else {
         let all =
             [("2", "Atoms"), ("4", "Atoms and shape"), ("3", "Atoms, shape and size"), ("7", "Size only")];
@@ -333,12 +447,46 @@ fn motion(make: &Maker) -> Vec<Field> {
             between("faster", range(-0.1, -0.005, 0.005, "eV/Å", (-0.03, -0.01)), "more exact"),
         ));
     }
+    if task == Task::Cell {
+        let control = range(-100., 500., 10., "kbar", (0., 0.));
+        motion.push(make.number("PSTRESS", "Pressure", "0 for the cell as it is in air", 0., control));
+    }
     let (name, control) = match is_hot {
         true => ("Time step", range(0.25, 5., 0.25, "fs", (0.5, 2.))),
         false => ("Step size", range(0.05, 1.5, 0.05, "", (0.2, 0.6))),
     };
     motion.push(make.number("POTIM", name, "Too large ones jump over the best place", 0.5, control));
     motion
+}
+
+/// How the atoms are moved to find their frequencies.
+fn vibrating(make: &Maker) -> Vec<Field> {
+    let setup = make.setup;
+    let way = setup.way();
+    let all = [
+        ("6", "Moving atoms (uses the symmetry)"),
+        ("5", "Moving all atoms (without symmetry)"),
+        ("8", "Response (only PBE and the like)"),
+    ];
+    let hint = "How the springs between the atoms are found";
+    let mut fields = vec![make.choice("IBRION", "Method", hint, &all, way.to_string())];
+    if way < 7 {
+        let control = range(0.005, 0.05, 0.005, "Å", (0.01, 0.02));
+        fields.push(make.number("POTIM", "Distance", "How far each atom is moved", 0.5, control));
+        let all = [("2", "To both sides"), ("4", "Twice to both sides")];
+        let now = written(setup.number("NFREE", 0.));
+        fields.push(make.choice(
+            "NFREE",
+            "Steps of each atom",
+            "More are slower, and rarely needed",
+            &all,
+            now,
+        ));
+        let now = if setup.freedom() >= 3 { "on" } else { "off" };
+        let hint = "How stiff the crystal is. Also bends the cell";
+        fields.push(make.field("elastic", "Elastic constants", hint, Control::Switch, now.into(), true));
+    }
+    fields
 }
 
 fn output(make: &Maker) -> Vec<Field> {
@@ -358,6 +506,13 @@ fn output(make: &Maker) -> Vec<Field> {
     }
     output.push(make.switch("LWAVE", "Wavefunctions", "WAVECAR, large. To go on later", true));
     output.push(make.switch("LCHARG", "Charge density", "CHGCAR. Band structures need it", true));
+    output.push(make.switch("LVHAR", "Potential", "LOCPOT. For the work function of a surface", false));
+    output.push(make.switch(
+        "LAECHG",
+        "Density with the inner electrons",
+        "AECCAR. For Bader charges",
+        false,
+    ));
     output
 }
 

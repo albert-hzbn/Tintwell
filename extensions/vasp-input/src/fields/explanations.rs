@@ -7,7 +7,7 @@ use calculation::{
 use extension::form::Details;
 
 use super::{algorithm, effort::sizes, is_near, precision};
-use crate::settings::{Setup, moments};
+use crate::settings::Setup;
 
 pub fn details(setup: &Setup, id: &str) -> Details {
     let number = |tag: &str, otherwise: f64| setup.number(tag, otherwise);
@@ -173,10 +173,19 @@ pub fn details(setup: &Setup, id: &str) -> Details {
                 "Start with more than you expect: small moments often vanish. To find out which order is real, try \
                  each and compare the energies.",
             ],
-            draw::moments(
-                &setup.crystal,
-                &moments(setup.incar.get("MAGMOM").unwrap_or_default()).unwrap_or_default(),
-            ),
+            draw::moments(&setup.crystal, &setup.magnets()),
+        ),
+        "LSORBIT" => (
+            "Spin-orbit coupling",
+            &[
+                "Near a heavy nucleus, electrons are so fast that their spin feels the way they go around. That splits \
+                 levels, and lets a magnet prefer a direction.",
+                "It matters for the bands of heavy elements, for topological materials and for which way a magnet \
+                 points. Light elements hardly change.",
+                "It needs the program vasp_ncl, and about four times as long. MAGMOM then has three numbers for each \
+                 atom, which this form takes care of. Relax the atoms without it first.",
+            ],
+            draw::orbit(setup.has_orbit()),
         ),
         "functional" => (
             "Functional",
@@ -186,6 +195,8 @@ pub fn details(setup: &Setup, id: &str) -> Details {
                 "PBE is the usual one. Its cells are about 1 % too large and its gaps too small. PBEsol gives \
                  better cells of solids. r²SCAN is better at most things and somewhat slower. HSE06 gives good \
                  gaps, but takes 10 to 100 times as long.",
+                "mBJ gives gaps nearly as good in little time, but only levels: no energies or forces. Relax the \
+                 atoms with PBE first.",
             ],
             draw::functional(setup.functional()),
         ),
@@ -198,15 +209,107 @@ pub fn details(setup: &Setup, id: &str) -> Details {
             ],
             draw::layers(number("IVDW", 0.) != 0.),
         ),
-        "LDAU" | "LDAUU" => (
+        _ if id == "LDAU" || id.starts_with("U-") => (
             "Hubbard U",
             &[
                 "PBE spreads d and f electrons over too many atoms. U makes it expensive for two of them to be at \
                  one atom, so levels become clearly full or empty, and a gap opens.",
                 "The right size depends on the element and on its neighbors. Take it from work on similar \
-                 materials. Here all d and f metals get the same one: give each its own in LDAUU in the text.",
+                 materials. 4 eV is only a first guess for all of them. Compare energies only if they have the \
+                 same U.",
             ],
-            draw::hubbard(setup.hubbard().unwrap_or(0.)),
+            draw::hubbard(
+                match (setup.hubbard(), id.strip_prefix("U-").and_then(|index| index.parse::<usize>().ok())) {
+                    (Some(all), Some(index)) => all.get(index).copied().unwrap_or(0.),
+                    (Some(all), None) => all.into_iter().fold(0., f64::max),
+                    (None, _) => 0.,
+                },
+            ),
+        ),
+        "IBRION" | "POTIM" | "NFREE" | "elastic" if setup.task() == Task::Vibrations => (
+            match id {
+                "IBRION" => "How vibrations are found",
+                "POTIM" => "How far atoms are moved",
+                "NFREE" => "Steps of each atom",
+                _ => "Elastic constants",
+            },
+            &[
+                "VASP moves each atom a little and looks at the forces on all others. That says how stiff the springs \
+                 between them are, and how fast they swing. OUTCAR has the frequencies, and those marked with f/i are \
+                 not stable.",
+                "0.015 Å to both sides is a good choice. With the symmetry, far fewer atoms have to be moved. The \
+                 response gets the same without moving them.",
+                "For elastic constants, VASP also bends the cell. They need a higher cutoff than usual, about 1.5 \
+                 times ENMAX, and a cell that was relaxed well.",
+                "This is for one cell: all copies swing the same way. Other waves need a larger cell.",
+            ],
+            draw::vibrations(),
+        ),
+        "PSTRESS" => (
+            "Pressure",
+            &[
+                "The cell changes until it has the pressure that you give. 10 kbar are 1 GPa.",
+                "With 0, it is as in air, whose pressure is far too small to matter.",
+            ],
+            draw::freedom(setup.freedom()),
+        ),
+        "mixing" => (
+            "If it does not converge",
+            &[
+                "After each step, VASP mixes the new density with the old ones. In magnets, surfaces and large metals, \
+                 the charge can slosh from side to side and never rest.",
+                "First look at the structure and at the smearing, which are often to blame. Then take less of the new \
+                 density. That is slower, but the result is the same.",
+                "These values are common advice, and also allow 200 steps. They do nothing with the algorithms All \
+                 and Damped, which do not mix.",
+            ],
+            draw::rounds(
+                limit,
+                most,
+                match setup.mixing() {
+                    "gentle" => 0.2,
+                    "slow" => 0.1,
+                    _ => speed,
+                },
+            ),
+        ),
+        "charge" => (
+            "Charge",
+            &[
+                "Takes electrons away or adds some, as in an ion or a charged defect. VASP wants to know how many there \
+                 are in all (NELECT), which this form works out from POTCAR.",
+                "Each cell repeats forever, so VASP spreads the opposite charge evenly. Energies then depend on the \
+                 size of the cell, and need a correction before they are compared.",
+            ],
+            draw::charge(setup.charge().unwrap_or(0.)),
+        ),
+        "dipole" => (
+            "Dipole correction",
+            &[
+                "A layer with two different sides has a plus and a minus side. Its copies above and below feel \
+                 that, which is not real.",
+                "Switch it on for surfaces with molecules on one side, and if you want the work function. It is not \
+                 needed if both sides are the same. If it does not converge, switch it on only at the end.",
+            ],
+            draw::dipole(setup.has_dipole()),
+        ),
+        "NBANDS" => (
+            "Bands",
+            &[
+                "Each band holds two electrons in each cell. Light lifts electrons from full bands to empty ones, so \
+                 there have to be many empty ones.",
+                "Take more until the result no longer changes in the range that you need. Memory and time grow with \
+                 them.",
+            ],
+            draw::task(Task::Bands, 0., 301.),
+        ),
+        "CSHIFT" => (
+            "Width of the lines",
+            &[
+                "Each jump of an electron gives a sharp line, which is made a little wider, as it is in reality.",
+                "If the curve has ripples that are not real, take more k-points or wider lines.",
+            ],
+            draw::light(number("CSHIFT", 0.1)),
         ),
         "IBRION" | "POTIM" | "NSW" if setup.task() != Task::Heat => (
             match id {
@@ -256,14 +359,25 @@ pub fn details(setup: &Setup, id: &str) -> Details {
                 _ => 0.05,
             }),
         ),
-        "TEBEG" => (
-            "Temperature",
+        "thermostat" => (
+            "Thermostat",
+            &[
+                "It gives and takes heat, so that the average temperature stays. Nosé-Hoover is the usual one once \
+                 the temperature is right.",
+                "Langevin kicks the atoms at random, which helps at the start and for crystals. Without one, the \
+                 energy stays, which shows whether the time step is short enough.",
+            ],
+            draw::heat(number("TEBEG", 0.)),
+        ),
+        "TEBEG" | "TEEND" => (
+            if id == "TEEND" { "Temperature at the end" } else { "Temperature" },
             &[
                 "The hotter it is, the further the atoms move from their places. The square of the distance grows \
                  with the temperature.",
                 "Small cells have large swings in temperature. That is normal, and only the average counts.",
+                "With another temperature at the end, it goes there evenly, such as to melt something or to cool it.",
             ],
-            draw::heat(number("TEBEG", 0.)),
+            draw::heat(number(id, number("TEBEG", 0.))),
         ),
         "LORBIT" => (
             "Projected states",
@@ -298,6 +412,25 @@ pub fn details(setup: &Setup, id: &str) -> Details {
             let title = if id == "LWAVE" { "Wavefunctions" } else { "Charge density" };
             (title, text, draw::files(["WAVECAR", "CHGCAR"], sizes, (id == "LCHARG") as usize, on))
         }
+        "LVHAR" => (
+            "Potential",
+            &[
+                "LOCPOT has the potential that an electron feels at each place. Far from a surface it is flat, and \
+                 its distance to the Fermi level is the work function.",
+                "If the two sides of a layer differ, switch on the dipole correction too.",
+            ],
+            draw::dipole(setup.has_dipole()),
+        ),
+        "LAECHG" => (
+            "Density with the inner electrons",
+            &[
+                "CHGCAR only has the outer electrons. Programs that divide the electrons among the atoms, as Bader \
+                 did, also need the inner ones, which are in AECCAR0 and AECCAR2.",
+            ],
+            draw::smooth().with(
+                "An example. Colored: what CHGCAR is made of. Gray: what it is really like near the nucleus.",
+            ),
+        ),
         "KPAR" | "NCORE" => (
             "Parallel run",
             &[
@@ -333,6 +466,17 @@ pub fn details(setup: &Setup, id: &str) -> Details {
                      easily electrons move.",
                     "This is a second step: calculate the energy first, with the same settings, and copy its \
                      CHGCAR here.",
+                ],
+                Task::Vibrations => &[
+                    "Finds how the atoms swing around their places, and how fast. It shows whether a structure is \
+                     stable, and what infrared and Raman spectra may show. It can also give elastic constants.",
+                    "Relax the atoms very well before, until the forces are below 0.001 eV/Å. The result is in OUTCAR.",
+                ],
+                Task::Optics => &[
+                    "Works out how light of each energy is taken up and bent, from jumps between full and empty \
+                     bands. Programs such as VASPKIT or py4vasp draw the result.",
+                    "Gaps from PBE are too small, so the curve starts too early. mBJ or HSE06 are better here. \
+                     Electrons and holes that hold on to each other are not part of it.",
                 ],
                 Task::Heat => &[
                     "The atoms move as they do at a temperature, step by step. It shows whether something is \

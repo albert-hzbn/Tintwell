@@ -4,7 +4,7 @@ use extension::form::{Control, Field, Form, Group, Ink};
 use gpui::{AnyElement, Context, FontWeight, IntoElement, SharedString, div, prelude::*};
 
 use super::{
-    FormView,
+    FormView, Wish,
     controls::parts,
     drawing::{SMALL, color},
 };
@@ -83,6 +83,29 @@ impl FormView {
 
     pub(super) fn count_problems(&self) -> usize {
         self.form.notes.iter().filter(|note| note.is_problem).count() + problems(&self.form).count()
+    }
+
+    /// Solves all problems that have a solution. Each waits for the one before, which may solve it too.
+    pub fn mend_all(&mut self, cx: &mut Context<Self>) {
+        self.mending = Some(vec![]);
+        self.input = None;
+        self.mend_next();
+        self.go_on(cx);
+        cx.notify();
+    }
+
+    /// Wishes for the next solution. Nothing is tried twice, so there is an end.
+    pub(super) fn mend_next(&mut self) {
+        let Some(tried) = &mut self.mending else { return };
+        let solution = |field: &Field| Some((field.id.clone(), field.suggested.clone()?));
+        let next = problems(&self.form).filter_map(solution).find(|next| !tried.contains(next));
+        match next {
+            Some(next) => {
+                tried.push(next.clone());
+                self.wishes.push(Wish { set: Some(next), is_draft: false });
+            }
+            None => self.mending = None,
+        }
     }
 
     /// Opens the group of a field.
@@ -195,6 +218,18 @@ impl FormView {
         let notes = self.form.notes.iter().filter(|note| note.is_problem);
         let mut rows: Vec<AnyElement> =
             notes.map(|note| div().px_2().child(note.text.clone()).into_any_element()).collect();
+        // One has its own button.
+        let count = problems(&self.form).filter(|field| field.suggested.is_some()).count();
+        if count > 1 {
+            let button = div().id("fix-all").px_2().rounded_md().cursor_pointer();
+            let button = button.bg(theme::button()).text_color(theme::button_text());
+            let button = button.child(format!("Fix all {count}"));
+            let button = button.on_click(cx.listener(|this, _, window, cx| {
+                window.focus(&this.focus, cx);
+                this.mend_all(cx);
+            }));
+            rows.push(div().px_2().flex().child(button).into_any_element());
+        }
         for field in problems(&self.form) {
             let id = field.id.clone();
             let name = div().font_weight(FontWeight::MEDIUM).child(field.name.clone());

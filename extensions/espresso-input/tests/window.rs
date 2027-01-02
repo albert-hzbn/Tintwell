@@ -12,6 +12,8 @@ const EXTENSION: Extension = Extension {
 };
 
 const COPPER: &str = "Cu\n3.6\n0 .5 .5\n.5 0 .5\n.5 .5 0\nCu\n1\nDirect\n0 0 0\n";
+/// Two atoms in a layer, which can be magnets against each other.
+const LAYER: &str = "Ni\n1\n2.5 0 0\n0 4.3 0\n0 0 15\nNi\n2\nDirect\n0 0 .5\n.5 .5 .5\n";
 const PSEUDO: &str = "<UPF version=\"2.0.1\">\n<PP_HEADER element=\"Cu\" pseudo_type=\"PAW\" has_so=\"false\" functional=\"PBE\" z_valence=\"11.0\" wfc_cutoff=\"45.0\" rho_cutoff=\"360.0\"/>\n";
 
 fn form(t: &mut Test) -> Entity<FormView> {
@@ -45,9 +47,9 @@ fn value(t: &mut Test, id: &str) -> Option<String> {
 }
 
 /// A new calculation, for a crystal in the same folder.
-fn start(name: &str) -> Test {
+fn start(name: &str, poscar: &str) -> Test {
     let mut t = EXTENSION.added(name);
-    std::fs::write(t.folder.join("POSCAR"), COPPER).unwrap();
+    std::fs::write(t.folder.join("POSCAR"), poscar).unwrap();
     std::fs::write(t.folder.join("Cu.pbe.UPF"), PSEUDO).unwrap();
     t.keys("ctrl-k ctrl-n");
     assert_eq!(t.offered(), ["Quantum ESPRESSO calculation"]);
@@ -60,7 +62,7 @@ fn start(name: &str) -> Test {
 
 #[test]
 fn a_new_input_can_be_changed_undone_and_saved() {
-    let mut t = start("new");
+    let mut t = start("new", COPPER);
     let first = text(&mut t, "pw.in");
     assert!(first.contains("Cu.pbe.UPF") && first.contains("ecutwfc          = 55"), "{first}");
     assert!(!t.folder.join("pw.in").exists(), "nothing is saved without being asked");
@@ -96,8 +98,12 @@ fn an_input_is_known_by_its_text() {
 /// Pictures of everything, to look at.
 #[test]
 fn every_picture_can_be_drawn() {
-    let mut t = start("all");
+    let mut t = start("all", LAYER);
     let view = form(&mut t);
+    for (id, value) in [("order", "alternate"), ("dipole", "on"), ("lspinorb", "on"), ("tot_charge", "1")] {
+        set(&mut t, id, value);
+    }
+    assert!(text(&mut t, "pw.in").contains("Ni2"), "{}", text(&mut t, "pw.in"));
     let mut seen = vec![];
     for task in ["relax", "md", "dos", "bands"] {
         set(&mut t, "task", task);

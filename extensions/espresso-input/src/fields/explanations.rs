@@ -9,21 +9,14 @@ use extension::form::Details;
 use super::{attraction, effort::sizes, index_of};
 use crate::settings::{FORCE, RY, Setup, TIME};
 
-/// Keeps a picture, but says something else below it.
-fn with(mut shown: Shown, caption: &str) -> Shown {
-    shown.caption = caption.into();
-    shown
-}
-
 fn levels(setup: &Setup) -> Shown {
     let width = (setup.number("degauss", 0.) * RY).max(1e-3);
     let way = setup.filling();
     let shown = |way| draw::levels(way, width);
     match way.as_str() {
-        "fixed" => with(
-            shown(-5),
-            "Each level is full or empty, and all k-points have the same number of full ones.",
-        ),
+        "fixed" => {
+            shown(-5).with("Each level is full or empty, and all k-points have the same number of full ones.")
+        }
         "mp" => shown(1),
         "cold" => shown(COLD),
         "fd" => shown(-1),
@@ -223,10 +216,95 @@ pub fn details(setup: &Setup, id: &str) -> Details {
                 "This is a first guess of how strong a magnet each kind of atom is, as a part of its electrons, \
                  and which way it points. pw.x then finds the nearest state that is stable, not always the best \
                  one.",
-                "All atoms of a kind start the same way. For an antiferromagnet, make two kinds of the same \
-                 element in the text, such as Ni1 and Ni2, and give one of them a negative number.",
+                "All atoms of a kind start the same way. For an antiferromagnet, choose “Alternating” above, which \
+                 makes two kinds of the same element.",
             ],
             draw::moments(&setup.crystal, &setup.moments()),
+        ),
+        "order" => (
+            "Starting order",
+            &[
+                "In a ferromagnet, such as iron, all atoms point the same way. In an antiferromagnet, such as NiO, \
+                 neighbors point against each other.",
+                "pw.x gives all atoms of a kind the same start. So “Alternating” makes two kinds of the same \
+                 element, such as Ni1 and Ni2, and gives every second atom in the list to the other one. If \
+                 another order is meant, change the names of the atoms in the text.",
+                "To find out which order is real, try each and compare the energies.",
+            ],
+            draw::moments(&setup.crystal, &setup.moments()),
+        ),
+        "lspinorb" => (
+            "Spin-orbit coupling",
+            &[
+                "Near a heavy nucleus, electrons are so fast that their spin feels the way they go around. That splits \
+                 levels, and lets a magnet prefer a direction.",
+                "It matters for the bands of heavy elements, for topological materials and for which way a magnet \
+                 points. Light elements hardly change.",
+                "It needs fully relativistic pseudopotentials, which are chosen by themselves if the folder has \
+                 them, and about four times as long.",
+            ],
+            draw::orbit(setup.has_orbit()),
+        ),
+        "mixing" => (
+            "If it does not converge",
+            &[
+                "After each step, only a part of the new density is taken. In magnets, surfaces and large metals, the \
+                 charge can slosh from side to side and never rest.",
+                "First look at the structure and at the smearing, which are often to blame. Then take less of the new \
+                 density. That is slower, but the result is the same.",
+                "“Gentle” takes 0.3 and allows 200 steps, and “Very gentle” takes 0.1 and allows 300. These are common \
+                 advice.",
+            ],
+            rounds(),
+        ),
+        "mixing_mode" => (
+            "Kind of mixing",
+            &[
+                "Plain mixing treats all places the same. Thomas-Fermi knows that electrons of a metal screen each \
+                 other, and the local one that they do not in empty space.",
+                "Try the local one for surfaces and for cells with very different parts. The result is the same.",
+            ],
+            rounds(),
+        ),
+        "tot_charge" => (
+            "Charge",
+            &[
+                "Takes electrons away or adds some, as in an ion or a charged defect.",
+                "Each cell repeats forever, so pw.x spreads the opposite charge evenly. Energies then depend on the \
+                 size of the cell, and need a correction before they are compared.",
+            ],
+            draw::charge(number("tot_charge", 0.)),
+        ),
+        "dipole" => (
+            "Dipole correction",
+            &[
+                "A layer with two different sides has a plus and a minus side. Its copies above and below feel \
+                 that, which is not real.",
+                "This adds a field that cancels it, with its jump in the middle of the empty space. Switch it on for \
+                 surfaces with molecules on one side, and if you want the work function. It is not needed if both \
+                 sides are the same.",
+            ],
+            draw::dipole(setup.has_dipole()),
+        ),
+        "restart_mode" | "hours" => (
+            "Long runs",
+            &[
+                "Large computers stop a program after some hours, and what was not saved is lost. With a limit, pw.x \
+                 saves everything and stops by itself. Take a bit less than you are allowed to use.",
+                "Then choose “Go on” and start it again, with the same name and folder. It continues where it was. \
+                 For a new calculation, start from the beginning.",
+            ],
+            draw::files(["Orbitals", "Density"], sizes(setup), 0, [true; 2])
+                .with("About how large the files get that are kept to go on with. Each line is a hundred times more."),
+        ),
+        "tprnfor" | "tstress" => (
+            if id == "tprnfor" { "Forces" } else { "Pressure" },
+            &[
+                "The forces say where each atom wants to go, and the pressure whether the cell wants to grow or \
+                 shrink. If both are near zero, the structure is relaxed.",
+                "They take little time, but the pressure needs a high cutoff.",
+            ],
+            draw::forces(number("forc_conv_thr", 1e-3) * FORCE),
         ),
         "functional" => (
             "Functional",
@@ -270,7 +348,7 @@ pub fn details(setup: &Setup, id: &str) -> Details {
                 "“As a single layer” cuts that off. The empty space has to be along c, and at least as thick as \
                  the layer.",
             ],
-            with(zone(Some(2)), "The Brillouin zone. The arrow points along the empty space."),
+            zone(Some(2)).with("The Brillouin zone. The arrow points along the empty space."),
         ),
         "ion_dynamics" | "nstep" if !is_hot => (
             if id == "nstep" { "Max. ionic steps" } else { "Relaxation method" },
@@ -371,6 +449,8 @@ pub fn details(setup: &Setup, id: &str) -> Details {
                     "This is a second step: calculate the energy first, with the same settings. Afterwards, bands.x \
                      puts the levels in order.",
                 ],
+                // Other programs do these.
+                Task::Vibrations | Task::Optics => &[],
                 Task::Heat => &[
                     "The atoms move as they do at a temperature, step by step. It shows whether something is \
                      stable, melts or reacts.",

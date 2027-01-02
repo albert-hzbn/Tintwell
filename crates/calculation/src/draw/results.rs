@@ -9,6 +9,7 @@ use super::{
     levels::states,
     motion::{crystal, freedom, heat, resting},
     still,
+    surroundings::{light, vibrations},
 };
 use crate::task::Task;
 
@@ -19,6 +20,8 @@ pub fn task(task: Task, temperature: f64, states: f64) -> Shown {
         Task::Cell => freedom(3),
         Task::Heat => heat(temperature),
         Task::Bands => bands(),
+        Task::Vibrations => vibrations(),
+        Task::Optics => light(0.1),
         Task::Dos => sampled_states(states),
         Task::Energy => {
             let mut picture = crystal(&resting(), |p| p, None);

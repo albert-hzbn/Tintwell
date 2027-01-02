@@ -263,39 +263,158 @@ fn fresh_inputs_have_no_problems() {
     }
 }
 
+/// With two nickel atoms, which can point against each other.
+const PAIR: &str = "NiO\n1\n4.2 0 0\n0 4.2 0\n0 0 4.2\nNi O\n2 2\nDirect\n0 0 0\n.5 .5 0\n.5 .5 .5\n0 0 .5\n";
+
+#[test]
+fn an_antiferromagnet_has_two_kinds_of_an_element() {
+    let mut desk = Desk::new("order", &[("POSCAR", PAIR)]);
+    let form = desk.ask("", None);
+    assert_eq!(field(&form, "order").value, "same");
+    desk.set("hubbard-0", "5");
+    let before = desk.text().to_owned();
+    let form = desk.set("order", "alternate");
+    assert_eq!(field(&form, "order").value, "alternate");
+    let text = desk.text();
+    for part in [
+        "ntyp             = 3 ",
+        "starting_magnetization(1) = 0.3",
+        "starting_magnetization(2) = -0.3",
+        "  Ni1 ",
+        "  Ni2 ",
+        "U Ni1-3d 5",
+        "U Ni2-3d 5",
+    ] {
+        assert!(text.contains(part), "{part} is missing in\n{text}");
+    }
+    assert!(!text.contains("starting_magnetization(3)"), "{text}");
+    assert_eq!(text.matches("Ni.pbe.UPF").count(), 2);
+    assert!(form.notes.iter().all(|note| !note.is_problem), "{:?}", form.notes);
+    assert!(fields(&form).all(|field| field.problem.is_empty()));
+    // And back, without a trace.
+    desk.set("order", "same");
+    let words = |text: &str| {
+        let mut all: Vec<_> =
+            text.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
+        all.sort();
+        all
+    };
+    assert_eq!(words(desk.text()), words(&before));
+}
+
+#[test]
+fn spin_orbit_coupling_takes_the_files_for_it() {
+    let mut desk = Desk::new("orbit", &[("POSCAR", COPPER)]);
+    let plain = upf("Cu", "PAW", "PBE", 11., [45., 360.]);
+    let orbit = upf("Cu", "PAW", "PBE", 11., [60., 400.]).replace("has_so=\"false\"", "has_so=\"true\"");
+    let form = desk.set("lspinorb", "on");
+    assert!(field(&form, "lspinorb").problem.contains("rel") && desk.text().contains(".pbe.UPF"));
+    desk.set("lspinorb", "off");
+    std::fs::write(desk.folder.join("pseudo/Cu.pbe.UPF"), plain).unwrap();
+    std::fs::write(desk.folder.join("pseudo/Cu.rel-pbe.UPF"), orbit).unwrap();
+    desk.set("task", "bands");
+    desk.set("nspin", "on");
+    let form = desk.set("lspinorb", "on");
+    let text = desk.text();
+    assert!(text.contains("Cu.rel-pbe.UPF") && !text.contains("nspin"), "{text}");
+    assert!(text.contains("noncolin         = .true.") && text.contains("starting_magnetization(1)"));
+    // Each band holds one electron now, and the cutoffs are those of the new file.
+    assert_eq!((field(&form, "nbnd").value.as_str(), field(&form, "ecutwfc").value.as_str()), ("15", "75"));
+    assert_eq!((field(&form, "nspin").value.as_str(), &field(&form, "lspinorb").problem[..]), ("on", ""));
+    let form = desk.set("lspinorb", "off");
+    assert!(desk.text().contains("Cu.pbe.UPF") && !desk.text().contains("noncolin"), "{}", desk.text());
+    assert_eq!((field(&form, "nspin").value.as_str(), field(&form, "nbnd").value.as_str()), ("on", "10"));
+}
+
+#[test]
+fn a_dipole_is_corrected_in_the_empty_space() {
+    let mut desk = Desk::new("dipole", &[("POSCAR", LAYER)]);
+    desk.ask("", None);
+    let before = desk.text().to_owned();
+    let form = desk.set("dipole", "on");
+    assert_eq!(field(&form, "dipole").value, "on");
+    // The layer is in the middle, so the empty space is around the edge of the cell.
+    for part in ["edir             = 3 ", "emaxpos          = 0.95 ", "eopreg           = 0.1 "] {
+        assert!(desk.text().contains(part), "{part} is missing in\n{}", desk.text());
+    }
+    assert!(field(&desk.set("assume_isolated", "2d"), "dipole").problem.contains("not both"));
+    desk.set("assume_isolated", "none");
+    desk.set("dipole", "off");
+    assert_eq!(desk.text(), before);
+}
+
+#[test]
+fn charges_limits_and_mixing_are_written_as_pw_x_wants_them() {
+    let mut desk = Desk::new("charge", &[("POSCAR", PAIR)]);
+    desk.ask("", None);
+    let before = desk.text().to_owned();
+    for (id, value, usual, wanted) in [
+        ("tot_charge", "-1", "0", "tot_charge       = -1 "),
+        ("hours", "11.5", "0", "max_seconds      = 41400 "),
+        ("mixing", "slow", "usual", "mixing_beta      = 0.1 "),
+    ] {
+        let form = desk.set(id, value);
+        assert_eq!(field(&form, id).value, value);
+        assert!(desk.text().contains(wanted), "{wanted} is missing in\n{}", desk.text());
+        desk.set(id, usual);
+        assert_eq!(desk.text(), before, "{id}");
+    }
+    assert!(field(&desk.set("tot_charge", "99"), "tot_charge").problem.contains("More than"));
+}
+
+#[test]
+fn the_form_says_in_a_sentence_what_it_does() {
+    let mut desk = Desk::new("summary", &[("POSCAR", COPPER)]);
+    desk.ask("", None);
+    let form = desk.set("quality", "quick");
+    let wanted = "Relaxes the atoms of Cu with PBE, 45 Ry and 11×11×11 k-points.";
+    assert_eq!(form.summary, wanted);
+}
+
 /// Every field in every task can be explained and moved to both ends, and the editor can draw it.
 #[test]
 fn every_field_has_its_picture() {
-    for files in [&[][..], &[("NiO.cif", NICKEL)], &[("POSCAR", LAYER)]] {
-        let mut desk = Desk::new(&format!("all-{}", files.first().map_or("none", |(name, _)| name)), files);
-        for (_, task, _) in TASKS {
-            let form = desk.set("task", task);
-            assert_eq!(field(&form, "task").value, task);
-            let start = desk.texts.clone();
-            for field in fields(&form).cloned().collect::<Vec<_>>() {
-                let values = match &field.control {
-                    Control::Switch => vec!["on".into(), "off".into()],
-                    Control::Choice(all) => all.iter().map(|(value, _)| value.clone()).collect(),
-                    Control::Cards(all) => all.iter().map(|card| card.value.clone()).collect(),
-                    Control::Number(range) => vec![written(range.from), written(range.to)],
-                    Control::Words => vec![field.value.clone()],
-                };
-                for value in values {
-                    desk.texts = start.clone();
-                    let form = desk.set(&field.id, &value);
-                    let details = &form.details;
-                    assert!(!details.title.is_empty() && !details.caption.is_empty(), "{}", field.id);
-                    assert!(!details.pictures.is_empty() && !details.paragraphs.is_empty(), "{}", field.id);
-                    let picture = format!("{:?}", details.pictures);
-                    assert!(!picture.contains("NaN") && !picture.contains("inf"), "{} = {value}", field.id);
-                    assert!(picture.len() < 3_000_000, "{} = {value} is too large", field.id);
-                    if value == field.value && field.id != "task" {
-                        let same = desk.texts == start;
-                        assert!(same || !field.is_set, "{} = {value} changed something else", field.id);
-                    }
-                }
+    // Each task has a folder and a thread of its own.
+    std::thread::scope(|scope| {
+        for (name, files) in [
+            ("none", &[][..]),
+            ("salt", &[("NiO.cif", NICKEL)]),
+            ("layer", &[("POSCAR", LAYER)]),
+            ("pair", &[("POSCAR", PAIR)]),
+        ] {
+            for (_, task, _) in TASKS {
+                scope.spawn(move || look_at_every_field(name, files, task));
             }
-            desk.texts = start;
+        }
+    });
+}
+
+fn look_at_every_field(name: &str, files: &[(&str, &str)], task: &str) {
+    let mut desk = Desk::new(&format!("all-{name}-{task}"), files);
+    let form = desk.set("task", task);
+    assert_eq!(field(&form, "task").value, task);
+    let start = desk.texts.clone();
+    for field in fields(&form).cloned().collect::<Vec<_>>() {
+        let values = match &field.control {
+            Control::Switch => vec!["on".into(), "off".into()],
+            Control::Choice(all) => all.iter().map(|(value, _)| value.clone()).collect(),
+            Control::Cards(all) => all.iter().map(|card| card.value.clone()).collect(),
+            Control::Number(range) => vec![written(range.from), written(range.to)],
+            Control::Words => vec![field.value.clone()],
+        };
+        for value in values {
+            desk.texts = start.clone();
+            let form = desk.set(&field.id, &value);
+            let details = &form.details;
+            assert!(!details.title.is_empty() && !details.caption.is_empty(), "{}", field.id);
+            assert!(!details.pictures.is_empty() && !details.paragraphs.is_empty(), "{}", field.id);
+            let picture = format!("{:?}", details.pictures);
+            assert!(!picture.contains("NaN") && !picture.contains("inf"), "{} = {value}", field.id);
+            assert!(picture.len() < 3_000_000, "{} = {value} is too large", field.id);
+            if value == field.value && field.id != "task" {
+                let same = desk.texts == start;
+                assert!(same || !field.is_set, "{} = {value} changed something else", field.id);
+            }
         }
     }
 }
@@ -306,14 +425,19 @@ fn every_field_has_its_picture() {
 #[ignore = "needs pw.x"]
 fn pw_x_accepts_all_inputs() {
     let (program, pseudo) = (std::env::var("PW").unwrap(), std::env::var("PSEUDO").unwrap());
-    let sets: [&[(&str, &str)]; 5] = [
+    let sets: [&[(&str, &str)]; 10] = [
         &[],
         &[("nspin", "on"), ("vdw", "d3bj"), ("diagonalization", "cg")],
         &[("hubbard-0", "5"), ("filling", "fd"), ("shift", "half")],
         &[("assume_isolated", "2d"), ("vdw", "d3")],
         &[("functional", "hse"), ("filling", "gaussian")],
+        &[("nspin", "on"), ("order", "alternate"), ("hubbard-0", "5")],
+        &[("lspinorb", "on"), ("order", "alternate"), ("mixing", "slow")],
+        &[("dipole", "on"), ("nspin", "on"), ("mixing_mode", "local-tf")],
+        &[("tot_charge", "1"), ("hours", "2"), ("mixing", "gentle"), ("tstress", "on")],
+        &[("lspinorb", "on"), ("dipole", "on"), ("tot_charge", "-1")],
     ];
-    let materials = [("Si", ""), ("a.cif", NICKEL), ("POSCAR", COPPER), ("POSCAR", LAYER)];
+    let materials = [("Si", ""), ("a.cif", NICKEL), ("POSCAR", COPPER), ("POSCAR", LAYER), ("POSCAR", PAIR)];
     // Each material has a folder and a thread of its own.
     let failed: Vec<String> = std::thread::scope(|scope| {
         let start = |(at, (name, text))| {

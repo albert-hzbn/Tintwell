@@ -64,6 +64,12 @@ impl Maker<'_> {
         self.field(Look { id: key, tag: key, name, hint }, control, canonical)
     }
 
+    pub(super) fn switch(&self, key: &str, name: &str, hint: &str, otherwise: bool) -> Field {
+        let on = self.setup.input.is_on(key).unwrap_or(otherwise);
+        let look = Look { id: key, tag: key, name, hint };
+        self.field(look, Control::Switch, if on { "on" } else { "off" }.into())
+    }
+
     pub(super) fn words(&self, key: &str, name: &str, hint: &str, otherwise: &str) -> Field {
         let value = self.setup.input.get(key).unwrap_or(otherwise).to_owned();
         self.field(Look { id: key, tag: key, name, hint }, Control::Words, value)

@@ -87,6 +87,16 @@ impl FormView {
         let search = div().key_context("FormInput").child(search);
         let row =
             div().flex().items_center().gap_3().child(words).child(search).child(self.render_status(cx));
+        let summary = (!self.form.summary.is_empty()).then(|| div().child(self.form.summary.clone()));
+        let label = if self.hides_details { "Show explanations" } else { "Hide explanations" };
+        let button = div().id("explanations").flex_none().cursor_pointer().text_color(theme::accent());
+        let button = button.text_size(theme::scaled(SMALL)).child(label);
+        let button = button.on_click(cx.listener(|this, _, _, cx| {
+            this.hides_details = !this.hides_details;
+            cx.notify();
+        }));
+        let sentence = div().flex().items_end().gap_3();
+        let sentence = sentence.child(div().flex_1().min_w_0().children(summary)).child(button);
         let meters = self.form.meters.iter().map(|meter| {
             let full = div().h_full().rounded_sm().bg(color(meter.color));
             let full = full.w(relative(meter.part.clamp(0., 1.)));
@@ -99,7 +109,7 @@ impl FormView {
         let meters = div().flex().gap_4().children(meters);
         let head = div().flex_none().px_4().py_2().flex().flex_col().gap_2();
         let head = head.bg(theme::panel()).border_b_1().border_color(theme::border());
-        Some(head.child(row).child(meters).into_any_element())
+        Some(head.child(row).child(sentence).child(meters).into_any_element())
     }
 }
 

@@ -15,7 +15,7 @@ use problems::{fix, notes};
 use calculation::{
     controls::{self as shared, written},
     points::Points,
-    task::Quality,
+    task::{self, Quality},
 };
 use extension::form::{Form, Group};
 
@@ -50,11 +50,59 @@ fn is_near(setup: &Setup) -> Option<bool> {
     }
 }
 
+/// What happens with these files, in one sentence.
+fn summary(setup: &Setup) -> String {
+    let name = match setup.functional() {
+        "pbe" => "PBE",
+        "pbesol" => "PBEsol",
+        "r2scan" => "r²SCAN",
+        "mbj" => "mBJ",
+        "hse" => "HSE06",
+        _ => "its own functional",
+    };
+    let mut functional = name.to_owned();
+    if setup.hubbard().is_some() {
+        functional += " + U";
+    }
+    if setup.number("IVDW", 0.) != 0. {
+        functional += " + van der Waals";
+    }
+    let mut with = vec![functional, format!("{} eV", written(setup.cutoff())), setup.points.about()];
+    if setup.has_orbit() {
+        with.push("spin-orbit coupling".into());
+    } else if setup.has_spins() {
+        with.push("spins".into());
+    }
+    if setup.task() == task::Task::Heat {
+        with.push(format!("{} K", written(setup.number("TEBEG", 0.))));
+    }
+    if let Some(charge) = setup.charge().filter(|charge| *charge != 0.) {
+        with.push(format!("a charge of {} e", written(charge)));
+    }
+    task::summary(setup.task(), &setup.crystal.formula(), &with)
+}
+
 /// Adds what would be better to each field.
 fn suggest(setup: &Setup, groups: &mut [Group]) {
     // These are a choice of the user, or have controls that say it better.
-    const FREE: [&str; 9] =
-        ["task", "quality", "spacing", "TEBEG", "NSW", "ISIF", "IBRION", "center", "structure"];
+    const FREE: [&str; 16] = [
+        "task",
+        "quality",
+        "spacing",
+        "TEBEG",
+        "TEEND",
+        "thermostat",
+        "NSW",
+        "ISIF",
+        "IBRION",
+        "center",
+        "structure",
+        "PSTRESS",
+        "elastic",
+        "NFREE",
+        "CSHIFT",
+        "mixing",
+    ];
     let quality = setup.quality().unwrap_or(Quality::Normal);
     let mut usual = setup.usual();
     usual.set_quality(quality);
@@ -90,6 +138,7 @@ pub fn form(setup: &Setup, chosen: &str, wrong: Option<Wrong>) -> Form {
     Form {
         title,
         about,
+        summary: summary(setup),
         meters: effort::meters(setup),
         groups,
         chosen: chosen.into(),

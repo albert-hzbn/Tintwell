@@ -24,6 +24,9 @@ pub struct Form {
     pub title: String,
     /// More about it, in a few words.
     pub about: String,
+    /// What happens with these files, in one sentence.
+    #[serde(default)]
+    pub summary: String,
     /// How good and how expensive the result will be. These are always on screen.
     #[serde(default)]
     pub meters: Vec<Meter>,

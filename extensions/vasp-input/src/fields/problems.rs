@@ -28,6 +28,9 @@ pub(super) fn problem(setup: &Setup, id: &str) -> Option<String> {
             }
             _ => return None,
         },
+        "EDIFF" if task == Task::Vibrations && setup.number("EDIFF", 1e-4) > 1.1e-6 => {
+            "Frequencies need exact forces, so a smaller limit".into()
+        }
         "EDIFF" if setup.number("EDIFF", 1e-4) > 1.1e-4 => "Forces and energies will be rough".into(),
         "ISMEAR" if smearing == -5 && few && is_grid => "Tetrahedra need at least 4 k-points".into(),
         "ISMEAR" if smearing == -5 && !is_grid => "Tetrahedra need an even grid, not lines".into(),
@@ -45,12 +48,16 @@ pub(super) fn problem(setup: &Setup, id: &str) -> Option<String> {
         }
         "MAGMOM" => {
             let text = setup.incar.get("MAGMOM").filter(|text| !text.ends_with('\\'))?;
+            let wanted = setup.crystal.atoms() * setup.numbers_for_each_atom();
             match moments(text) {
                 None => "Only numbers such as 5 or 4*0.6".into(),
-                Some(all) if !setup.crystal.is_example && all.len() != setup.crystal.atoms() => {
+                Some(all) if setup.crystal.is_example || all.len() == wanted => return None,
+                Some(all) if setup.has_orbit() => {
+                    format!("{} numbers, but {} atoms need {wanted}", all.len(), setup.crystal.atoms())
+                }
+                Some(all) => {
                     format!("{} moments for {} atoms", all.len(), setup.crystal.atoms())
                 }
-                _ => return None,
             }
         }
         "center" => match setup.points {
@@ -64,13 +71,45 @@ pub(super) fn problem(setup: &Setup, id: &str) -> Option<String> {
         "ALGO" if setup.functional() == "hse" && algorithm(setup).contains("Fast") => {
             "HSE06 does not work with this. Use All or Damped".into()
         }
-        "functional" if task == Task::Bands && matches!(setup.functional(), "hse" | "r2scan") => {
+        "functional" if task == Task::Bands && matches!(setup.functional(), "hse" | "r2scan" | "mbj") => {
             "Bands from a kept density only work with PBE and PBEsol".into()
+        }
+        "functional" if setup.functional() == "mbj" && setup.moves() => {
+            "mBJ gives no energies or forces, only levels. Move the atoms with PBE".into()
+        }
+        "IBRION" if setup.way() >= 7 && matches!(setup.functional(), "hse" | "r2scan" | "mbj") => {
+            "The response only works with PBE and the like".into()
+        }
+        "LREAL" if is_near(setup) == Some(true) && task == Task::Vibrations => {
+            "Not exact enough for frequencies".into()
         }
         "LREAL" if is_near(setup) == Some(true) && setup.crystal.atoms() < 10 => {
             "Not exact, and no faster for so few atoms".into()
         }
         "IBRION" if setup.way() == 0 => return None,
+        "POTIM" if task == Task::Vibrations && setup.number("POTIM", 0.5) > 0.05 => {
+            "So far from its place, an atom no longer swings evenly".into()
+        }
+        "NFREE" if !matches!(setup.number("NFREE", 0.) as i32, 2 | 4) => "This has to be 2 or 4".into(),
+        "NCORE" if task == Task::Vibrations && setup.number("NCORE", 1.) > 1. => {
+            "VASP often stops with this when it moves single atoms".into()
+        }
+        "NBANDS" if task == Task::Optics => match (setup.incar.number("NBANDS"), setup.bands_for_light()) {
+            (Some(now), Some(usual)) if now < usual as f64 * 0.6 => {
+                "Too few empty bands, so light at higher energies would be missing".into()
+            }
+            (None, Some(_)) => "Say how many, or most empty bands are missing".into(),
+            _ => return None,
+        },
+        "charge"
+            if setup.charge().is_some_and(|charge| charge != 0.)
+                && setup.crystal.across_layer().is_some() =>
+        {
+            "Energies of a charged layer depend on the height of the cell".into()
+        }
+        "dipole" if setup.has_dipole() && setup.crystal.across_layer().is_none() => {
+            "There is no empty space on both sides of a layer".into()
+        }
         "POTIM" if task == Task::Heat && setup.number("POTIM", 0.5) > 3. => {
             "Atoms move too far in so long a step".into()
         }
@@ -104,7 +143,14 @@ pub(super) fn fix(setup: &Setup, id: &str) -> Option<String> {
         "ISMEAR" if setup.crystal.is_metal() && setup.moves() => "1",
         "ISMEAR" => "0",
         "EDIFFG" => "-0.02",
+        "POTIM" if setup.task() == Task::Vibrations => "0.015",
         "POTIM" => "2",
+        "NFREE" => "2",
+        "NCORE" => "1",
+        "IBRION" => "6",
+        "charge" => "0",
+        "dipole" => "off",
+        "NBANDS" => return setup.bands_for_light().map(|bands| bands.to_string()),
         _ => return None,
     };
     Some(value.into())
@@ -152,8 +198,20 @@ pub(super) fn notes(setup: &Setup) -> Vec<Note> {
     if setup.task() == Task::Cell && (0..3).any(|axis| setup.crystal.is_empty_along(axis)) {
         add(true, "There is empty space in this cell, which will shrink. Relax only the atoms.".into());
     }
+    if matches!(setup.task(), Task::Vibrations | Task::Optics) {
+        add(false, "Relax the atoms first, with the same cutoff and functional.".into());
+    }
+    if setup.task() == Task::Optics && setup.electrons().is_none() {
+        add(false, "With a POTCAR, the form can work out how many bands are needed.".into());
+    }
+    if setup.charge().is_some_and(|charge| charge != 0.) {
+        let text = "VASP spreads the opposite charge evenly over the cell. Energies of different cells need a correction.";
+        add(false, text.into());
+    }
     if setup.incar.get("KSPACING").is_some() && setup.has_points {
         add(false, "KSPACING does nothing, as there is a KPOINTS file.".into());
     }
+    let (program, why) = setup.program();
+    add(false, format!("To start it with 8 cores: mpirun -np 8 {program}.{why}"));
     notes
 }

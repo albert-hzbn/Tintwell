@@ -55,6 +55,21 @@ pub fn icon(task: Task) -> Drawing {
                 icon.line(curve.collect(), ink, WIDTH);
             }
         }
+        Task::Vibrations => {
+            // Two atoms with a spring between them.
+            let spring = (0..=8).map(|i| [30. + 5. * i as f32, if i % 2 == 0 { 22. } else { 34. }]);
+            let (start, end) = ([[24., 28.]], [[76., 28.]]);
+            icon.line(start.into_iter().chain(spring).chain(end).collect(), Ink::Faint, WIDTH);
+            icon.dot([18., 28.], 9., Ink::Accent).dot([82., 28.], 9., SECOND);
+        }
+        Task::Optics => {
+            // Light that falls on a crystal.
+            let wave = (0..=40).map(|i| i as f32 / 40.);
+            let wave = wave.map(|x| [8. + 44. * x, 28. + 8. * (x * TAU * 2.).sin()]);
+            icon.line(wave.collect(), SECOND, WIDTH);
+            let corners = vec![[62., 12.], [88., 12.], [88., 44.], [62., 44.]];
+            icon.area(corners, Ink::Accent, 0.7);
+        }
         Task::Heat => {
             for (start, end, ink) in [
                 ([12., 44.], [34., 18.], Ink::Accent),

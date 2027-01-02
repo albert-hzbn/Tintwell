@@ -1,17 +1,29 @@
 //! What can be set, what is there now, and what is suggested.
 
+mod magnets;
+mod surroundings;
+
+pub use magnets::moments;
+
 use calculation::{
     controls::written,
-    crystal::{Crystal, tight_shell, usual_moment},
+    crystal::Crystal,
     effort::{Work, steps_to_relax},
     points::Points,
-    task::{self, QUALITIES, Quality, Task},
+    task::{self, Named, QUALITIES, Quality, TASKS, Task},
 };
 
 use crate::{
     incar::{ACCURACY, FILLING, Incar, MAGNETISM, MOTION, OUTPUT, PHYSICS, SPEED},
     kpoints,
     potcar::Potential,
+};
+
+/// All tasks, in the order of their cards.
+pub const ALL: [Named; 8] = {
+    let [relax, cell, energy, dos, bands, heat] = TASKS;
+    let vibrations = (Task::Vibrations, "vibrations", "Vibrations");
+    [relax, cell, energy, dos, bands, (Task::Optics, "optics", "Optical properties"), vibrations, heat]
 };
 
 /// The files and what they are about.
@@ -35,6 +47,21 @@ fn about(tag: &str) -> (&'static str, &'static str) {
         "EDIFF" => (ACCURACY, "when the electrons are done, in eV"),
         "NELM" => (ACCURACY, "most steps for the electrons"),
         "ALGO" => (ACCURACY, "how the electrons are found"),
+        "AMIX" | "BMIX" | "AMIX_MAG" | "BMIX_MAG" => (ACCURACY, "gentle mixing of the density"),
+        "NBANDS" => (FILLING, "bands, also empty ones"),
+        "NELECT" => (FILLING, "electrons, for a charged cell"),
+        "LSORBIT" => (MAGNETISM, "spin-orbit coupling"),
+        "GGA_COMPAT" => (MAGNETISM, "better for spin-orbit coupling"),
+        "LDIPOL" => (PHYSICS, "corrects the field across the layer"),
+        "IDIPOL" => (PHYSICS, "its direction"),
+        "NFREE" => (MOTION, "how often each atom is moved"),
+        "PSTRESS" => (MOTION, "pressure, in kbar"),
+        "MDALGO" => (MOTION, "what keeps the temperature"),
+        "LANGEVIN_GAMMA" => (MOTION, "friction of each element, in 1/ps"),
+        "LOPTICS" => (OUTPUT, "how light is taken up"),
+        "CSHIFT" => (OUTPUT, "width of the lines, in eV"),
+        "LVHAR" => (OUTPUT, "write the potential to LOCPOT"),
+        "LAECHG" => (OUTPUT, "write AECCAR, for Bader charges"),
         "LREAL" => (ACCURACY, "projection in real space"),
         "LASPH" => (ACCURACY, "exact shape around the atoms"),
         "LMAXMIX" => (ACCURACY, "needed for d and f electrons"),
@@ -75,17 +102,6 @@ fn near(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-6 * a.abs().max(b.abs())
 }
 
-/// The moments of a MAGMOM such as `2*5.0 4*0.6`.
-pub fn moments(text: &str) -> Option<Vec<f64>> {
-    let mut all = vec![];
-    for word in text.split_whitespace() {
-        let (count, value) = word.split_once('*').unwrap_or(("1", word));
-        let count: usize = count.parse().ok().filter(|count| *count <= 100_000)?;
-        all.extend(std::iter::repeat_n(value.parse::<f64>().ok()?, count));
-    }
-    Some(all)
-}
-
 impl Setup {
     pub fn set(&mut self, tag: &str, value: impl AsRef<str>) {
         let (group, comment) = about(tag);
@@ -123,16 +139,14 @@ impl Setup {
         self.number("ISIF", if self.way() == 0 { 0. } else { 2. }) as i32
     }
 
-    pub fn has_spins(&self) -> bool {
-        self.number("ISPIN", 1.) == 2.
-    }
-
     pub fn functional(&self) -> &str {
         let is = |tag: &str, value: &str| self.incar.get(tag).is_some_and(|v| v.eq_ignore_ascii_case(value));
         if self.incar.is_on("LHFCALC") == Some(true) {
             "hse"
         } else if is("METAGGA", "R2SCAN") {
             "r2scan"
+        } else if is("METAGGA", "MBJ") {
+            "mbj"
         } else if self.incar.get("METAGGA").is_some_and(|v| !v.eq_ignore_ascii_case("none")) {
             "other"
         } else if is("GGA", "PS") {
@@ -148,9 +162,12 @@ impl Setup {
         if self.moves() {
             match (self.way(), self.freedom()) {
                 (0, _) => Task::Heat,
+                (5..=8, _) => Task::Vibrations,
                 (_, 3..) => Task::Cell,
                 _ => Task::Relax,
             }
+        } else if self.incar.is_on("LOPTICS") == Some(true) {
+            Task::Optics
         } else if matches!(self.points, Points::Lines { .. }) {
             Task::Bands
         } else if self.incar.get("NEDOS").is_some() {
@@ -212,7 +229,7 @@ impl Setup {
         let mut tags = vec![
             ("ENCUT", cutoff),
             ("PREC", if quality == Quality::Quick { "Normal" } else { "Accurate" }.to_owned()),
-            ("EDIFF", of([1e-4, 1e-5, 1e-6])),
+            ("EDIFF", if task == Task::Vibrations { of([1e-6, 1e-7, 1e-8]) } else { of([1e-4, 1e-5, 1e-6]) }),
         ];
         if matches!(task, Task::Relax | Task::Cell) {
             tags.push(("EDIFFG", of([-0.05, -0.02, -0.01])));
@@ -236,16 +253,25 @@ impl Setup {
         Points::Grid { has_gamma: true, counts: self.grid_for(task, quality), shift: [0.; 3] }
     }
 
+    pub fn usual_projection(&self) -> &'static str {
+        if self.crystal.atoms() > 30 { "Auto" } else { ".FALSE." }
+    }
+
     pub fn set_task(&mut self, task: Task) {
         let quality = self.quality().unwrap_or(Quality::Normal);
-        self.remove(&["TEBEG", "TEEND", "SMASS", "MDALGO", "POTIM", "ICHARG", "NEDOS", "ISYM"]);
+        if self.task() == Task::Vibrations {
+            self.set("LREAL", self.usual_projection());
+        }
+        self.remove(&["TEBEG", "TEEND", "SMASS", "MDALGO", "LANGEVIN_GAMMA", "POTIM", "ICHARG", "NEDOS"]);
+        self.remove(&["ISYM", "NFREE", "PSTRESS", "LOPTICS", "CSHIFT", "NBANDS"]);
         let is_metal = self.crystal.is_metal();
         let soft = if is_metal { ("1", "0.2") } else { ("0", "0.05") };
         let (way, steps, freedom, (filling, width)) = match task {
             Task::Relax => ("2", "100", "2", soft),
             Task::Cell => ("2", "100", "3", soft),
-            Task::Energy | Task::Bands => ("-1", "0", "2", ("0", "0.05")),
+            Task::Energy | Task::Bands | Task::Optics => ("-1", "0", "2", ("0", "0.05")),
             Task::Dos => ("-1", "0", "2", ("-5", "0.05")),
+            Task::Vibrations => ("6", "1", "2", soft),
             Task::Heat => ("0", "2000", "2", ("0", "0.05")),
         };
         self.set("ISMEAR", filling);
@@ -275,6 +301,20 @@ impl Setup {
                 self.set("ICHARG", "11");
                 self.set("LORBIT", "11");
             }
+            Task::Optics => {
+                self.set("LOPTICS", ".TRUE.");
+                self.set("CSHIFT", "0.1");
+                self.set("NEDOS", "2001");
+                if let Some(bands) = self.bands_for_light() {
+                    self.set("NBANDS", bands.to_string());
+                }
+            }
+            Task::Vibrations => {
+                self.set("POTIM", "0.015");
+                self.set("NFREE", "2");
+                // The short cut is not exact enough for such small forces.
+                self.set("LREAL", ".FALSE.");
+            }
             Task::Heat => {
                 let has_light = self.crystal.kinds.iter().any(|kind| kind.number <= 2);
                 self.set("POTIM", if has_light { "0.5" } else { "2" });
@@ -303,7 +343,7 @@ impl Setup {
         setup.set("EDIFF", "1E-05");
         setup.set("NELM", "100");
         setup.set("ALGO", "Normal");
-        setup.set("LREAL", if setup.crystal.atoms() > 30 { "Auto" } else { ".FALSE." });
+        setup.set("LREAL", setup.usual_projection());
         setup.set_task(Task::Relax);
         if setup.crystal.may_be_magnetic() && !setup.crystal.is_example {
             setup.set_spins(true);
@@ -327,54 +367,14 @@ impl Setup {
         self.crystal.is_example && settings(self) == settings(&fresh)
     }
 
-    pub fn set_spins(&mut self, on: bool) {
-        self.set("ISPIN", if on { "2" } else { "1" });
-        if !on {
-            self.remove(&["MAGMOM"]);
-        } else if self.incar.get("MAGMOM").is_none() {
-            self.set_moments(false);
-        }
-    }
-
-    /// Lets the moments point the same way, or every second one the other.
-    pub fn set_moments(&mut self, alternate: bool) {
-        let mut words: Vec<String> = vec![];
-        let mut is_up = true;
-        for kind in &self.crystal.kinds {
-            let moment = usual_moment(kind.number);
-            if alternate && moment > 1. {
-                for _ in 0..kind.count {
-                    words.push(written(if is_up { moment } else { -moment }));
-                    is_up = !is_up;
-                }
-            } else {
-                words.push(format!("{}*{}", kind.count, written(moment)));
-            }
-        }
-        self.set("MAGMOM", words.join(" "));
-    }
-
-    /// `same`, `alternate`, or `own` for others.
-    pub fn moment_order(&self) -> &'static str {
-        let now = self.incar.get("MAGMOM").unwrap_or_default();
-        for (alternate, name) in [(false, "same"), (true, "alternate")] {
-            let mut other = self.clone();
-            other.set_moments(alternate);
-            if moments(other.incar.get("MAGMOM").unwrap_or_default()) == moments(now) {
-                return name;
-            }
-        }
-        "own"
-    }
-
     pub fn set_functional(&mut self, name: &str) {
         let before = self.functional().to_owned();
         self.remove(&["GGA", "METAGGA", "LHFCALC", "HFSCREEN"]);
         let is_metal = self.crystal.is_metal();
         match name {
             "pbesol" => self.set("GGA", "PS"),
-            "r2scan" => {
-                self.set("METAGGA", "R2SCAN");
+            "r2scan" | "mbj" => {
+                self.set("METAGGA", if name == "mbj" { "MBJ" } else { "R2SCAN" });
                 self.set("LASPH", ".TRUE.");
                 self.set("ALGO", "All");
             }
@@ -386,35 +386,9 @@ impl Setup {
             _ => {}
         }
         // What those needed goes when they go.
-        if matches!(before.as_str(), "r2scan" | "hse") && matches!(name, "pbe" | "pbesol") {
+        if matches!(before.as_str(), "r2scan" | "mbj" | "hse") && matches!(name, "pbe" | "pbesol") {
             self.set("ALGO", "Normal");
         }
-    }
-
-    /// The U of the elements with a tight shell, if it is on.
-    pub fn hubbard(&self) -> Option<f64> {
-        if self.incar.is_on("LDAU") != Some(true) {
-            return None;
-        }
-        let values = self.incar.get("LDAUU").unwrap_or_default();
-        Some(values.split_whitespace().filter_map(|word| word.parse().ok()).fold(0., f64::max))
-    }
-
-    pub fn set_hubbard(&mut self, energy: Option<f64>) {
-        let Some(energy) = energy else {
-            return self.remove(&["LDAU", "LDAUTYPE", "LDAUL", "LDAUU", "LDAUJ", "LMAXMIX"]);
-        };
-        let shells: Vec<_> = self.crystal.kinds.iter().map(|kind| tight_shell(kind.number)).collect();
-        let row = |word: &dyn Fn(Option<i32>) -> String| -> String {
-            shells.iter().map(|shell| word(*shell)).collect::<Vec<_>>().join(" ")
-        };
-        self.set("LDAU", ".TRUE.");
-        self.set("LDAUTYPE", "2");
-        self.set("LDAUL", row(&|shell| shell.unwrap_or(-1).to_string()));
-        self.set("LDAUU", row(&|shell| if shell.is_some() { written(energy) } else { "0".into() }));
-        self.set("LDAUJ", row(&|_| "0".into()));
-        self.set("LMAXMIX", if shells.contains(&Some(3)) { "6" } else { "4" });
-        self.set("LASPH", ".TRUE.");
     }
 
     /// The largest distance of two neighboring k-points, in 1/Å.
@@ -427,20 +401,27 @@ impl Setup {
     /// What decides how long it takes.
     pub fn work(&self) -> Work {
         let points = self.points.worked_out(&self.crystal);
+        // Spins of any direction need matrices that are twice as large.
+        let orbit = if self.has_orbit() { 2. } else { 1. };
         Work {
             cutoff: self.cutoff(),
-            has_spins: self.has_spins(),
+            has_spins: self.has_spins() || self.has_orbit(),
             points,
             limit: self.number("EDIFF", 1e-4),
             most_rounds: self.number("NELM", 60.),
-            functional: match self.functional() {
-                // A rough number. It grows with the k-points.
-                "hse" => 20. * (points as f64).sqrt(),
-                "r2scan" => 1.5,
-                _ => 1.,
-            },
+            functional: orbit
+                * match self.functional() {
+                    // A rough number. It grows with the k-points.
+                    "hse" => 20. * (points as f64).sqrt(),
+                    "r2scan" | "mbj" => 1.5,
+                    _ => 1.,
+                },
             steps: match self.task() {
                 Task::Heat => self.number("NSW", 0.),
+                // Each atom in three directions, less what the symmetry saves.
+                Task::Vibrations if self.way() < 7 => {
+                    3. * self.crystal.atoms() as f64 * self.number("NFREE", 2.).clamp(1., 4.)
+                }
                 Task::Relax | Task::Cell => {
                     steps_to_relax(self.number("EDIFFG", -0.02), self.number("NSW", 0.))
                 }
@@ -454,7 +435,7 @@ impl Setup {
         let mut usual = self.clone();
         usual.set_task(self.task());
         usual.set_quality(Quality::Normal);
-        usual.set("NELM", "100");
+        usual.set("NELM", self.usual_rounds());
         usual
     }
 
@@ -465,8 +446,6 @@ impl Setup {
 
 #[cfg(test)]
 mod tests {
-    use calculation::task::TASKS;
-
     use super::*;
     use crate::poscar;
 
@@ -482,7 +461,7 @@ mod tests {
         for crystal in [Crystal::example(), rust()] {
             let mut setup = Setup::suggested(crystal, vec![]);
             assert_eq!((setup.task(), setup.quality()), (Task::Relax, Some(Quality::Normal)));
-            for (task, ..) in TASKS {
+            for (task, ..) in ALL {
                 for (quality, ..) in QUALITIES {
                     setup.set_task(task);
                     setup.set_quality(quality);
@@ -532,14 +511,12 @@ mod tests {
         setup.set_moments(true);
         assert!(setup.incar.get("MAGMOM").unwrap().starts_with("5 -5 5 -5"));
         assert_eq!(setup.moment_order(), "alternate");
-        assert_eq!(moments("2*5.0 -1 3*0"), Some(vec![5., 5., -1., 0., 0., 0.]));
-        assert_eq!(moments("2*x"), None);
         setup.set_hubbard(Some(4.));
         assert_eq!((setup.incar.get("LDAUL"), setup.incar.get("LDAUU")), (Some("2 -1"), Some("4 0")));
-        assert_eq!(setup.hubbard(), Some(4.));
+        assert_eq!(setup.hubbard(), Some(vec![4., 0.]));
         setup.set_hubbard(None);
         assert!(!setup.incar.text().contains("LDAU"));
-        for name in ["hse", "r2scan", "pbesol", "pbe"] {
+        for name in ["hse", "r2scan", "mbj", "pbesol", "pbe"] {
             setup.set_functional(name);
             assert_eq!(setup.functional(), name);
         }
@@ -556,5 +533,64 @@ mod tests {
         };
         assert!(time("ENCUT", "800") > 1.5 && time("ISPIN", "2") == 2. && time("EDIFF", "1E-08") > 1.2);
         assert_eq!(setup.usual().work().effort(), setup.work().effort());
+    }
+
+    #[test]
+    fn spins_keep_their_order_with_spin_orbit_coupling() {
+        let mut setup = Setup::suggested(rust(), vec![]);
+        let before = setup.incar.get("MAGMOM").map(str::to_owned);
+        setup.set_moments(true);
+        setup.set_orbit(true);
+        assert!(setup.incar.get("MAGMOM").unwrap().starts_with("0 0 5 0 0 -5"));
+        assert_eq!((setup.moment_order(), setup.magnets().len()), ("alternate", 30));
+        setup.set_moments(false);
+        setup.set_orbit(false);
+        assert_eq!(setup.incar.get("MAGMOM").map(str::to_owned), before);
+        assert!(!setup.incar.text().contains("LSORBIT") && !setup.incar.text().contains("GGA_COMPAT"));
+        // Otherwise VASP would start with a magnet at each atom.
+        setup.set_spins(false);
+        setup.set_orbit(true);
+        assert_eq!(setup.incar.get("MAGMOM"), Some("90*0"));
+        assert_eq!(setup.program().0, "vasp_ncl");
+        setup.set_orbit(false);
+        assert_eq!(setup.incar.get("MAGMOM"), None);
+    }
+
+    #[test]
+    fn a_charge_takes_electrons_away() {
+        let of = |symbol: &str, electrons| Potential { symbol: symbol.into(), cutoff: 400., electrons };
+        let mut setup = Setup::suggested(rust(), vec![of("Fe", 8.), of("O", 6.)]);
+        assert_eq!((setup.electrons(), setup.charge()), (Some(204.), Some(0.)));
+        setup.set_charge(1.);
+        assert_eq!((setup.incar.get("NELECT"), setup.charge()), (Some("203"), Some(1.)));
+        setup.set_charge(0.);
+        assert_eq!(setup.incar.get("NELECT"), None);
+        // Nobody knows with the files for something else.
+        setup.potentials.reverse();
+        assert_eq!(setup.charge(), None);
+    }
+
+    #[test]
+    fn each_element_has_its_own_u() {
+        let mut setup = Setup::suggested(rust(), vec![]);
+        setup.set_hubbard(Some(4.));
+        setup.set_hubbard_of(1, 2.5);
+        setup.set_hubbard_of(7, 9.);
+        assert_eq!(setup.incar.get("LDAUU"), Some("4 2.5"));
+    }
+
+    #[test]
+    fn gentle_mixing_and_thermostats_are_recognized_again() {
+        let mut setup = Setup::suggested(rust(), vec![]);
+        for way in ["gentle", "slow", "usual"] {
+            setup.set_mixing(way);
+            assert_eq!(setup.mixing(), way);
+        }
+        assert_eq!(setup.incar.get("NELM"), Some("100"));
+        setup.set_task(Task::Heat);
+        for way in ["langevin", "none", "nose"] {
+            setup.set_thermostat(way);
+            assert_eq!(setup.thermostat(), way);
+        }
     }
 }

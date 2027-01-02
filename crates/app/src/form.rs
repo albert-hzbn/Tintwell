@@ -26,6 +26,9 @@ use crate::{
 
 actions!(form, [Next, Previous, More, Less, Type, Accept, Cancel, Find]);
 
+/// The solutions that were tried: the field and the value.
+type Tried = Vec<(String, String)>;
+
 /// Below this width, the explanation is below the fields.
 const NARROW: f32 = 760.;
 
@@ -79,6 +82,10 @@ pub struct FormView {
     _changes: Subscription,
     /// Whether the list of problems is closed.
     hides_checks: bool,
+    /// Whether only the settings are shown, without what they do.
+    hides_details: bool,
+    /// While all problems are solved one after the other.
+    mending: Option<Tried>,
     /// How wide the form was when it was drawn last.
     width: Pixels,
     picture: usize,
@@ -116,6 +123,8 @@ impl FormView {
             sought: String::new(),
             _changes: changes,
             hides_checks: false,
+            hides_details: false,
+            mending: None,
             width: px(0.),
             picture: 0,
             clock: None,
@@ -150,6 +159,7 @@ impl FormView {
     /// Asks again although the answer to the last question will never come.
     pub fn start_over(&mut self, cx: &mut Context<Self>) {
         self.asked = None;
+        self.mending = None;
         self.wishes.clear();
         self.ask_again(cx);
     }
@@ -177,6 +187,7 @@ impl FormView {
         self.chosen = form.chosen.clone();
         self.form = form;
         self.picture %= self.form.details.pictures.len().max(1);
+        self.mend_next();
         self.wait_for_next_picture(cx);
         cx.notify();
         !is_draft
@@ -348,6 +359,7 @@ impl Render for FormView {
         let body = div().relative().flex_1().min_h_0().flex();
         let body = match is_narrow {
             true => body.flex_col().child(list.flex_1()),
+            false if self.hides_details => body.child(list.flex_1().h_full()),
             false => body.child(list.w(relative(0.55)).max_w(theme::scaled(640.)).flex_none().h_full()),
         };
         let view = cx.entity();
@@ -366,7 +378,8 @@ impl Render for FormView {
             },
             |_, _, _, _| {},
         );
-        let body = body.child(self.render_details(is_narrow)).child(measure.absolute().size_full());
+        let details = (!self.hides_details).then(|| self.render_details(is_narrow));
+        let body = body.children(details).child(measure.absolute().size_full());
         // The keys for the fields are letters while something is typed.
         let is_typing = self.input.is_some() || self.search.focus_handle(cx).is_focused(window);
         div()

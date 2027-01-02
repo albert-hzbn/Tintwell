@@ -5,6 +5,7 @@ mod icons;
 mod levels;
 mod motion;
 mod results;
+mod surroundings;
 mod zone;
 
 pub use electrons::{cutoff, grid, projection, rounds, smooth, ways_to_the_electrons};
@@ -12,6 +13,7 @@ pub use icons::icon;
 pub use levels::{COLD, functional, hubbard, layers, levels, moments, spins};
 pub use motion::{downhill, forces, freedom, heat};
 pub use results::{cores, files, sampled_states, shells, task};
+pub use surroundings::{charge, dipole, light, orbit, vibrations};
 pub use zone::zone;
 
 use extension::form::{Align, Drawing, Ink};
@@ -21,6 +23,13 @@ pub struct Shown {
     pub pictures: Vec<Drawing>,
     pub stays: u32,
     pub caption: String,
+}
+
+impl Shown {
+    /// Keeps the picture, but says something else below it.
+    pub fn with(self, caption: impl Into<String>) -> Shown {
+        Shown { caption: caption.into(), ..self }
+    }
 }
 
 fn still(picture: Drawing, caption: impl Into<String>) -> Shown {

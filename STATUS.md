@@ -125,9 +125,11 @@ Last checked 2026-12-31, on one Linux laptop (8 cores, 7.5 GB memory, Intel grap
 - **VASP Input:** INCAR and KPOINTS from a POSCAR, or from a CIF or XYZ file that a POSCAR is made from. Tasks are cards with pictures, the settings
   that matter most come next, the rest is folded, and all can be searched. Accuracy, time and memory are always in view, and
   problems are listed at the top with a button that solves them. Seen in pictures, narrow and wide, dark and light. Values that it does not know stay as they
-  are. The rules are common advice, such as the cutoff in POTCAR; no calculation was run to check them.
-- **Quantum ESPRESSO Input:** the same for `pw.x`, with pseudopotentials found and read. The real `pw.x` 7.1 read and set up 120 inputs, for
-  four materials, all six tasks and five sets of options, without refusing one that the form had no warning for. Second steps
+  are. The rules are common advice, such as the cutoff in POTCAR; no calculation was run to check them. Nor was any with the newer settings:
+  optics, vibrations, elastic constants, mBJ, spin-orbit coupling, charges, thermostats, dipole correction and gentle mixing.
+  Tests only check what is written to the files.
+- **Quantum ESPRESSO Input:** the same for `pw.x`, with pseudopotentials found and read. The real `pw.x` 7.1 was given 300 inputs, for
+  five materials, all six tasks and ten sets of options, also with antiferromagnets, spin-orbit coupling, charges and dipoles, without refusing one that the form had no warning for. Second steps
   (densities of states and bands) were run after an energy for silicon only. No results were compared with others.
 - **Mesh Viewer:** VTK files as text and binary, packed with zlib or LZ4, with all usual cell shapes. For 27 files made with
   VTK 9.7, the points, cells, surface, slices and ranges are what VTK itself finds, and contours differ by at most 3%.
@@ -191,7 +193,7 @@ What to keep in mind:
 
 - Nine crates, a test kit and nine extensions. No file has more than 700 lines, apart from the generated themes, and each says
   what it is for. A test checks that, and that the documents name only files that exist.
-- 426 tests ran on Linux with `tools/check.sh`, 156 of them in the real window without a display. Another 29 need a
+- 448 tests ran on Linux with `tools/check.sh`, 157 of them in the real window without a display. Another 29 need a
   server, a model, files or AtomForge, and are run by hand.
 - On 23 December 2026 the large files were split by topic, and the two test kits became one. What the editor does was not
   meant to change, and all tests from before still pass.
@@ -228,8 +230,8 @@ What to keep in mind:
 - Videos: decoding uses only the processor, not the graphics card, so 4K is likely to skip pictures. No AVI, WMV, MPEG-2,
   subtitles, choice of sound tracks, speed, or HDR colors. AC-3 and similar sound stays silent. On macOS and Windows
   nobody has tried the sound.
-- Quantum ESPRESSO: only `pw.x`, written for version 7.1. Antiferromagnets need two kinds of the same element, which have to be written by hand.
-  Spin-orbit coupling has no field. On hosts, pseudopotentials are only checked if they are beside the input.
+- Quantum ESPRESSO: only `pw.x`, written for version 7.1. Antiferromagnets can only alternate in the order of the atoms; others are
+  written by hand. No U together with spin-orbit coupling. Vibrations and optics need other programs, which have no form. On hosts, pseudopotentials are only checked if they are beside the input.
 - AtomForge: tried on Linux only. Building it needs a network, Python and `libsymspg-dev`; without them the editor is built, and the
   extension says that AtomForge is missing. On hosts, a dialog waits while a folder or a file is copied, and no slow or distant host was tried.
   After closing with unsaved changes it can go on for about a minute to keep them for recovery.

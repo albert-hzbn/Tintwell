@@ -13,7 +13,7 @@ pub use groups::groups;
 use calculation::{
     controls::{self as shared, written},
     points::Points,
-    task::Quality,
+    task::{self, Quality, Task},
 };
 use extension::form::{Form, Group};
 
@@ -40,11 +40,56 @@ fn attraction(setup: &Setup) -> String {
     }
 }
 
+/// What happens with this input, in one sentence.
+fn summary(setup: &Setup) -> String {
+    let mut functional = match setup.functional().as_str() {
+        "files" => setup.files_functional().unwrap_or("the functional of the files").to_owned(),
+        "hse" => "HSE06".into(),
+        "pbesol" => "PBEsol".into(),
+        other => other.to_uppercase(),
+    };
+    if (0..setup.species.len()).any(|index| setup.hubbard(index) != 0.) {
+        functional += " + U";
+    }
+    if attraction(setup) != "none" {
+        functional += " + van der Waals";
+    }
+    let mut with = vec![functional, format!("{} Ry", written(setup.cutoff())), setup.points().about()];
+    if setup.has_orbit() {
+        with.push("spin-orbit coupling".into());
+    } else if setup.has_spins() {
+        with.push("spins".into());
+    }
+    if setup.task() == Task::Heat {
+        with.push(format!("{} K", written(setup.number("tempw", 300.))));
+    }
+    match setup.number("tot_charge", 0.) {
+        0. => {}
+        charge => with.push(format!("a charge of {} e", written(charge))),
+    }
+    task::summary(setup.task(), &setup.crystal.formula(), &with)
+}
+
 /// Adds what would be better to each field.
 fn suggest(setup: &Setup, groups: &mut [Group]) {
     // These are a choice of the user, or have controls that say it better.
-    const FREE: [&str; 9] =
-        ["task", "quality", "spacing", "structure", "shift", "tempw", "nstep", "cell_dofree", "ion_dynamics"];
+    const FREE: [&str; 15] = [
+        "task",
+        "quality",
+        "spacing",
+        "structure",
+        "shift",
+        "tempw",
+        "nstep",
+        "cell_dofree",
+        "ion_dynamics",
+        "ion_temperature",
+        "press",
+        "mixing",
+        "order",
+        "restart_mode",
+        "hours",
+    ];
     let quality = setup.quality().unwrap_or(Quality::Normal);
     let usual = setup.usual(quality);
     shared::suggest(groups, &self::groups(&usual), &FREE, |id| problems::fix(setup, id));
@@ -82,6 +127,7 @@ pub fn form(setup: &Setup, file: &str, chosen: &str, wrong: Option<Wrong>) -> Fo
     Form {
         title,
         about,
+        summary: if setup.trouble.is_none() { summary(setup) } else { String::new() },
         meters: effort::meters(setup),
         groups,
         chosen: chosen.into(),

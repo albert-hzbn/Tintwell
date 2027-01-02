@@ -92,7 +92,7 @@ pub fn set_structure(input: &mut Input, structure: &Structure) {
         mass: elements::atomic_mass(elements::atomic_number(&atoms.symbol)),
         file: old
             .iter()
-            .find(|old| old.label == atoms.symbol)
+            .find(|old| old.element == atoms.symbol)
             .map(|old| old.file.clone())
             .unwrap_or_default(),
         ..Default::default()

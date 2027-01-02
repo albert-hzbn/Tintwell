@@ -2,10 +2,10 @@
 
 use calculation::{
     points::Points,
-    task::{QUALITIES, Quality, TASKS},
+    task::{QUALITIES, Quality},
 };
 
-use crate::settings::{Setup, moments};
+use crate::settings::{ALL, Setup, moments};
 
 /// Changes a field. An empty value takes the setting out.
 pub fn apply(setup: &mut Setup, id: &str, value: &str) -> Result<(), String> {
@@ -26,7 +26,7 @@ pub fn apply(setup: &mut Setup, id: &str, value: &str) -> Result<(), String> {
     };
     match id {
         "task" => {
-            let task = TASKS.iter().find(|(_, id, _)| *id == value).ok_or("There is no such task")?;
+            let task = ALL.iter().find(|(_, id, _)| *id == value).ok_or("There is no such task")?;
             setup.set_task(task.0);
         }
         "quality" => {
@@ -81,15 +81,31 @@ pub fn apply(setup: &mut Setup, id: &str, value: &str) -> Result<(), String> {
             }
         }
         "LDAU" => setup.set_hubbard((value == "on").then_some(4.)),
-        "LDAUU" => {
-            let energy = number()?;
+        _ if id.starts_with("U-") => {
+            let energy = if value.is_empty() { 0. } else { number()? };
             if !(0. ..=20.).contains(&energy) {
                 return Err("From 0 to 20".into());
             }
-            setup.set_hubbard(Some(energy));
+            setup.set_hubbard_of(id[2..].parse().unwrap_or(usize::MAX), energy);
+        }
+        "LSORBIT" => setup.set_orbit(value == "on"),
+        "mixing" => setup.set_mixing(value),
+        "dipole" => setup.set_dipole(value == "on"),
+        "charge" => {
+            let charge = if value.is_empty() { 0. } else { number()? };
+            if setup.electrons().is_none_or(|all| charge.abs() >= all || charge.abs() > 100.) {
+                return Err("More than there are electrons".into());
+            }
+            setup.set_charge(charge);
+        }
+        "thermostat" => setup.set_thermostat(value),
+        "elastic" => {
+            setup.set("ISIF", if value == "on" { "3" } else { "2" });
         }
         "LORBIT" => setup.set("LORBIT", if value == "on" { "11" } else { "0" }),
-        "LWAVE" | "LCHARG" => setup.set(id, if value == "on" { ".TRUE." } else { ".FALSE." }),
+        "LWAVE" | "LCHARG" | "LVHAR" | "LAECHG" => {
+            setup.set(id, if value == "on" { ".TRUE." } else { ".FALSE." })
+        }
         "MAGMOM" if !value.is_empty() => {
             if moments(value).is_none() {
                 return Err("Only numbers such as 5 or 4*0.6".into());
@@ -100,18 +116,27 @@ pub fn apply(setup: &mut Setup, id: &str, value: &str) -> Result<(), String> {
             if number()? < 0. {
                 return Err("It cannot be colder than 0 K".into());
             }
-            // Both ends, or it would heat up or cool down.
+            // Both ends, or it would heat up or cool down, unless that is wanted.
+            let (start, end) = (setup.incar.number("TEBEG"), setup.incar.number("TEEND"));
             setup.set("TEBEG", value);
-            setup.set("TEEND", value);
+            if end.is_none() || start == end {
+                setup.set("TEEND", value);
+            }
         }
-        "ENCUT" | "EDIFF" | "SIGMA" | "POTIM" | "EDIFFG" if !value.is_empty() => {
+        "TEEND" | "PSTRESS" if !value.is_empty() => {
+            if number()? < 0. && id == "TEEND" {
+                return Err("It cannot be colder than 0 K".into());
+            }
+            setup.set(id, value);
+        }
+        "ENCUT" | "EDIFF" | "SIGMA" | "POTIM" | "EDIFFG" | "CSHIFT" if !value.is_empty() => {
             let number = number()?;
             if id != "EDIFFG" && number <= 0. {
                 return Err("This has to be more than 0".into());
             }
             setup.set(id, value);
         }
-        "NELM" | "KPAR" | "NCORE" | "NEDOS" if !value.is_empty() => {
+        "NELM" | "KPAR" | "NCORE" | "NEDOS" | "NBANDS" if !value.is_empty() => {
             let count = count(1_000_000)?;
             setup.set(id, count.to_string());
         }
